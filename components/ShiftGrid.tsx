@@ -188,8 +188,25 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   }, []);
 
   const [focusSelectedDay, setFocusSelectedDay] = useState(false);
-  const [groupBy, setGroupBy] = useState<'role' | 'shift'>('role');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [verifiedEmpIds, setVerifiedEmpIds] = useState<string[]>([]);
+
+  // Limpa automaticamente as marcações temporárias "OK" ao sair do Modo Editor ou trocar de mês
+  useEffect(() => {
+    if (!isEditable) {
+      setVerifiedEmpIds([]);
+    }
+  }, [isEditable, monthKey]);
+
+  const verifiedSet = useMemo(() => new Set(verifiedEmpIds), [verifiedEmpIds]);
+
+  const toggleVerifyEmployee = useCallback((empId: string) => {
+    setVerifiedEmpIds(prev =>
+      prev.includes(empId) ? prev.filter(id => id !== empId) : [...prev, empId]
+    );
+  }, []);
+
+  const VERIFIED_GROUP_NAME = '✓ Conferidos (OK)';
 
   const toggleGroupCollapse = useCallback((groupName: string) => {
     setCollapsedGroups(prev => ({
@@ -199,10 +216,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   }, []);
 
   const currentGroupOrder = useMemo(() => {
-    return groupBy === 'role'
-      ? ['Caixa', 'Pacote', 'Vendas', 'Apoio', 'Fiscal', 'Estoque']
-      : ['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'];
-  }, [groupBy]);
+    const shiftGroups = ['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'];
+    return isEditable && !isReadOnly && verifiedEmpIds.length > 0
+      ? [VERIFIED_GROUP_NAME, ...shiftGroups]
+      : shiftGroups;
+  }, [isEditable, isReadOnly, verifiedEmpIds.length]);
 
   const areAllGroupsCollapsed = useMemo(() => {
     return currentGroupOrder.length > 0 && currentGroupOrder.every(g => Boolean(collapsedGroups[g]));
@@ -592,13 +610,15 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
     const isSunSelected = Boolean(days[safeSelectedDayIdx]?.isSunday);
     const isHolSelected = Boolean(days[safeSelectedDayIdx]?.isHoliday);
+    const originalOrder = new Map<string, number>();
+    list.forEach((emp, idx) => originalOrder.set(emp.id, idx));
 
     return list.sort((a, b) => {
       const hourA = (a.dailyHours[monthKey] || [])[safeSelectedDayIdx] || a.workPeriod || getDefaultHourForDay(a, isHolSelected, isSunSelected);
       const hourB = (b.dailyHours[monthKey] || [])[safeSelectedDayIdx] || b.workPeriod || getDefaultHourForDay(b, isHolSelected, isSunSelected);
       const diff = parseHourStartMinutes(hourA) - parseHourStartMinutes(hourB);
       if (diff !== 0) return diff;
-      return a.name.localeCompare(b.name);
+      return (originalOrder.get(a.id) ?? 0) - (originalOrder.get(b.id) ?? 0);
     });
   }, [employees, currentMY.year, currentMY.month, contractFilter, onlyWorkingToday, selectedGroup, monthKey, safeSelectedDayIdx, selectedDayDateStr, days, jornadaSettings]);
 
@@ -1447,7 +1467,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                       )}
                     </div>
 
-                    {/* Linha 2: Controles da Grade (Recolher + Agrupamento) */}
+                    {/* Linha 2: Controles da Grade (Recolher + Indicador Por Turno) */}
                     <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-zinc-200/60 dark:border-zinc-800/60">
                       <button
                         type="button"
@@ -1460,14 +1480,12 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         <span>{areAllGroupsCollapsed ? "Expandir" : "Recolher"}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => setGroupBy(prev => prev === 'role' ? 'shift' : 'role')}
-                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/60 transition-colors cursor-pointer shrink-0"
-                        title="Alternar agrupamento entre Função e Turno"
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 shrink-0 select-none"
+                        title="Colaboradores agrupados por turno"
                       >
-                        {groupBy === 'role' ? 'Por Função' : 'Por Turno'}
-                      </button>
+                        Por Turno
+                      </span>
                     </div>
 
                     {/* Linha 3 (Modo Cubos): Navegação Rápida de 7 Dias no Cabeçalho */}
@@ -1606,42 +1624,40 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   );
                 }
 
-                const groups: Record<string, Employee[]> = groupBy === 'role'
-                  ? {
-                      'Caixa': [],
-                      'Pacote': [],
-                      'Vendas': [],
-                      'Apoio': [],
-                      'Fiscal': [],
-                      'Estoque': []
-                    }
-                  : {
-                      'Abertura': [],
-                      'Intermediário': [],
-                      'Fechamento': [],
-                      'Folgas/Outros': []
-                    };
+                const groups: Record<string, Employee[]> = {
+                  [VERIFIED_GROUP_NAME]: [],
+                  'Abertura': [],
+                  'Intermediário': [],
+                  'Fechamento': [],
+                  'Folgas/Outros': []
+                };
 
                 const isSunSelected = Boolean(days[safeSelectedDayIdx]?.isSunday);
                 const isHolSelected = Boolean(days[safeSelectedDayIdx]?.isHoliday);
+                const displayedById = new Map<string, Employee>();
+                displayedEmployees.forEach(emp => displayedById.set(emp.id, emp));
+
+                if (isEditable && !isReadOnly && verifiedEmpIds.length > 0) {
+                  verifiedEmpIds.forEach(id => {
+                    const found = displayedById.get(id);
+                    if (found) groups[VERIFIED_GROUP_NAME].push(found);
+                  });
+                }
 
                 displayedEmployees.forEach(emp => {
+                  if (isEditable && !isReadOnly && verifiedSet.has(emp.id)) {
+                    return;
+                  }
                   const hour = (emp.dailyHours[monthKey] || [])[safeSelectedDayIdx] || emp.workPeriod || getDefaultHourForDay(emp, isHolSelected, isSunSelected);
                   const effectiveShift = resolveEffectiveShift(emp, selectedDayDateStr, monthKey, safeSelectedDayIdx);
                   const classification = getShiftClassification(hour, isSunSelected, jornadaSettings);
                   const isOff = !isWorkingShift(effectiveShift);
 
-                  if (groupBy === 'role') {
-                    const empRole = normalizeEmployeeRole(emp.cargo || emp.role);
-                    if (groups[empRole]) groups[empRole].push(emp);
-                    else groups['Apoio'].push(emp);
+                  if (isOff) {
+                    groups['Folgas/Outros'].push(emp);
                   } else {
-                    if (isOff) {
-                      groups['Folgas/Outros'].push(emp);
-                    } else {
-                      if (groups[classification]) groups[classification].push(emp);
-                      else groups['Fechamento'].push(emp);
-                    }
+                    if (groups[classification]) groups[classification].push(emp);
+                    else groups['Fechamento'].push(emp);
                   }
                 });
 
@@ -1649,6 +1665,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   const emps = groups[groupName] || [];
                   if (emps.length === 0) return null;
                   const isCollapsed = Boolean(collapsedGroups[groupName]);
+                  const isVerifiedGroup = groupName === VERIFIED_GROUP_NAME;
 
                   return (
                     <React.Fragment key={groupName}>
@@ -1664,15 +1681,27 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                             toggleGroupCollapse(groupName);
                           }
                         }}
-                        className="bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-900 dark:hover:bg-zinc-850 border-y border-zinc-200 dark:border-zinc-800 cursor-pointer select-none transition-colors group/groupheader"
+                        className={`${
+                          isVerifiedGroup
+                            ? 'bg-emerald-100/80 hover:bg-emerald-200/70 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/50 border-y border-emerald-300 dark:border-emerald-800'
+                            : 'bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-900 dark:hover:bg-zinc-850 border-y border-zinc-200 dark:border-zinc-800'
+                        } cursor-pointer select-none transition-colors group/groupheader`}
                         title={isCollapsed ? `Clique para expandir ${groupName}` : `Clique para minimizar ${groupName}`}
                       >
-                        <td className="sticky left-0 z-20 py-1.5 px-3 font-bold text-[11px] uppercase text-zinc-700 dark:text-zinc-200 border-r border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] w-[240px] min-w-[240px] max-w-[240px]">
+                        <td className={`sticky left-0 z-20 py-1.5 px-3 font-bold text-[11px] uppercase border-r border-b shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] w-[240px] min-w-[240px] max-w-[240px] ${
+                          isVerifiedGroup
+                            ? 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-100 dark:bg-emerald-950'
+                            : 'text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900'
+                        }`}>
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <Icon 
                                 name={isCollapsed ? "chevron_right" : "expand_more"} 
-                                className="text-sm text-zinc-400 group-hover/groupheader:text-zinc-700 dark:group-hover/groupheader:text-zinc-200 shrink-0 transition-transform" 
+                                className={`text-sm shrink-0 transition-transform ${
+                                  isVerifiedGroup
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-zinc-400 group-hover/groupheader:text-zinc-700 dark:group-hover/groupheader:text-zinc-200'
+                                }`} 
                               />
                               <span className="truncate">{groupName}</span>
                             </div>
@@ -1680,7 +1709,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                               {isCollapsed && (
                                 <span className="text-[10px] text-zinc-400 font-normal lowercase">recolhido</span>
                               )}
-                              <span className="text-[11px] font-black px-1.5 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                              <span className={`text-[11px] font-black px-1.5 py-0.5 rounded-full ${
+                                isVerifiedGroup
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                              }`}>
                                 {emps.length}
                               </span>
                             </div>
@@ -1719,101 +1752,150 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                       {/* Employee Rows */}
                       {!isCollapsed && emps.map(emp => {
+                        const isRowVerified = Boolean(isEditable && !isReadOnly && verifiedSet.has(emp.id));
                         return (
                           <tr 
-                            key={emp.id} 
-                            className="transition-colors group/row hover:bg-zinc-50/50 dark:hover:bg-zinc-800/50"
+                            key={emp.id}
+                            data-verified={isRowVerified ? 'true' : undefined}
+                            className={`transition-colors group/row ${
+                              isRowVerified
+                                ? 'bg-emerald-50/70 hover:bg-emerald-100/60 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40'
+                                : 'hover:bg-zinc-50/50 dark:hover:bg-zinc-800/50'
+                            }`}
                           >
-                             <td className="sticky left-0 z-[10] border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_12px_-2px_rgba(0,0,0,0.4)] transition-all bg-white dark:bg-zinc-950">
+                             <td className={`sticky left-0 z-[10] border-b border-r py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_12px_-2px_rgba(0,0,0,0.4)] transition-all ${
+                               isRowVerified
+                                 ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-200 dark:border-emerald-800/70 border-l-4 border-l-emerald-500'
+                                 : 'bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800'
+                             }`}>
                                <button 
                                  type="button"
                                  onClick={() => onOpenEmployeeCard(emp)}
                                  title={isReadOnly ? `${emp.name.toUpperCase()} • Clique para acessar cartão individual (requer senha pessoal)` : `${emp.name.toUpperCase()} • Clique para ver escala completa, solicitações ou lançar atestado médico por período`}
-                                 className="flex flex-col w-full text-left p-1 rounded-xl transition-all group/name hover:bg-orange-50 dark:hover:bg-orange-950/20"
+                                 className={`flex flex-col w-full text-left p-1 rounded-xl transition-all group/name ${
+                                   isRowVerified
+                                     ? 'hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40'
+                                     : 'hover:bg-orange-50 dark:hover:bg-orange-950/20'
+                                 }`}
                                >
                                  <div className="flex items-center justify-between gap-1.5 w-full">
                                    <div className="flex items-center gap-1.5 min-w-0">
-                                     <div className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border shrink-0 transition-colors bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 group-hover/name:bg-orange-100 group-hover/name:text-orange-600 group-hover/name:border-orange-200">
-                                       {emp.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                                     <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border shrink-0 transition-colors ${
+                                       isRowVerified
+                                         ? 'bg-emerald-500 text-white border-emerald-600'
+                                         : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 group-hover/name:bg-orange-100 group-hover/name:text-orange-600 group-hover/name:border-orange-200'
+                                     }`}>
+                                       {isRowVerified ? '✓' : emp.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
                                      </div>
-                                     <span className="text-sm font-semibold truncate transition-colors text-zinc-900 dark:text-zinc-100 group-hover/name:text-orange-600" title={emp.name.toUpperCase()}>
+                                     <span className={`text-sm font-semibold truncate transition-colors ${
+                                       isRowVerified
+                                         ? 'text-emerald-900 dark:text-emerald-100'
+                                         : 'text-zinc-900 dark:text-zinc-100 group-hover/name:text-orange-600'
+                                     }`} title={emp.name.toUpperCase()}>
                                        {getShortName(emp.name, employees)}
                                      </span>
                                    </div>
-                                   {(() => {
-                                     const role = normalizeEmployeeRole(emp.cargo || emp.role);
-                                     const meta = ROLE_VISUAL_MAP[role];
-                                     return (
-                                       <div className="flex items-center gap-1 shrink-0">
-                                         <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md border shrink-0 ${meta.badgeClass}`} title={meta.label}>
-                                           {meta.code}
-                                         </span>
-                                          {!isReadOnly && onOpenPresetForEmployee && (
-                                            <span
-                                              role="button"
-                                              tabIndex={0}
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onOpenPresetForEmployee(emp.id);
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                  e.stopPropagation();
-                                                  onOpenPresetForEmployee(emp.id);
-                                                }
-                                              }}
-                                              title={`Atualizar pré-definições de ${emp.name} (horários, folgas ou completo)`}
-                                              aria-label={`Atualizar pré-definições de ${emp.name}`}
-                                              className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-indigo-600 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-all cursor-pointer"
-                                            >
-                                              <Icon name="tune" className="text-xs" />
-                                            </span>
-                                          )}
-                                          {!isReadOnly && onToggleHideEmployee && (
-                                            <span
-                                              role="button"
-                                              tabIndex={0}
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onToggleHideEmployee(emp.id);
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                  e.stopPropagation();
-                                                  onToggleHideEmployee(emp.id);
-                                                }
-                                              }}
-                                              title={`Ocultar ${emp.name} da grade neste mês`}
-                                              aria-label={`Ocultar ${emp.name} da grade neste mês`}
-                                              className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all cursor-pointer"
-                                            >
-                                              <Icon name="visibility_off" className="text-xs" />
-                                            </span>
-                                          )}
-                                          {!isReadOnly && onEditEmployee && (
-                                           <span
-                                             role="button"
-                                             tabIndex={0}
-                                             onClick={(e) => {
-                                               e.stopPropagation();
-                                               onEditEmployee(emp.id);
-                                             }}
-                                             onKeyDown={(e) => {
-                                               if (e.key === 'Enter' || e.key === ' ') {
-                                                 e.stopPropagation();
-                                                 onEditEmployee(emp.id);
-                                               }
-                                             }}
-                                             title={`Editar cadastro de ${emp.name}`}
-                                             aria-label={`Editar cadastro de ${emp.name}`}
-                                             className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 hover:text-orange-600 hover:bg-orange-100 dark:hover:bg-orange-950/50 transition-colors"
-                                           >
-                                             <Icon name="edit_square" className="text-xs" />
-                                           </span>
-                                         )}
-                                       </div>
-                                     );
-                                   })()}
+                                   <div className="flex items-center gap-1 shrink-0">
+                                     {isEditable && !isReadOnly && (
+                                       <span
+                                         role="button"
+                                         tabIndex={0}
+                                         aria-pressed={isRowVerified}
+                                         onClick={(e) => {
+                                           e.stopPropagation();
+                                           toggleVerifyEmployee(emp.id);
+                                         }}
+                                         onKeyDown={(e) => {
+                                           if (e.key === 'Enter' || e.key === ' ') {
+                                             e.preventDefault();
+                                             e.stopPropagation();
+                                             toggleVerifyEmployee(emp.id);
+                                           }
+                                         }}
+                                         title={
+                                           isRowVerified
+                                             ? `Escala de ${emp.name} conferida e travada. Clique para destravar e voltar a editar.`
+                                             : `Marcar escala de ${emp.name} como OK (trava edições na linha e move para o topo)`
+                                         }
+                                         aria-label={
+                                           isRowVerified
+                                             ? `Destravar escala de ${emp.name}`
+                                             : `Marcar escala de ${emp.name} como OK`
+                                         }
+                                         className={`px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider flex items-center gap-0.5 transition-all cursor-pointer select-none ${
+                                           isRowVerified
+                                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs ring-1 ring-emerald-700/40'
+                                             : 'border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500 hover:text-white hover:border-emerald-500'
+                                         }`}
+                                       >
+                                         <Icon name={isRowVerified ? 'lock' : 'check'} className="text-[11px]" />
+                                         <span>OK</span>
+                                       </span>
+                                     )}
+                                     {!isReadOnly && !isRowVerified && onOpenPresetForEmployee && (
+                                       <span
+                                         role="button"
+                                         tabIndex={0}
+                                         onClick={(e) => {
+                                           e.stopPropagation();
+                                           onOpenPresetForEmployee(emp.id);
+                                         }}
+                                         onKeyDown={(e) => {
+                                           if (e.key === 'Enter' || e.key === ' ') {
+                                             e.stopPropagation();
+                                             onOpenPresetForEmployee(emp.id);
+                                           }
+                                         }}
+                                         title={`Atualizar pré-definições de ${emp.name} (horários, folgas ou completo)`}
+                                         aria-label={`Atualizar pré-definições de ${emp.name}`}
+                                         className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-indigo-600 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-all cursor-pointer"
+                                       >
+                                         <Icon name="tune" className="text-xs" />
+                                       </span>
+                                     )}
+                                     {!isReadOnly && onToggleHideEmployee && (
+                                       <span
+                                         role="button"
+                                         tabIndex={0}
+                                         onClick={(e) => {
+                                           e.stopPropagation();
+                                           onToggleHideEmployee(emp.id);
+                                         }}
+                                         onKeyDown={(e) => {
+                                           if (e.key === 'Enter' || e.key === ' ') {
+                                             e.stopPropagation();
+                                             onToggleHideEmployee(emp.id);
+                                           }
+                                         }}
+                                         title={`Ocultar ${emp.name} da grade neste mês`}
+                                         aria-label={`Ocultar ${emp.name} da grade neste mês`}
+                                         className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all cursor-pointer"
+                                       >
+                                         <Icon name="visibility_off" className="text-xs" />
+                                       </span>
+                                     )}
+                                     {!isReadOnly && onEditEmployee && (
+                                       <span
+                                         role="button"
+                                         tabIndex={0}
+                                         onClick={(e) => {
+                                           e.stopPropagation();
+                                           onEditEmployee(emp.id);
+                                         }}
+                                         onKeyDown={(e) => {
+                                           if (e.key === 'Enter' || e.key === ' ') {
+                                             e.stopPropagation();
+                                             onEditEmployee(emp.id);
+                                           }
+                                         }}
+                                         title={`Editar cadastro de ${emp.name}`}
+                                         aria-label={`Editar cadastro de ${emp.name}`}
+                                         className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 hover:text-orange-600 hover:bg-orange-100 dark:hover:bg-orange-950/50 transition-colors"
+                                       >
+                                         <Icon name="edit_square" className="text-xs" />
+                                       </span>
+                                     )}
+                                   </div>
                                  </div>
 
                                  <div className="flex items-center justify-between gap-1 mt-1 pl-7">
@@ -2026,9 +2108,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                       gridLayoutMode === 'cubes'
                                         ? 'p-1.5 min-w-[116px] w-[calc((100%-240px)/7)] align-middle'
                                         : 'py-1 px-1 min-w-[46px] h-[48px]'
-                                    } border-b border-zinc-100 dark:border-zinc-800 text-center transition-all relative ${
-                                      isWeekend ? 'bg-zinc-100/60 dark:bg-zinc-900/60' : ''
-                                    } ${pastDimClass} ${focusDimColClass} ${focusHighlight} ${
+                                    } border-b ${
+                                      isRowVerified
+                                        ? 'border-emerald-200/70 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/25'
+                                        : `border-zinc-100 dark:border-zinc-800 ${isWeekend ? 'bg-zinc-100/60 dark:bg-zinc-900/60' : ''}`
+                                    } text-center transition-all relative ${pastDimClass} ${focusDimColClass} ${focusHighlight} ${
                                       !isReadOnly && hasCellViolation
                                         ? 'ring-2 ring-inset ring-red-500 bg-red-500/10'
                                         : !isReadOnly && isSundayWarning
@@ -2227,7 +2311,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           )}
                                         </div>
 
-                                        {isEditable && !isReadOnly && (() => {
+                                        {isEditable && !isReadOnly && !isRowVerified && (() => {
                                           const pendingCount = (holidayCredits[emp.id] || []).filter(c => c.status === 'pending').length;
                                           return (
                                             <select
@@ -2421,7 +2505,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                       </button>
 
                                       
-                                      {isEditable && !isReadOnly && (() => {
+                                      {isEditable && !isReadOnly && !isRowVerified && (() => {
                                         const pendingCount = (holidayCredits[emp.id] || []).filter(c => c.status === 'pending').length;
                                         return (
                                           <select

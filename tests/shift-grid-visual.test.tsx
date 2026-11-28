@@ -274,4 +274,135 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
     const fullMonthHeaders = container.querySelectorAll('thead th');
     expect(fullMonthHeaders.length).toBe(31);
   });
+
+  it('remove badge e filtro de função na coluna Colaborador, mantendo apenas Por Turno sem ordenação alfabética', async () => {
+    const empZeca = createTestEmployee({
+      id: 'emp-z',
+      name: 'Zeca Pagodinho',
+      cargo: 'Caixa',
+      workPeriod: '10h às 18h20',
+      shifts: { [monthKey]: Array(30).fill('T') },
+      dailyHours: { [monthKey]: Array(30).fill('10h às 18h20') },
+    });
+    const empAna = createTestEmployee({
+      id: 'emp-a',
+      name: 'Ana Carolina',
+      cargo: 'Vendas',
+      workPeriod: '10h às 18h20',
+      shifts: { [monthKey]: Array(30).fill('T') },
+      dailyHours: { [monthKey]: Array(30).fill('10h às 18h20') },
+    });
+
+    await act(async () => {
+      root.render(
+        <ShiftGrid
+          employees={[empZeca, empAna]}
+          currentMY={currentMY}
+          selectedDayIdx={0}
+          customHolidays={[]}
+          filter="all"
+          isEditable={false}
+          isReadOnly={false}
+          diffs={[]}
+          resolvedPositions={{}}
+          onUpdateEmployeeDailyHour={vi.fn()}
+          onUpdateTacticalPosition={vi.fn()}
+          onFilterChange={vi.fn()}
+          onOpenEmployeeCard={vi.fn()}
+          jornadaSettings={DEFAULT_JORNADA_SETTINGS}
+        />
+      );
+    });
+
+    // Cabeçalho da coluna Colaborador exibe apenas "Por Turno", sem botão "Por Função"
+    const firstHeader = container.querySelector('thead th');
+    expect(firstHeader?.textContent).toContain('Por Turno');
+    expect(firstHeader?.textContent).not.toContain('Por Função');
+
+    // Células da coluna Colaborador nas linhas de equipe não exibem badges de função (CX / VEND)
+    const empRows = Array.from(container.querySelectorAll('tbody tr')).filter(tr => !tr.getAttribute('role'));
+    expect(empRows.length).toBe(2);
+    const firstColText0 = empRows[0].querySelector('td')?.textContent || '';
+    const firstColText1 = empRows[1].querySelector('td')?.textContent || '';
+    expect(firstColText0).not.toContain('CX');
+    expect(firstColText1).not.toContain('VEND');
+
+    // Mantém ordem natural de cadastro dentro do mesmo horário (ZECA antes de ANA, sem ordenar alfabeticamente)
+    expect(firstColText0).toContain('ZECA');
+    expect(firstColText1).toContain('ANA');
+  });
+
+  it('no Modo Editor permite marcar colaborador como OK, travando suas células, destacando e movendo a linha para o topo (resetando ao sair)', async () => {
+    const emp1 = createTestEmployee({
+      id: 'emp-1',
+      name: 'Marcos Silva',
+      workPeriod: '10h às 18h20',
+      shifts: { [monthKey]: Array(30).fill('T') },
+      dailyHours: { [monthKey]: Array(30).fill('10h às 18h20') },
+    });
+    const emp2 = createTestEmployee({
+      id: 'emp-2',
+      name: 'Fernanda Lima',
+      workPeriod: '13h40 às 22h',
+      shifts: { [monthKey]: ['F', ...Array(29).fill('T')] },
+      dailyHours: { [monthKey]: Array(30).fill('13h40 às 22h') },
+    });
+
+    const renderGrid = async (editable: boolean) => {
+      await act(async () => {
+        root.render(
+          <ShiftGrid
+            employees={[emp1, emp2]}
+            currentMY={currentMY}
+            selectedDayIdx={1} // Dia 2: ambos trabalhando (Marcos Abertura, Fernanda Fechamento)
+            customHolidays={[]}
+            filter="all"
+            isEditable={editable}
+            isReadOnly={false}
+            diffs={[]}
+            resolvedPositions={{}}
+            onUpdateEmployeeDailyHour={vi.fn()}
+            onUpdateTacticalPosition={vi.fn()}
+            onFilterChange={vi.fn()}
+            onOpenEmployeeCard={vi.fn()}
+            jornadaSettings={DEFAULT_JORNADA_SETTINGS}
+          />
+        );
+      });
+    };
+
+    await renderGrid(true);
+
+    // Inicialmente MARCOS (Abertura) vem antes de FERNANDA (Fechamento), e ambos têm <select> editável
+    const getEmpRows = () =>
+      Array.from(container.querySelectorAll('tbody tr')).filter(tr => !tr.getAttribute('role'));
+
+    expect(getEmpRows()[0].textContent).toContain('MARCOS');
+    expect(getEmpRows()[1].textContent).toContain('FERNANDA');
+    expect(getEmpRows()[1].querySelectorAll('select').length).toBeGreaterThan(0);
+
+    // Marca Fernanda como OK
+    const okBtnFernanda = container.querySelector('[aria-label="Marcar escala de Fernanda Lima como OK"]') as HTMLElement;
+    expect(okBtnFernanda).not.toBeNull();
+    await act(async () => {
+      okBtnFernanda.click();
+    });
+
+    // FERNANDA sobe para o topo (grupo ✓ Conferidos (OK)) acima de MARCOS, recebe destaque temporário e trava edição (<select> removido)
+    const rowsAfterOk = getEmpRows();
+    expect(container.textContent).toContain('✓ Conferidos (OK)');
+    expect(rowsAfterOk[0].textContent).toContain('FERNANDA');
+    expect(rowsAfterOk[0].getAttribute('data-verified')).toBe('true');
+    expect(rowsAfterOk[0].querySelectorAll('select').length).toBe(0);
+    // MARCOS permanece abaixo e continua editável
+    expect(rowsAfterOk[1].textContent).toContain('MARCOS');
+    expect(rowsAfterOk[1].querySelectorAll('select').length).toBeGreaterThan(0);
+
+    // Ao desligar o Modo Editor, a marcação e o destaque temporário são limpos automaticamente
+    await renderGrid(false);
+    expect(container.textContent).not.toContain('✓ Conferidos (OK)');
+    expect(container.querySelector('[data-verified="true"]')).toBeNull();
+    expect(getEmpRows()[0].textContent).toContain('MARCOS');
+    expect(getEmpRows()[1].textContent).toContain('FERNANDA');
+  });
 });
