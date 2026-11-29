@@ -177,11 +177,11 @@ export const SHIFT_CELL_STYLES: Record<string, ShiftCellStyle> = {
     dotColor: 'bg-indigo-500',
   },
   'N/A': {
-    bg: 'bg-zinc-100/70 dark:bg-zinc-900/60',
-    text: 'text-zinc-400 dark:text-zinc-500 font-semibold',
-    border: 'border-zinc-200 dark:border-zinc-800',
+    bg: 'bg-slate-200/90 dark:bg-zinc-800/95 bg-[repeating-linear-gradient(-45deg,rgba(71,85,105,0.18)_0px,rgba(71,85,105,0.18)_2.5px,transparent_2.5px,transparent_6px)] dark:bg-[repeating-linear-gradient(-45deg,rgba(255,255,255,0.08)_0px,rgba(255,255,255,0.08)_2.5px,transparent_2.5px,transparent_6px)]',
+    text: 'text-slate-700 dark:text-zinc-300 font-black',
+    border: 'border-slate-300 dark:border-zinc-700',
     label: 'Fora do Contrato',
-    dotColor: 'bg-zinc-400',
+    dotColor: 'bg-slate-400',
   },
 };
 

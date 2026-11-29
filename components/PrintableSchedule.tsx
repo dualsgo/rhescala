@@ -48,12 +48,44 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
 
   const isPartialPeriod = periodStartDay > 1 || periodEndDay < daysInMonth;
 
-  const allDays = Array.from({ length: daysInMonth }, (_, i) => {
-    const date = new Date(currentMY.year, currentMY.month, i + 1);
-    const dow = date.getDay();
-    const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-    return { num: i + 1, dow, dateStr, isHoliday: holidaySet.has(dateStr), isSunday: dow === 0 };
-  });
+  const activeEmployees = useMemo(() => {
+    return employees
+      .filter(e => isEmployeeActiveInMonth(e, currentMY.year, currentMY.month))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [employees, currentMY]);
+
+  const allDays = useMemo(() => {
+    return Array.from({ length: daysInMonth }, (_, i) => {
+      const date = new Date(currentMY.year, currentMY.month, i + 1);
+      const dow = date.getDay();
+      const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
+
+      let activeCount = 0;
+      let lfCount = 0;
+      let workingCount = 0;
+      for (const emp of activeEmployees) {
+        const isOut = !isEmployeeActiveOnDay(emp, dateStr, monthKey, i);
+        if (isOut) continue;
+        const s = emp.shifts[monthKey]?.[i] || 'T';
+        if (s === 'N/A') continue;
+        activeCount++;
+        if (s === 'LF') lfCount++;
+        else if (isWorkingShift(s)) workingCount++;
+      }
+
+      const isStoreClosed =
+        activeCount > 0 && lfCount > 0 && (workingCount === 0 || lfCount >= Math.ceil(activeCount * 0.5));
+
+      return {
+        num: i + 1,
+        dow,
+        dateStr,
+        isHoliday: holidaySet.has(dateStr),
+        isSunday: dow === 0,
+        isStoreClosed,
+      };
+    });
+  }, [daysInMonth, currentMY.year, currentMY.month, activeEmployees, monthKey, holidaySet]);
 
   const days = allDays.filter(d => d.num >= periodStartDay && d.num <= periodEndDay);
   const sundays = days.filter(d => d.isSunday);
@@ -64,12 +96,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
     'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'
   ];
   const monthName = monthNames[currentMY.month];
-
-  const activeEmployees = useMemo(() => {
-    return employees
-      .filter(e => isEmployeeActiveInMonth(e, currentMY.year, currentMY.month))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  }, [employees, currentMY]);
 
   const dailyStats = useMemo(() => {
     return days.map(d => {
@@ -98,7 +124,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
           } else {
             abertura++;
           }
-        } else {
+        } else if (shift !== 'LF') {
           folgas++;
         }
       }
@@ -106,6 +132,8 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
       return {
         num: d.num,
         isSunday: d.isSunday,
+        isHoliday: d.isHoliday,
+        isStoreClosed: d.isStoreClosed,
         abertura,
         intermediario,
         fechamento,
@@ -175,6 +203,71 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
   return (
     <div id="printable-team-calendar" className="hidden print:block w-full bg-white text-black font-sans">
       <style>{`
+        #printable-team-calendar {
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        /* Célula de Fim de Contrato / Sem Vínculo (///) — Alto contraste em Cor e em P&B */
+        #printable-team-calendar .pdf-cell-na {
+          background-color: #cbd5e1 !important;
+          background-image: repeating-linear-gradient(
+            -45deg,
+            rgba(30, 41, 59, 0.24) 0px,
+            rgba(30, 41, 59, 0.24) 1.6px,
+            transparent 1.6px,
+            transparent 4.8px
+          ) !important;
+          color: #0f172a !important;
+        }
+        /* Destaques de Colunas Especiais: pensados para Captura Colorida + Impressão P&B */
+        #printable-team-calendar .pdf-col-closed-th {
+          background-color: #1e293b !important;
+          color: #ffffff !important;
+          border-left: 1.8px solid #000000 !important;
+          border-right: 1.8px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-closed-td {
+          background-color: #cbd5e1 !important;
+          color: #0f172a !important;
+          border-left: 1.8px solid #000000 !important;
+          border-right: 1.8px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-holiday-th {
+          background-color: #fde68a !important;
+          color: #451a03 !important;
+          box-shadow: inset 0 3px 0 0 #b45309 !important;
+          border-left: 1.6px solid #000000 !important;
+          border-right: 1.6px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-holiday-td {
+          border-left: 1.6px solid #000000 !important;
+          border-right: 1.6px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-holiday-work {
+          background-color: #fef3c7 !important;
+        }
+        #printable-team-calendar .pdf-col-holiday-off {
+          background-color: #fde68a !important;
+          color: #451a03 !important;
+        }
+        #printable-team-calendar .pdf-col-sunday-th {
+          background-color: #fecdd3 !important;
+          color: #881337 !important;
+          box-shadow: inset 0 3px 0 0 #be123c !important;
+          border-left: 1.6px solid #000000 !important;
+          border-right: 1.6px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-sunday-td {
+          border-left: 1.6px solid #000000 !important;
+          border-right: 1.6px solid #000000 !important;
+        }
+        #printable-team-calendar .pdf-col-sunday-work {
+          background-color: #ffe4e6 !important;
+        }
+        #printable-team-calendar .pdf-col-sunday-off {
+          background-color: #fecdd3 !important;
+          color: #881337 !important;
+        }
         @media print {
           @page {
             size: A4 landscape;
@@ -255,22 +348,62 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                 >
                   Colaborador
                 </th>
-                {days.map(d => (
-                  <th 
-                    key={d.num} 
-                    className={`border border-black px-0 py-0.5 text-center align-middle ${
-                      d.isSunday ? 'bg-gray-200' : d.isHoliday ? 'bg-gray-150' : ''
-                    }`}
-                    style={{ width: `${82 / Math.max(1, days.length)}%` }}
-                  >
-                    <div className="font-black text-[9px] leading-none tabular-nums">
-                      {String(d.num).padStart(2, '0')}
-                    </div>
-                    <div className={`text-[7.5px] font-black leading-none mt-0.5 ${d.isSunday ? 'text-black' : 'text-gray-700'}`}>
-                      {WEEKDAY_INITIALS[d.dow]}
-                    </div>
-                  </th>
-                ))}
+                {days.map(d => {
+                  const thSpecialClass = d.isStoreClosed
+                    ? 'pdf-col-closed-th'
+                    : d.isHoliday
+                      ? 'pdf-col-holiday-th'
+                      : d.isSunday
+                        ? 'pdf-col-sunday-th'
+                        : '';
+
+                  return (
+                    <th
+                      key={d.num}
+                      data-col-type={
+                        d.isStoreClosed ? 'closed' : d.isHoliday ? 'holiday' : d.isSunday ? 'sunday' : 'regular'
+                      }
+                      className={`border border-black px-0 py-0.5 text-center align-middle ${thSpecialClass}`}
+                      style={{ width: `${82 / Math.max(1, days.length)}%` }}
+                    >
+                      <div className="font-black text-[9px] leading-none tabular-nums">
+                        {String(d.num).padStart(2, '0')}
+                      </div>
+                      <div
+                        className={`text-[7.5px] font-black leading-none mt-0.5 ${
+                          d.isStoreClosed
+                            ? 'text-white'
+                            : d.isHoliday
+                              ? 'text-amber-950'
+                              : d.isSunday
+                                ? 'text-rose-950'
+                                : 'text-gray-700'
+                        }`}
+                      >
+                        {WEEKDAY_INITIALS[d.dow]}
+                      </div>
+                      {d.isStoreClosed ? (
+                        <div className="mt-0.5">
+                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-white text-slate-900">
+                            LF
+                          </span>
+                        </div>
+                      ) : d.isHoliday ? (
+                        <div className="mt-0.5">
+                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-amber-900 text-white">
+                            {d.isSunday ? 'D•FER' : 'FER'}
+                          </span>
+                        </div>
+                      ) : d.isSunday ? (
+                        <div className="mt-0.5">
+                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-rose-900 text-white">
+                            DOM
+                          </span>
+                        </div>
+                      ) : null}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -284,45 +417,63 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                       const isOut = !isEmployeeActiveOnDay(emp, d.dateStr, monthKey, d.num - 1);
                       const shift = isOut ? 'N/A' : (emp.shifts[monthKey]?.[d.num - 1] || 'T');
                       const isWorking = isWorkingShift(shift);
-                      
+
+                      const colFrameClass = d.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : d.isHoliday
+                          ? 'pdf-col-holiday-td'
+                          : d.isSunday
+                            ? 'pdf-col-sunday-td'
+                            : '';
+
                       let display = '';
                       let cellClass = '';
 
                       if (isOut || shift === 'N/A') {
-                        display = '-';
-                        cellClass = 'text-gray-400 bg-gray-50';
-                      } else if (shift === 'F') {
-                        display = 'F';
-                        cellClass = 'font-black bg-gray-100';
-                      } else if (shift.startsWith('FF')) {
-                        display = 'FF';
-                        cellClass = 'font-black bg-gray-100';
+                        display = '///';
+                        cellClass = 'pdf-cell-na font-mono font-black tracking-tighter text-[8px]';
                       } else if (shift === 'LF') {
                         display = 'LF';
-                        cellClass = 'font-black bg-gray-200';
+                        cellClass = 'pdf-col-closed-td font-black bg-slate-300 text-slate-900';
+                      } else if (shift === 'F') {
+                        display = 'F';
+                        cellClass = d.isHoliday
+                          ? 'pdf-col-holiday-off font-black'
+                          : d.isSunday
+                            ? 'pdf-col-sunday-off font-black'
+                            : 'font-black bg-gray-100';
+                      } else if (shift.startsWith('FF')) {
+                        display = 'FF';
+                        cellClass = d.isHoliday
+                          ? 'pdf-col-holiday-off font-black'
+                          : d.isSunday
+                            ? 'pdf-col-sunday-off font-black'
+                            : 'font-black bg-fuchsia-100 text-fuchsia-950';
                       } else if (shift === 'FE') {
                         display = 'FE';
-                        cellClass = 'font-black bg-gray-200';
+                        cellClass = 'font-black bg-sky-100 text-sky-950';
                       } else if (shift === 'AT') {
                         display = 'AT';
-                        cellClass = 'font-black bg-gray-200';
+                        cellClass = 'font-black bg-amber-100 text-amber-950';
                       } else if (shift === 'DO') {
                         display = 'DO';
-                        cellClass = 'font-black bg-gray-200';
+                        cellClass = 'font-black bg-purple-100 text-purple-950';
                       } else if (shift === 'C') {
                         display = 'C';
-                        cellClass = 'font-black bg-gray-100';
+                        cellClass = 'font-black bg-indigo-100 text-indigo-950';
                       } else if (isWorking) {
                         display = '';
-                        cellClass = '';
+                        cellClass = d.isHoliday
+                          ? 'pdf-col-holiday-work'
+                          : d.isSunday
+                            ? 'pdf-col-sunday-work'
+                            : '';
                       }
 
                       return (
-                        <td 
-                          key={d.num} 
-                          className={`border border-black p-0 text-center align-middle font-bold leading-tight ${cellClass} ${
-                            d.isSunday && !display ? 'bg-gray-50' : ''
-                          }`}
+                        <td
+                          key={d.num}
+                          className={`border border-black p-0 text-center align-middle font-bold leading-tight ${colFrameClass} ${cellClass}`}
                         >
                           {display}
                         </td>
@@ -341,7 +492,13 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   <td
                     key={stat.num}
                     className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
-                      stat.isSunday ? 'bg-gray-100' : ''
+                      stat.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : stat.isHoliday
+                          ? 'pdf-col-holiday-td pdf-col-holiday-work'
+                          : stat.isSunday
+                            ? 'pdf-col-sunday-td pdf-col-sunday-work'
+                            : ''
                     }`}
                   >
                     {stat.abertura}
@@ -356,7 +513,13 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   <td
                     key={stat.num}
                     className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
-                      stat.isSunday ? 'bg-gray-100' : ''
+                      stat.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : stat.isHoliday
+                          ? 'pdf-col-holiday-td pdf-col-holiday-work'
+                          : stat.isSunday
+                            ? 'pdf-col-sunday-td pdf-col-sunday-work'
+                            : ''
                     }`}
                   >
                     {stat.intermediario}
@@ -371,7 +534,13 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   <td
                     key={stat.num}
                     className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
-                      stat.isSunday ? 'bg-gray-100' : ''
+                      stat.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : stat.isHoliday
+                          ? 'pdf-col-holiday-td pdf-col-holiday-work'
+                          : stat.isSunday
+                            ? 'pdf-col-sunday-td pdf-col-sunday-work'
+                            : ''
                     }`}
                   >
                     {stat.fechamento}
@@ -386,7 +555,13 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   <td
                     key={stat.num}
                     className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
-                      stat.isSunday ? 'bg-gray-200' : ''
+                      stat.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : stat.isHoliday
+                          ? 'pdf-col-holiday-td pdf-col-holiday-off'
+                          : stat.isSunday
+                            ? 'pdf-col-sunday-td pdf-col-sunday-off'
+                            : ''
                     }`}
                   >
                     {stat.folgas}
@@ -400,7 +575,15 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                 {dailyStats.map(stat => (
                   <td
                     key={stat.num}
-                    className="border border-black p-0 text-center align-middle font-black tabular-nums text-[8.5px]"
+                    className={`border border-black p-0 text-center align-middle font-black tabular-nums text-[8.5px] ${
+                      stat.isStoreClosed
+                        ? 'pdf-col-closed-td'
+                        : stat.isHoliday
+                          ? 'pdf-col-holiday-td pdf-col-holiday-off'
+                          : stat.isSunday
+                            ? 'pdf-col-sunday-td pdf-col-sunday-off'
+                            : ''
+                    }`}
                   >
                     {stat.disponivel}
                   </td>
@@ -412,16 +595,17 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
 
         {/* Rodapé da Página 1 */}
         <div className="border-t border-black pt-1.5 mt-2 flex items-center justify-between text-[9px] font-bold shrink-0">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-black uppercase tracking-wider">Legenda:</span>
             <span><strong>Em branco</strong> Trabalho</span>
             <span><strong>F</strong> Folga Semanal</span>
             <span><strong>FF</strong> Compensatória Feriado</span>
             <span><strong>FE</strong> Férias</span>
             <span><strong>AT</strong> Atestado Médico</span>
-            <span><strong>DO</strong> Day Off Aniversário</span>
+            <span><strong>DO</strong> Day Off</span>
             <span><strong>LF</strong> Loja Fechada</span>
-            <span><strong>C</strong> Curso Teórico</span>
+            <span><strong>C</strong> Curso</span>
+            <span><strong className="font-mono">///</strong> Sem Vínculo / Fim Contrato</span>
           </div>
           <div className="font-black uppercase tracking-widest text-right">
             Página 1 de {totalPages} • {isPartialPeriod ? periodSubtitleLabel : 'Grade Mensal Oficial'}
@@ -775,9 +959,27 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   Colaborador
                 </th>
                 {sundays.map(d => (
-                  <th key={d.num} className="border border-black p-1.5 text-center bg-gray-100">
-                    <div className="font-black text-[11px]">DOMINGO {String(d.num).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')}</div>
-                    <div className="text-[8px] font-bold text-gray-600 uppercase">Dia {d.num}</div>
+                  <th
+                    key={d.num}
+                    className={`border border-black p-1.5 text-center ${
+                      d.isStoreClosed
+                        ? 'pdf-col-closed-th'
+                        : d.isHoliday
+                          ? 'pdf-col-holiday-th'
+                          : 'pdf-col-sunday-th'
+                    }`}
+                  >
+                    <div className="font-black text-[11px]">
+                      DOMINGO {String(d.num).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')}
+                    </div>
+                    <div
+                      className={`text-[8px] font-bold uppercase ${
+                        d.isStoreClosed ? 'text-slate-200' : 'text-gray-800'
+                      }`}
+                    >
+                      Dia {d.num}
+                      {d.isStoreClosed ? ' • LOJA FECHADA' : d.isHoliday ? ' • FERIADO' : ''}
+                    </div>
                   </th>
                 ))}
                 <th className="border border-black p-1 text-center w-20 uppercase font-black bg-gray-200">
@@ -812,7 +1014,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     }
                   } else {
                     consecutiveSundayStreak = 0;
-                    if (shift !== 'N/A') offSundaysCount++;
+                    if (shift !== 'N/A' && shift !== 'LF') offSundaysCount++;
                   }
 
                   return {
@@ -836,8 +1038,22 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     {sundayStatuses.map(s => {
                       if (s.isOut || s.shift === 'N/A') {
                         return (
-                          <td key={s.dayNum} className="border border-black p-1 text-center font-bold text-gray-400 bg-gray-50">
-                            —
+                          <td
+                            key={s.dayNum}
+                            className="border border-black p-1 text-center font-mono font-black tracking-tighter pdf-cell-na"
+                          >
+                            ///
+                          </td>
+                        );
+                      }
+
+                      if (s.shift === 'LF') {
+                        return (
+                          <td
+                            key={s.dayNum}
+                            className="border border-black p-1 text-center font-black pdf-col-closed-td"
+                          >
+                            LOJA FECHADA
                           </td>
                         );
                       }

@@ -207,6 +207,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     dayIdx: number,
     dateStr: string
   ): ShiftType => {
+    if (emp.hiredAt && dateStr < emp.hiredAt) return 'N/A';
+    if (emp.firedAt && dateStr > emp.firedAt) return 'N/A';
+
     if (emp.vacationStart) {
       const start = emp.vacationStart;
       const end = emp.vacationEnd || addDaysToISODate(start, 29);
@@ -313,8 +316,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
           } else {
             totalHours += 7.33;
           }
-        } else if (s === 'LF') {
-          // Loja Fechada interrompe sequência trabalhada mas não soma como folga semanal (F)
+        } else if (s === 'LF' || s === 'N/A') {
+          // Loja Fechada e Fora do Contrato interrompem sequência trabalhada mas não somam como folga semanal (F)
           currentStreak = 0;
         } else {
           currentStreak = 0;
@@ -1373,11 +1376,15 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
       ? ffInfo?.dateLabel
         ? `Ref. ${ffInfo.dateLabel}`
         : 'Folga Fer.'
-      : shift;
+      : shift === 'N/A'
+        ? '///'
+        : shift;
 
     const subLabel = isWorking
       ? 'Trabalho'
-      : shift === 'F'
+      : shift === 'N/A'
+        ? 'Sem Vínculo'
+        : shift === 'F'
         ? 'Folga'
         : isFF
           ? ffInfo?.holidayName
@@ -1803,13 +1810,13 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             return (
               <div
                 key={`out-${cell.day}`}
-                className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-200/70 dark:border-zinc-800/50 bg-zinc-50/40 dark:bg-zinc-900/25 p-2 sm:p-2.5 flex flex-col justify-between opacity-45"
+                className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-200/60 dark:bg-zinc-900/50 bg-[repeating-linear-gradient(-45deg,rgba(71,85,105,0.12)_0px,rgba(71,85,105,0.12)_2.5px,transparent_2.5px,transparent_6px)] p-2 sm:p-2.5 flex flex-col justify-between opacity-65"
               >
-                <span className="text-xs font-bold tabular-nums text-zinc-400 dark:text-zinc-600">
+                <span className="text-xs font-bold tabular-nums text-slate-500 dark:text-zinc-500">
                   {cell.day}
                 </span>
-                <span className="text-[9px] font-bold uppercase text-zinc-400 dark:text-zinc-600 text-center my-auto">
-                  —
+                <span className="text-xs font-mono font-black tracking-tighter text-slate-500 dark:text-zinc-500 text-center my-auto">
+                  ///
                 </span>
                 <div className="h-1" />
               </div>

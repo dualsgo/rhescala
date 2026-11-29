@@ -5,8 +5,10 @@ import { createRoot, Root } from 'react-dom/client';
 import { PrintableSchedule } from '../components/PrintableSchedule';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { PrintPeriodModal } from '../components/PrintPeriodModal';
+import { ShiftGrid } from '../components/ShiftGrid';
+import { DEFAULT_JORNADA_SETTINGS } from '../constants';
 import { createTestEmployee } from './fixtures';
-import { Employee, ShiftType } from '../types';
+import { Employee, Holiday, ShiftType } from '../types';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -74,6 +76,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
       root.unmount();
     });
     container.remove();
+    window.localStorage.removeItem('rhescala_grid_layout_mode');
     vi.restoreAllMocks();
   });
 
@@ -213,5 +216,75 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
       'Segunda',
       'Terça',
     ]);
+  });
+
+  it('4. exibe /// hachurado em fim de contrato/sem vínculo e destaca colunas de Domingo, Feriado e Loja Fechada no PDF e na Grade', () => {
+    const activeEmp = makeDec2026Employee();
+    const endedContractEmp = createTestEmployee({
+      id: 'emp-ended',
+      name: 'Lucas Temporario',
+      cargo: 'Apoio',
+      contractType: 'Sazonal',
+      firedAt: '2026-12-20',
+      shifts: {
+        '2026-12': Array.from({ length: 31 }, (_, i) => (i === 24 ? 'LF' : i > 19 ? 'N/A' : 'T')) as ShiftType[],
+      },
+    });
+    const municipalHoliday: Holiday[] = [{ id: 'hol-mun', date: '2026-12-08', name: 'Aniversário da Cidade', type: 'municipal', recurring: true }];
+
+    // Verifica no PDF (PrintableSchedule)
+    act(() => {
+      root.render(
+        <PrintableSchedule
+          employees={[activeEmp, endedContractEmp]}
+          currentMY={{ month: 11, year: 2026 }}
+          customHolidays={municipalHoliday}
+          monthNotes=""
+        />
+      );
+    });
+
+    const page1 = container.querySelector('.print-page-1')!;
+    // Células fora de contrato usam /// com classe hachurada .pdf-cell-na (e não '-')
+    const naCellsPdf = page1.querySelectorAll('td.pdf-cell-na');
+    expect(naCellsPdf.length).toBe(11); // Dias 21 a 31 de Lucas
+    expect(naCellsPdf[0].textContent?.trim()).toBe('///');
+    expect(page1.textContent).toContain('Sem Vínculo / Fim Contrato');
+
+    // Destaques das colunas: Feriado (08/12), Domingo (06/12) e Loja Fechada (25/12 Natal com LF)
+    expect(page1.querySelectorAll('th[data-col-type="holiday"]').length).toBeGreaterThanOrEqual(1);
+    expect(page1.querySelectorAll('th[data-col-type="sunday"]').length).toBeGreaterThanOrEqual(1);
+    expect(page1.querySelectorAll('th[data-col-type="closed"]').length).toBe(1);
+    expect(page1.querySelector('th[data-col-type="closed"]')?.textContent).toContain('LF');
+
+    // Verifica na Grade Interativa (ShiftGrid em modo tabela completa)
+    window.localStorage.setItem('rhescala_grid_layout_mode', 'traditional');
+    act(() => {
+      root.render(
+        <ShiftGrid
+          employees={[activeEmp, endedContractEmp]}
+          currentMY={{ month: 11, year: 2026 }}
+          selectedDayIdx={0}
+          customHolidays={municipalHoliday}
+          filter="all"
+          isEditable={false}
+          isReadOnly={false}
+          diffs={[]}
+          resolvedPositions={{}}
+          onUpdateEmployeeDailyHour={vi.fn()}
+          onUpdateTacticalPosition={vi.fn()}
+          onFilterChange={vi.fn()}
+          onOpenEmployeeCard={vi.fn()}
+          jornadaSettings={DEFAULT_JORNADA_SETTINGS}
+        />
+      );
+    });
+
+    clickButtonContainingText(container, /Tradicional/i);
+
+    expect(container.querySelectorAll('th[data-col-type="holiday"]').length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelectorAll('th[data-col-type="sunday"]').length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelectorAll('th[data-col-type="closed"]').length).toBe(1);
+    expect(container.textContent).toContain('///');
   });
 });
