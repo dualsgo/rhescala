@@ -93,7 +93,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     });
 
     clickButtonContainingText(container, /2ª Quinzena/i);
-    clickButtonContainingText(container, /Gerar PDF \/ Imprimir/i);
+    clickButtonContainingText(container, /Imprimir \/ Salvar PDF/i);
 
     expect(onConfirm).toHaveBeenCalledWith({
       periodType: 'q2',
@@ -117,7 +117,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
       );
     });
 
-    expect(container.textContent).toContain('1ª QUINZENA (01 A 15)');
+    expect(container.textContent).toContain('1ª QUINZENA (01 A 15 DE DEZEMBRO DE 2026)');
     expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 6 POR 1');
     const page1TableQ1 = container.querySelector('.print-page-1 table')!;
     const thTextsQ1 = Array.from(page1TableQ1.querySelectorAll('thead tr:first-child th')).map(
@@ -139,7 +139,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
       );
     });
 
-    expect(container.textContent).toContain('2ª QUINZENA (16 A 31)');
+    expect(container.textContent).toContain('2ª QUINZENA (16 A 31 DE DEZEMBRO DE 2026)');
     expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 5 POR 2');
     const page1TableQ2 = container.querySelector('.print-page-1 table')!;
     const thTextsQ2 = Array.from(page1TableQ2.querySelectorAll('thead tr:first-child th')).map(
