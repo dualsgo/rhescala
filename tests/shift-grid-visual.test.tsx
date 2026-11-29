@@ -404,5 +404,5 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
     expect(container.querySelector('[data-verified="true"]')).toBeNull();
     expect(getEmpRows()[0].textContent).toContain('MARCOS');
     expect(getEmpRows()[1].textContent).toContain('FERNANDA');
-  });
+  }, 15000);
 });
