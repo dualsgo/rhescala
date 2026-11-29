@@ -3,6 +3,12 @@ import { Employee, ShiftType, MonthYear, Holiday, JornadaSettings, ScheduleDiffI
 import { Icon } from './Icon';
 import { SHIFT_HOURS, buildHolidaySet, getNationalHolidays, getShortName, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS, isEmployeeActiveInMonth, isEmployeeHiddenInMonth, isEmployeeEligibleForMonth, PLACEHOLDER_EMPLOYEE_ID, normalizeProtectedDaysConfig, getTacticalLabel, getTacticalCellCode, getTacticalEmoji } from '../constants';
 import { FIVE_BY_TWO_EFFECTIVE_DATE, getEffectiveJornadaOnDate } from '../src/engine/config/schedule-constants';
+import {
+  getFiveByTwoWeeksForMonth,
+  evaluateEmployeeFiveByTwoWindow,
+  FiveByTwoDaySlot,
+  EmployeeFiveByTwoEvaluation,
+} from '../src/engine/config/five-by-two-weeks';
 import { getShiftClassification, isWorkingShift, resolveEffectiveShift, getPrevMonthWorkStreak, getPrevMonthConsecutive, calculateLunches, calculateDetailedLunches, DetailedLunchAssignment } from '../hooks/useScheduleEngine';
 import { OperationalGuideModal } from './OperationalGuideModal';
 import { MobileDayScheduleView } from './MobileDayScheduleView';
@@ -23,7 +29,9 @@ interface ShiftGridProps {
   filter: 'all' | 'sunday' | 'holiday' | 'week';
   onSelectDay?: (idx: number) => void;
   onUpdateShift?: (empId: string, dayIdx: number, newShift: ShiftType) => void;
+  onUpdateShiftInMonth?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateShifts?: (updates: { empId: string, dayIdx: number, newShift: ShiftType }[]) => void;
+  lfCountsAsRest?: boolean;
   onUpdateEmployeeDailyHour: (empId: string, dayIdx: number, newHour: string) => void;
   onUpdateTacticalPosition: (empId: string, dayIdx: number, newPos: string | null) => void;
   onShareWhatsApp?: (dayIdx: number) => void;
@@ -80,7 +88,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   filter,
   onSelectDay = () => {},
   onUpdateShift = () => {},
+  onUpdateShiftInMonth,
   onUpdateShifts = () => {},
+  lfCountsAsRest,
   onUpdateEmployeeDailyHour,
   onUpdateTacticalPosition,
   onOpenDayDetail = () => {},
@@ -282,12 +292,13 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   // Count active filters for mobile badge
   const activeFiltersCount = useMemo(() => {
     let count = 0;
+    if (filter !== 'all') count++;
     if (onlyWorkingToday) count++;
     if (selectedGroup) count++;
     if (contractFilter !== 'all') count++;
     if (hidePastDays) count++;
     return count;
-  }, [onlyWorkingToday, selectedGroup, contractFilter, hidePastDays]);
+  }, [filter, onlyWorkingToday, selectedGroup, contractFilter, hidePastDays]);
 
   // Auto-scroll logic to today's day on initial render
   useEffect(() => {
@@ -356,16 +367,82 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   const safeSelectedDayIdx = Math.min(Math.max(0, selectedDayIdx), Math.max(0, daysInMonth - 1));
   const holidaySet = useMemo(() => buildHolidaySet(currentMY.year, customHolidays), [currentMY.year, customHolidays]);
 
-  const days = useMemo(() => {
+  const MONTHS_SHORT_LABELS = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'] as const;
+
+  const days = useMemo<FiveByTwoDaySlot[]>(() => {
     return Array.from({ length: daysInMonth }, (_, i) => {
       const date = new Date(currentMY.year, currentMY.month, i + 1);
       const dow = date.getDay();
       const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
       const isHoliday = holidaySet.has(dateStr);
       const holidayObj = allHolidays.find(h => h.date === dateStr);
-      return { num: i + 1, weekday: ['DOM','SEG','TER','QUA','QUI','SEX','SAB'][dow], isSunday: dow === 0, isHoliday, holidayName: holidayObj?.name, dateStr };
+      return {
+        num: i + 1,
+        dayIdx: i,
+        dow,
+        year: currentMY.year,
+        month: currentMY.month,
+        monthKey,
+        shortMonthLabel: MONTHS_SHORT_LABELS[currentMY.month],
+        weekday: ['DOM','SEG','TER','QUA','QUI','SEX','SAB'][dow],
+        isSunday: dow === 0,
+        isHoliday,
+        holidayName: holidayObj?.name,
+        dateStr,
+        isFromPrevMonth: false,
+        isFromNextMonth: false,
+        isAdjacentMonth: false,
+      };
     });
-  }, [currentMY.year, currentMY.month, daysInMonth, holidaySet, allHolidays]);
+  }, [currentMY.year, currentMY.month, monthKey, daysInMonth, holidaySet, allHolidays]);
+
+  // Janelas contínuas de 7 dias do Filtro 5x2 (ancoradas em 16/12/2026)
+  const fiveByTwoWindows = useMemo(() => {
+    return getFiveByTwoWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
+  }, [currentMY.year, currentMY.month, customHolidays]);
+
+  const [selected5x2CycleIdx, setSelected5x2CycleIdx] = useState<number | null>(null);
+  const [fiveByTwoDisplayMode, setFiveByTwoDisplayMode] = useState<'isolate' | 'highlight'>(() => {
+    try {
+      const saved = localStorage.getItem('rhescala_5x2_display_mode');
+      if (saved === 'highlight' || saved === 'isolate') return saved;
+    } catch {}
+    return 'isolate';
+  });
+
+  const handleSetFiveByTwoDisplayMode = useCallback((mode: 'isolate' | 'highlight') => {
+    setFiveByTwoDisplayMode(mode);
+    try {
+      localStorage.setItem('rhescala_5x2_display_mode', mode);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (fiveByTwoWindows.length === 0) {
+      setSelected5x2CycleIdx(null);
+      return;
+    }
+    setSelected5x2CycleIdx(prev => {
+      if (prev !== null && fiveByTwoWindows.some(w => w.cycleIndex === prev)) {
+        return prev;
+      }
+      const selDate = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(safeSelectedDayIdx + 1).padStart(2, '0')}`;
+      const containing = fiveByTwoWindows.find(w => selDate >= w.startDate && selDate <= w.endDate);
+      return (containing || fiveByTwoWindows[0]).cycleIndex;
+    });
+  }, [fiveByTwoWindows, currentMY.year, currentMY.month, safeSelectedDayIdx]);
+
+  const active5x2Window = useMemo(() => {
+    if (filter !== 'week' || fiveByTwoWindows.length === 0) return null;
+    return fiveByTwoWindows.find(w => w.cycleIndex === selected5x2CycleIdx) || fiveByTwoWindows[0];
+  }, [filter, fiveByTwoWindows, selected5x2CycleIdx]);
+
+  const active5x2DateSet = useMemo(() => {
+    return new Set<string>(active5x2Window ? active5x2Window.days.map(d => d.dateStr) : []);
+  }, [active5x2Window]);
+
+  const effectiveLayoutMode: 'cubes' | 'traditional' =
+    filter === 'week' && fiveByTwoDisplayMode === 'highlight' ? 'traditional' : gridLayoutMode;
 
   const protectedConfig = useMemo(() => normalizeProtectedDaysConfig(protectedDaysConfig), [protectedDaysConfig]);
 
@@ -391,16 +468,60 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       isSundayWarning: boolean;
     }>();
 
-    for (const emp of activeMonthEmployees) {
-      const prevStreak = prevWorkStreaks.get(emp.id) || 0;
-      let runningStreak = prevStreak;
-      let runningSunCount = prevMonthConsecs.get(emp.id) || 0;
-      const monthShifts = emp.shifts[monthKey];
+    const prevAdjacent = active5x2Window ? active5x2Window.days.filter(d => d.isFromPrevMonth) : [];
+    const nextAdjacent = active5x2Window ? active5x2Window.days.filter(d => d.isFromNextMonth) : [];
 
-      for (let idx = 0; idx < days.length; idx++) {
-        const d = days[idx];
+    // Se houver dias do mês anterior na janela 5x2 dividida, reconstrói desde o início do mês anterior para continuidade exata
+    let timelineDays: FiveByTwoDaySlot[] = days;
+    let baseStreaks = prevWorkStreaks;
+    let baseSunConsecs = prevMonthConsecs;
+
+    if (prevAdjacent.length > 0) {
+      const pYear = prevAdjacent[0].year;
+      const pMonth = prevAdjacent[0].month;
+      const pKey = prevAdjacent[0].monthKey;
+      const pDaysCount = new Date(pYear, pMonth + 1, 0).getDate();
+      const pHolSet = buildHolidaySet(pYear, customHolidays);
+      const fullPrevDays: FiveByTwoDaySlot[] = Array.from({ length: pDaysCount }, (_, idx) => {
+        const dt = new Date(pYear, pMonth, idx + 1);
+        const dw = dt.getDay();
+        const ds = `${pKey}-${String(idx + 1).padStart(2, '0')}`;
+        return {
+          num: idx + 1,
+          dayIdx: idx,
+          dow: dw,
+          year: pYear,
+          month: pMonth,
+          monthKey: pKey,
+          shortMonthLabel: MONTHS_SHORT_LABELS[pMonth],
+          weekday: ['DOM','SEG','TER','QUA','QUI','SEX','SAB'][dw],
+          isSunday: dw === 0,
+          isHoliday: pHolSet.has(ds),
+          dateStr: ds,
+          isFromPrevMonth: true,
+          isFromNextMonth: false,
+          isAdjacentMonth: true,
+        };
+      });
+      timelineDays = [...fullPrevDays, ...days, ...nextAdjacent];
+      baseStreaks = getPrevMonthWorkStreak(employees, pYear, pMonth);
+      baseSunConsecs = getPrevMonthConsecutive(
+        employees.filter(e => e.status === 'active' && !e.isYoungApprentice),
+        pYear,
+        pMonth
+      );
+    } else if (nextAdjacent.length > 0) {
+      timelineDays = [...days, ...nextAdjacent];
+    }
+
+    for (const emp of activeMonthEmployees) {
+      let runningStreak = baseStreaks.get(emp.id) || 0;
+      let runningSunCount = baseSunConsecs.get(emp.id) || 0;
+
+      for (let i = 0; i < timelineDays.length; i++) {
+        const d = timelineDays[i];
         const checkDate = d.dateStr;
-        let s = monthShifts?.[idx];
+        let s = emp.shifts[d.monthKey]?.[d.dayIdx];
 
         if (emp.hiredAt && checkDate < emp.hiredAt) {
           s = 'N/A';
@@ -435,7 +556,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
           }
         }
 
-        map.set(`${emp.id}_${idx}`, {
+        map.set(`${emp.id}_${d.dateStr}`, {
           streak: runningStreak,
           currentSunCount: sunBefore,
           finalSundayStreak,
@@ -446,13 +567,23 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     }
 
     return map;
-  }, [activeMonthEmployees, days, monthKey, prevWorkStreaks, prevMonthConsecs]);
+  }, [activeMonthEmployees, employees, days, active5x2Window, customHolidays, prevWorkStreaks, prevMonthConsecs]);
 
   const todayStr = useMemo(() => toLocalISODate(), [currentMY.month, currentMY.year]);
 
   const daysRemainingCount = isCurrentMonth ? Math.max(0, daysInMonth - todayDayNum + 1) : 0;
 
-  const filteredDays = useMemo(() => {
+  const filteredDays = useMemo<FiveByTwoDaySlot[]>(() => {
+    if (filter === 'week') {
+      if (!active5x2Window) return days;
+      if (fiveByTwoDisplayMode === 'isolate') {
+        return active5x2Window.days;
+      }
+      const prevAdj = active5x2Window.days.filter(d => d.isFromPrevMonth);
+      const nextAdj = active5x2Window.days.filter(d => d.isFromNextMonth);
+      return [...prevAdj, ...days, ...nextAdj];
+    }
+
     let result = days;
     if (filter === 'sunday') result = result.filter(d => d.isSunday);
     else if (filter === 'holiday') result = result.filter(d => d.isHoliday);
@@ -462,7 +593,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       if (remaining.length > 0) return remaining;
     }
     return result;
-  }, [days, filter, hidePastDays, isCurrentMonth, todayDayNum]);
+  }, [days, filter, active5x2Window, fiveByTwoDisplayMode, hidePastDays, isCurrentMonth, todayDayNum]);
 
   const [cubeStartIdx, setCubeStartIdx] = useState<number>(() => {
     return Math.max(0, safeSelectedDayIdx);
@@ -493,7 +624,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     };
 
     const selectedNum = safeSelectedDayIdx + 1;
-    const idxInFiltered = filteredDays.findIndex(d => d.num === selectedNum);
+    const idxInFiltered = filteredDays.findIndex(d => !d.isAdjacentMonth && d.num === selectedNum);
     if (idxInFiltered !== -1) {
       setCubeStartIdx(prevIdx => {
         const clampedPrev = Math.min(Math.max(0, prevIdx), Math.max(0, filteredDays.length - 7));
@@ -508,33 +639,37 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     }
   }, [safeSelectedDayIdx, currentMY.month, currentMY.year, filteredDays]);
 
-  const visibleDays = useMemo(() => {
-    if (gridLayoutMode === 'cubes') {
+  const visibleDays = useMemo<FiveByTwoDaySlot[]>(() => {
+    if (filter === 'week') {
+      return filteredDays;
+    }
+    if (effectiveLayoutMode === 'cubes') {
       return filteredDays.slice(safeCubeStartIdx, safeCubeStartIdx + 7);
     }
     return filteredDays;
-  }, [gridLayoutMode, filteredDays, safeCubeStartIdx]);
+  }, [filter, effectiveLayoutMode, filteredDays, safeCubeStartIdx]);
 
   const dailyDetailedLunchesMap = useMemo(() => {
     const map = new Map<string, DetailedLunchAssignment>();
     visibleDays.forEach(d => {
-      const dayIdx = d.num - 1;
+      const dayIdx = d.dayIdx;
+      const dMonthKey = d.monthKey;
       const isSun = d.isSunday;
       const isHol = d.isHoliday;
       const workingInDay = activeMonthEmployees.filter(emp => {
-        const s = (emp.shifts[monthKey] || [])[dayIdx] || 'T';
+        const s = (emp.shifts[dMonthKey] || [])[dayIdx] || 'T';
         return isWorkingShift(s) || s === 'C';
       });
       const detailedLunches = calculateDetailedLunches(workingInDay, isHol, isSun, undefined, jornadaSettings, {
-        monthKey,
+        monthKey: dMonthKey,
         dayIdx,
       });
       detailedLunches.forEach((dl) => {
-        map.set(`${dl.employeeId || dl.member?.id}_${dayIdx}`, dl);
+        map.set(`${dl.employeeId || dl.member?.id}_${d.dateStr}`, dl);
       });
     });
     return map;
-  }, [visibleDays, activeMonthEmployees, monthKey, jornadaSettings]);
+  }, [visibleDays, activeMonthEmployees, jornadaSettings]);
 
   const dailyLunchesMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -621,6 +756,33 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       return (originalOrder.get(a.id) ?? 0) - (originalOrder.get(b.id) ?? 0);
     });
   }, [employees, currentMY.year, currentMY.month, contractFilter, onlyWorkingToday, selectedGroup, monthKey, safeSelectedDayIdx, selectedDayDateStr, days, jornadaSettings]);
+
+  const effectiveLfCountsAsRest = Boolean(lfCountsAsRest ?? jornadaSettings?.rulesConfig?.lfCountsAsRest);
+
+  const fiveByTwoEvalByEmp = useMemo(() => {
+    const map = new Map<string, EmployeeFiveByTwoEvaluation>();
+    if (!active5x2Window) return map;
+    for (const emp of activeMonthEmployees) {
+      map.set(emp.id, evaluateEmployeeFiveByTwoWindow(emp, active5x2Window.days, effectiveLfCountsAsRest));
+    }
+    return map;
+  }, [active5x2Window, activeMonthEmployees, effectiveLfCountsAsRest]);
+
+  const fiveByTwoSummary = useMemo(() => {
+    let ok = 0;
+    let deficit = 0;
+    let surplus = 0;
+    if (active5x2Window) {
+      displayedEmployees.forEach(emp => {
+        const ev = fiveByTwoEvalByEmp.get(emp.id);
+        if (!ev) return;
+        if (ev.status === 'ok') ok++;
+        else if (ev.status === 'deficit') deficit++;
+        else if (ev.status === 'surplus') surplus++;
+      });
+    }
+    return { ok, deficit, surplus };
+  }, [active5x2Window, displayedEmployees, fiveByTwoEvalByEmp]);
 
   return (
     <div className="flex flex-col gap-3 sm:gap-4 relative h-full">
@@ -794,6 +956,21 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               >
                 <Icon name={onlyWorkingToday ? 'check_circle' : 'group'} className="text-xs" />
                 <span>{onlyWorkingToday ? `Trabalhando (${displayedEmployees.length})` : 'Ocultar Folgas'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onFilterChange(filter === 'week' ? 'all' : 'week')}
+                aria-pressed={filter === 'week'}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
+                  filter === 'week'
+                    ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20'
+                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400'
+                }`}
+                title="Ativar ou desativar o Filtro 5x2 (semanas contínuas de 7 dias a partir de 16/12)"
+              >
+                <Icon name="date_range" className="text-xs" />
+                <span>Filtro 5x2</span>
               </button>
             </div>
 
@@ -1043,6 +1220,23 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               <span>{onlyWorkingToday ? `Trabalhando (${displayedEmployees.length})` : 'Ocultar Folgas'}</span>
             </button>
 
+            {/* Atalho Rápido: Filtro 5x2 (Semanas de 7 dias iniciando em 16/12) */}
+            <button
+              type="button"
+              onClick={() => onFilterChange(filter === 'week' ? 'all' : 'week')}
+              aria-pressed={filter === 'week'}
+              aria-label="Ativar Filtro 5x2 por semanas de 7 dias"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
+                filter === 'week'
+                  ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20 ring-2 ring-purple-500/25'
+                  : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400 hover:text-purple-700 dark:hover:text-purple-300'
+              }`}
+              title="Filtro 5x2: Exibir ou destacar as semanas contínuas de 7 dias (a partir de 16/12) e auditar 2 folgas por período"
+            >
+              <Icon name="date_range" className="text-xs" />
+              <span>Filtro 5x2</span>
+            </button>
+
             {/* Restantes (se for mês corrente) */}
             {isCurrentMonth && (
               <button
@@ -1184,8 +1378,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
           </div>
         </div>
 
-        {/* Barra de Navegação de 7 em 7 Dias (Visível quando Modo Cubos está ativo) */}
-        {gridLayoutMode === 'cubes' && (
+        {/* Barra de Navegação de 7 em 7 Dias (Visível quando Modo Cubos está ativo e Filtro 5x2 inativo) */}
+        {gridLayoutMode === 'cubes' && filter !== 'week' && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-zinc-900 px-3 py-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs w-full">
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400">
@@ -1418,6 +1612,145 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         )}
       </div>
 
+      {/* Barra Dedicada do FILTRO 5x2 (Visível em Desktop e Mobile quando filter === 'week') */}
+      {filter === 'week' && (
+        <div className="flex flex-col gap-2 bg-purple-50/70 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800/70 px-3.5 py-2.5 rounded-2xl shadow-xs">
+          {fiveByTwoWindows.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-purple-900 dark:text-purple-200">
+                <Icon name="info" className="text-base text-purple-600 dark:text-purple-400" />
+                <span>A jornada 5x2 inicia em <strong>16/12/2026</strong>. Este mês é anterior à vigência do Filtro 5x2.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onFilterChange('all')}
+                className="px-3 py-1 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-black uppercase tracking-wider transition-all"
+              >
+                Voltar ao Mês Todo
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Esquerda: Título + Janela Atual + Indicador de Dias Divididos */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-purple-700 dark:text-purple-300">
+                  <Icon name="date_range" className="text-sm" />
+                  <span>Filtro 5x2:</span>
+                </div>
+                {active5x2Window && (
+                  <span className="text-xs font-black tabular-nums px-2.5 py-0.5 rounded-lg bg-purple-600 text-white shadow-2xs">
+                    {active5x2Window.label} (7 dias)
+                  </span>
+                )}
+                {active5x2Window?.hasPrevMonthDays && (
+                  <span
+                    className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
+                    title="Esta semana 5x2 começou no mês anterior — os dias do mês anterior estão incluídos na visualização"
+                  >
+                    + Mês Anterior
+                  </span>
+                )}
+                {active5x2Window?.hasNextMonthDays && (
+                  <span
+                    className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-300 dark:border-sky-800"
+                    title="Esta semana 5x2 termina no próximo mês — os dias finais estão incluídos para fechar os 7 dias"
+                  >
+                    + Próximo Mês
+                  </span>
+                )}
+              </div>
+
+              {/* Centro: Seletor dos Períodos de 7 Dias (16–22, 23–29, 30/12–05/01...) */}
+              <div className="flex flex-wrap items-center gap-1 bg-white/90 dark:bg-zinc-900/90 p-1 rounded-xl border border-purple-200/80 dark:border-purple-800/60">
+                {fiveByTwoWindows.map((win) => {
+                  const isWinActive = active5x2Window?.cycleIndex === win.cycleIndex;
+                  return (
+                    <button
+                      key={win.cycleIndex}
+                      type="button"
+                      onClick={() => setSelected5x2CycleIdx(win.cycleIndex)}
+                      aria-pressed={isWinActive}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black tabular-nums transition-all cursor-pointer ${
+                        isWinActive
+                          ? 'bg-purple-600 text-white shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-300 hover:bg-purple-100 dark:hover:bg-purple-900/40'
+                      }`}
+                      title={`Ciclo 5x2 #${win.cycleIndex + 1}: ${win.label}`}
+                    >
+                      {win.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Direita: Alternador (Somente 7 Dias vs Destacar na Grade) + Semáforo de 2 Folgas */}
+              <div className="flex flex-wrap items-center gap-2">
+                {!isReadOnly && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-black px-2.5 py-1 rounded-xl bg-white/80 dark:bg-zinc-900/80 border border-zinc-200 dark:border-zinc-800">
+                    <span className="text-emerald-600 dark:text-emerald-400" title="Colaboradores dentro do previsto (exatamente 2 folgas nos 7 dias)">
+                      ● {fiveByTwoSummary.ok} OK (2F)
+                    </span>
+                    <span className="text-zinc-300 dark:text-zinc-700">|</span>
+                    <span className="text-rose-600 dark:text-rose-400" title="Colaboradores fora do previsto (0 ou 1 folga nos 7 dias)">
+                      ● {fiveByTwoSummary.deficit} Falta (&lt;2F)
+                    </span>
+                    {fiveByTwoSummary.surplus > 0 && (
+                      <>
+                        <span className="text-zinc-300 dark:text-zinc-700">|</span>
+                        <span className="text-amber-600 dark:text-amber-400" title="Colaboradores com 3 ou mais folgas nos 7 dias">
+                          ● {fiveByTwoSummary.surplus} Extra (3+F)
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center bg-white dark:bg-zinc-900 p-0.5 rounded-xl border border-purple-200 dark:border-purple-800">
+                  <button
+                    type="button"
+                    onClick={() => handleSetFiveByTwoDisplayMode('isolate')}
+                    aria-pressed={fiveByTwoDisplayMode === 'isolate'}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      fiveByTwoDisplayMode === 'isolate'
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                    title="Exibir somente as 7 colunas da semana 5x2 selecionada (igual ao filtro de Domingos)"
+                  >
+                    <Icon name="filter_alt" className="text-xs" />
+                    <span>Somente 7 Dias</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetFiveByTwoDisplayMode('highlight')}
+                    aria-pressed={fiveByTwoDisplayMode === 'highlight'}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      fiveByTwoDisplayMode === 'highlight'
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                    title="Manter o mês completo na grade e destacar/contornar a semana 5x2 selecionada"
+                  >
+                    <Icon name="select_all" className="text-xs" />
+                    <span>Destacar na Grade</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onFilterChange('all')}
+                  className="p-1.5 rounded-xl text-purple-600 dark:text-purple-400 hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors"
+                  title="Sair do Filtro 5x2 e voltar ao Mês Todo"
+                  aria-label="Sair do Filtro 5x2"
+                >
+                  <Icon name="close" className="text-sm" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Grid Container */}
       <div className={`bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden flex-1 flex-col relative ${
         mobileViewMode === 'daily' ? 'hidden lg:flex' : 'flex'
@@ -1489,7 +1822,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     </div>
 
                     {/* Linha 3 (Modo Cubos): Navegação Rápida de 7 Dias no Cabeçalho */}
-                    {gridLayoutMode === 'cubes' && (
+                    {effectiveLayoutMode === 'cubes' && filter !== 'week' && (
                       <div className="flex items-center justify-between gap-1 pt-1 border-t border-zinc-200/60 dark:border-zinc-800/60">
                         <button
                           type="button"
@@ -1517,49 +1850,77 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   </div>
                 </th>
                 {visibleDays.map(d => {
-                  const dayIdx = d.num - 1;
+                  const dayIdx = d.dayIdx;
+                  const dMonthKey = d.monthKey;
                   const stats = employees.reduce((acc, emp) => {
                     if (!isEmployeeActiveInMonth(emp, currentMY.year, currentMY.month)) return acc;
-                    const effShift = resolveEffectiveShift(emp, d.dateStr, monthKey, dayIdx);
+                    const effShift = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
                     if (isWorkingShift(effShift)) {
                       acc.total++;
                     }
                     return acc;
                   }, { total: 0 });
 
-                  const isSelected = safeSelectedDayIdx === dayIdx;
+                  const isSelected = !d.isAdjacentMonth && safeSelectedDayIdx === dayIdx;
                   const todayStr = toLocalISODate();
                   const isToday = d.dateStr === todayStr;
-                  const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'DOM';
-                  const isProtected = Boolean(protectedConfig && protectedConfig[d.num]);
+                  const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
+                  const isProtected = !d.isAdjacentMonth && Boolean(protectedConfig && protectedConfig[d.num]);
                   const isPast = d.dateStr < todayStr;
-                  const pastDimClass = isPast && !isSelected && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale select-none' : '';
+                  const pastDimClass = filter !== 'week' && isPast && !isSelected && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale select-none' : '';
+                  const in5x2Win = Boolean(active5x2Window && active5x2DateSet.has(d.dateStr));
+                  const is5x2Start = Boolean(active5x2Window && d.dateStr === active5x2Window.startDate);
+                  const is5x2End = Boolean(active5x2Window && d.dateStr === active5x2Window.endDate);
+                  const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
+                    ? 'opacity-35 hover:opacity-90 transition-opacity'
+                    : '';
                   const focusDimClass = focusSelectedDay && !isSelected ? 'opacity-40 hover:opacity-100 transition-opacity duration-150' : '';
                   const focusHighlight = isSelected && focusSelectedDay ? 'bg-orange-500/15 ring-2 ring-orange-500 shadow-sm z-20' : isSelected ? 'bg-orange-500/10 ring-2 ring-inset ring-orange-500/30' : '';
+                  const fiveByTwoHeaderFrame = in5x2Win
+                    ? `border-t-4 border-t-purple-600 bg-purple-50/70 dark:bg-purple-950/30 ${is5x2Start ? 'border-l-2 border-l-purple-600' : ''} ${is5x2End ? 'border-r-2 border-r-purple-600' : ''}`
+                    : '';
 
                   return (
                     <th 
-                      key={d.num} 
-                      onClick={() => isSelected && !isReadOnly ? onOpenDayDetail(dayIdx) : onSelectDay(dayIdx)}
-                      className={`sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 cursor-pointer transition-all ${
-                        gridLayoutMode === 'cubes'
+                      key={d.dateStr} 
+                      onClick={() => {
+                        if (d.isAdjacentMonth) return;
+                        if (isSelected && !isReadOnly) onOpenDayDetail(dayIdx);
+                        else onSelectDay(dayIdx);
+                      }}
+                      className={`sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 ${d.isAdjacentMonth ? 'cursor-default' : 'cursor-pointer'} transition-all ${
+                        effectiveLayoutMode === 'cubes'
                           ? 'p-2.5 min-w-[116px] w-[calc((100%-240px)/7)]'
                           : 'p-2 min-w-[46px] w-[48px]'
                       } ${
-                        isToday ? 'border-t-4 border-t-orange-500 bg-orange-500/10 dark:bg-orange-950/20' : ''
-                      } ${pastDimClass} ${focusDimClass} ${
+                        fiveByTwoHeaderFrame
+                          ? fiveByTwoHeaderFrame
+                          : isToday
+                          ? 'border-t-4 border-t-orange-500 bg-orange-500/10 dark:bg-orange-950/20'
+                          : ''
+                      } ${pastDimClass} ${non5x2DimClass} ${focusDimClass} ${
                         focusHighlight 
                           ? focusHighlight 
-                          : isWeekend 
+                          : !fiveByTwoHeaderFrame && isWeekend 
                           ? 'bg-zinc-100 dark:bg-zinc-900' 
-                          : d.isHoliday 
+                          : !fiveByTwoHeaderFrame && d.isHoliday 
                           ? 'bg-amber-50 dark:bg-amber-950/60' 
-                          : 'bg-zinc-50 dark:bg-zinc-900'
+                          : !fiveByTwoHeaderFrame
+                          ? 'bg-zinc-50 dark:bg-zinc-900'
+                          : ''
                       }`}
                     >
                       <div className="flex flex-col items-center gap-0.5 relative">
                         <div className="flex items-center gap-1">
                           <span className={`text-[11px] font-bold uppercase ${d.isSunday ? 'text-rose-500' : 'text-zinc-400'}`}>{d.weekday}</span>
+                          {d.isAdjacentMonth && (
+                            <span
+                              className="text-[9px] font-black px-1 rounded bg-purple-100 text-purple-700 dark:bg-purple-900/70 dark:text-purple-200"
+                              title={`Dia pertencente a ${d.shortMonthLabel}/${d.year}`}
+                            >
+                              {d.shortMonthLabel}
+                            </span>
+                          )}
                           {d.isHoliday && (
                             <span className="text-[10px] font-black px-1 rounded bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" title={`Feriado: ${d.holidayName || 'Feriado'}`}>
                               FER
@@ -1579,10 +1940,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                             </span>
                           )}
                         </div>
-                        <span className={`${gridLayoutMode === 'cubes' ? 'text-base font-black' : 'text-sm font-bold'} tabular-nums ${d.isSunday ? 'text-rose-600' : isToday ? 'text-orange-600 dark:text-orange-400 font-black' : 'text-zinc-900 dark:text-zinc-100'}`}>
+                        <span className={`${effectiveLayoutMode === 'cubes' ? 'text-base font-black' : 'text-sm font-bold'} tabular-nums ${d.isSunday ? 'text-rose-600' : isToday ? 'text-orange-600 dark:text-orange-400 font-black' : 'text-zinc-900 dark:text-zinc-100'}`}>
                           {d.num}
                         </span>
-                        <span className={`text-[11px] font-bold tabular-nums ${gridLayoutMode === 'cubes' ? 'px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 mt-0.5' : 'text-zinc-400'}`}>
+                        <span className={`text-[11px] font-bold tabular-nums ${effectiveLayoutMode === 'cubes' ? 'px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 mt-0.5' : 'text-zinc-400'}`}>
                           T:{stats.total}
                         </span>
                       </div>
@@ -1720,19 +2081,22 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           </div>
                         </td>
                         {visibleDays.map(d => {
-                          const dayIdx = d.num - 1;
+                          const dayIdx = d.dayIdx;
+                          const dMonthKey = d.monthKey;
                           const countWorking = emps.filter(emp => {
-                            const s = resolveEffectiveShift(emp, d.dateStr, monthKey, dayIdx);
+                            const s = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
                             return isWorkingShift(s);
                           }).length;
-                          const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'DOM';
-                          const isSelected = safeSelectedDayIdx === dayIdx;
+                          const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
+                          const isSelected = !d.isAdjacentMonth && safeSelectedDayIdx === dayIdx;
+                          const in5x2Win = Boolean(active5x2Window && active5x2DateSet.has(d.dateStr));
+                          const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win ? 'opacity-35' : '';
                           return (
                             <td 
-                              key={d.num} 
+                              key={d.dateStr} 
                               className={`h-7 border-b border-zinc-200/80 dark:border-zinc-800 ${
-                                gridLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-240px)/7)]' : 'min-w-[46px] w-[48px]'
-                              } text-center font-bold text-[11px] tabular-nums transition-colors ${
+                                effectiveLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-240px)/7)]' : 'min-w-[46px] w-[48px]'
+                              } text-center font-bold text-[11px] tabular-nums transition-colors ${non5x2DimClass} ${
                                 isSelected 
                                   ? 'bg-orange-500/10 dark:bg-orange-950/20' 
                                   : isWeekend 
@@ -1903,6 +2267,27 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                      {emp.workPeriod || '10h às 18h20'}
                                    </span>
                                    <div className="flex items-center gap-1 shrink-0">
+                                     {filter === 'week' && active5x2Window && !isReadOnly && (() => {
+                                       const ev = fiveByTwoEvalByEmp.get(emp.id);
+                                       if (!ev) return null;
+                                       const pillClass =
+                                         ev.status === 'ok'
+                                           ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                                           : ev.status === 'deficit'
+                                           ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700'
+                                           : ev.status === 'surplus'
+                                           ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                                           : 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800';
+                                       return (
+                                         <span
+                                           data-5x2-status={ev.status}
+                                           title={ev.tooltip}
+                                           className={`text-[10px] px-1.5 py-0.5 rounded border font-black uppercase tracking-tight tabular-nums ${pillClass}`}
+                                         >
+                                           {ev.badgeText}
+                                         </span>
+                                       );
+                                     })()}
                                      {emp.contractType === 'Sazonal' && (
                                        <span className="text-[11px] px-1 rounded bg-amber-100 text-amber-600 font-bold uppercase tracking-wider">Sazonal</span>
                                      )}
@@ -1916,12 +2301,13 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                             {/* Shift Cells */}
                             {visibleDays.map(d => {
-                              const dayIdx = d.num - 1;
+                              const dayIdx = d.dayIdx;
+                              const cellMonthKey = d.monthKey;
                               const fullDate = d.dateStr;
-                              const rawShift = resolveEffectiveShift(emp, fullDate, monthKey, dayIdx);
+                              const rawShift = resolveEffectiveShift(emp, fullDate, cellMonthKey, dayIdx);
                               const shift = isWorkingShift(rawShift) ? 'T' : rawShift;
 
-                              const metrics = cellMetricsMap.get(`${emp.id}_${dayIdx}`);
+                              const metrics = cellMetricsMap.get(`${emp.id}_${fullDate}`);
                               const streak = metrics?.streak || 0;
                               const isSunday = d.isSunday;
                               const isSundayViolation = metrics?.isSundayViolation || false;
@@ -2049,22 +2435,52 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                               const hasAlert = streak > 6 && isWorkingDay;
                               const hasCellViolation = hasAlert || isSundayViolation;
                               const isPast = d.dateStr < todayStr;
-                              const isSelectedCol = safeSelectedDayIdx === dayIdx;
-                              const pastDimClass = isPast && !isSelectedCol && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale' : '';
+                              const isSelectedCol = !d.isAdjacentMonth && safeSelectedDayIdx === dayIdx;
+                              const pastDimClass = filter !== 'week' && isPast && !isSelectedCol && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale' : '';
                               const dayRequest = !isReadOnly ? (emp.requests || []).find(r => r.date === fullDate) : undefined;
-                              const cellDiff = diffsMap.get(`${emp.id}_${dayIdx}`);
+                              const cellDiff = !d.isAdjacentMonth ? diffsMap.get(`${emp.id}_${dayIdx}`) : undefined;
                                const focusDimColClass = focusSelectedDay && !isSelectedCol ? 'opacity-40 hover:opacity-100 transition-opacity duration-150' : '';
                                const focusHighlight = isSelectedCol && focusSelectedDay ? 'ring-2 ring-inset ring-orange-500 bg-orange-500/10 dark:bg-orange-950/30' : isSelectedCol ? 'ring-2 ring-inset ring-orange-400/40' : '';
 
+                               const in5x2Win = Boolean(active5x2Window && active5x2DateSet.has(d.dateStr));
+                               const is5x2Start = Boolean(active5x2Window && d.dateStr === active5x2Window.startDate);
+                               const is5x2End = Boolean(active5x2Window && d.dateStr === active5x2Window.endDate);
+                               const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
+                                 ? 'opacity-35 hover:opacity-95 transition-opacity'
+                                 : '';
+                               const emp5x2Eval = in5x2Win ? fiveByTwoEvalByEmp.get(emp.id) : undefined;
+                               const fiveByTwoContourClass = in5x2Win
+                                 ? (() => {
+                                     const st = isReadOnly ? 'viewer' : emp5x2Eval?.status || 'ok';
+                                     if (st === 'ok') {
+                                       return `border-t-2 border-b-2 border-t-emerald-500 border-b-emerald-500 bg-emerald-500/10 dark:bg-emerald-950/30 ${
+                                         is5x2Start ? 'border-l-2 border-l-emerald-500' : ''
+                                       } ${is5x2End ? 'border-r-2 border-r-emerald-500' : ''}`;
+                                     }
+                                     if (st === 'deficit') {
+                                       return `border-t-2 border-b-2 border-t-rose-500 border-b-rose-500 bg-rose-500/12 dark:bg-rose-950/35 ${
+                                         is5x2Start ? 'border-l-2 border-l-rose-500' : ''
+                                       } ${is5x2End ? 'border-r-2 border-r-rose-500' : ''}`;
+                                     }
+                                     if (st === 'surplus') {
+                                       return `border-t-2 border-b-2 border-t-amber-500 border-b-amber-500 bg-amber-500/10 dark:bg-amber-950/30 ${
+                                         is5x2Start ? 'border-l-2 border-l-amber-500' : ''
+                                       } ${is5x2End ? 'border-r-2 border-r-amber-500' : ''}`;
+                                     }
+                                     return `border-t-2 border-b-2 border-t-purple-400/80 border-b-purple-400/80 bg-purple-500/5 ${
+                                       is5x2Start ? 'border-l-2 border-l-purple-500' : ''
+                                     } ${is5x2End ? 'border-r-2 border-r-purple-500' : ''}`;
+                                   })()
+                                 : '';
 
-                                const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'DOM';
+                                const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
                                 const cellStyle = getShiftCellStyle(shift);
-                                const assignedRole = emp.dailyAssignedRoles?.[monthKey]?.[d.num - 1] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
+                                const assignedRole = emp.dailyAssignedRoles?.[cellMonthKey]?.[dayIdx] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
                                 const roleMeta = ROLE_VISUAL_MAP[assignedRole];
-                                const dayHour = (emp.dailyHours[monthKey] || [])[d.num - 1] || emp.workPeriod || getDefaultHourForDay(emp, d.isHoliday, d.isSunday);
-                                const dayLunch = dailyLunchesMap.get(`${emp.id}_${d.num - 1}`);
+                                const dayHour = (emp.dailyHours[cellMonthKey] || [])[dayIdx] || emp.workPeriod || getDefaultHourForDay(emp, d.isHoliday, d.isSunday);
+                                const dayLunch = dailyLunchesMap.get(`${emp.id}_${fullDate}`);
                                 const buttonTitle = (() => {
-                                  const decisionReason = emp.decisionReasons?.[monthKey]?.[d.num - 1];
+                                  const decisionReason = emp.decisionReasons?.[cellMonthKey]?.[dayIdx];
                                   const reasonLabel = decisionReason ? DECISION_REASON_LABELS[decisionReason] : undefined;
                                   let baseTitle: string | undefined = undefined;
 
@@ -2103,16 +2519,21 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                                 return (
                                   <td
-                                    key={d.num}
+                                    key={d.dateStr}
+                                    data-5x2-cell={in5x2Win ? (emp5x2Eval?.status || 'active') : undefined}
                                     className={`${
-                                      gridLayoutMode === 'cubes'
+                                      effectiveLayoutMode === 'cubes'
                                         ? 'p-1.5 min-w-[116px] w-[calc((100%-240px)/7)] align-middle'
                                         : 'py-1 px-1 min-w-[46px] h-[48px]'
-                                    } border-b ${
-                                      isRowVerified
-                                        ? 'border-emerald-200/70 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/25'
-                                        : `border-zinc-100 dark:border-zinc-800 ${isWeekend ? 'bg-zinc-100/60 dark:bg-zinc-900/60' : ''}`
-                                    } text-center transition-all relative ${pastDimClass} ${focusDimColClass} ${focusHighlight} ${
+                                    } ${
+                                      fiveByTwoContourClass
+                                        ? fiveByTwoContourClass
+                                        : `border-b ${
+                                            isRowVerified
+                                              ? 'border-emerald-200/70 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/25'
+                                              : `border-zinc-100 dark:border-zinc-800 ${isWeekend ? 'bg-zinc-100/60 dark:bg-zinc-900/60' : ''}`
+                                          }`
+                                    } text-center transition-all relative ${pastDimClass} ${non5x2DimClass} ${focusDimColClass} ${focusHighlight} ${
                                       !isReadOnly && hasCellViolation
                                         ? 'ring-2 ring-inset ring-red-500 bg-red-500/10'
                                         : !isReadOnly && isSundayWarning
@@ -2120,12 +2541,12 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         : ''
                                     }`}
                                   >
-                                    {gridLayoutMode === 'cubes' ? (
+                                    {effectiveLayoutMode === 'cubes' ? (
                                       /* ============================================================ */
                                       /* MODO CUBOS (7 EM 7 DIAS) — ESTILO TABELA PERIÓDICA           */
                                       /* ============================================================ */
                                       <div
-                                        onClick={() => onSelectDay(d.num - 1)}
+                                        onClick={() => { if (!d.isAdjacentMonth) onSelectDay(dayIdx); }}
                                         className={`relative group flex flex-col justify-between w-full min-h-[100px] p-2 rounded-2xl border-2 transition-all shadow-xs hover:shadow-md cursor-pointer select-none ${cellStyle.bg} ${cellStyle.border} ${
                                           dayRequest
                                             ? dayRequest.status === 'granted'
@@ -2322,7 +2743,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                   onOpenEmployeeCard(emp, 'atestado', fullDate);
                                                   return;
                                                 }
-                                                onUpdateShift(emp.id, d.num - 1, val as ShiftType);
+                                                if (d.isAdjacentMonth && onUpdateShiftInMonth) {
+                                                  onUpdateShiftInMonth(emp.id, cellMonthKey, dayIdx, val as ShiftType);
+                                                } else if (!d.isAdjacentMonth) {
+                                                  onUpdateShift(emp.id, dayIdx, val as ShiftType);
+                                                }
                                               }}
                                               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-50"
                                             >
@@ -2516,7 +2941,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                 onOpenEmployeeCard(emp, 'atestado', fullDate);
                                                 return;
                                               }
-                                              onUpdateShift(emp.id, d.num - 1, val as ShiftType);
+                                              if (d.isAdjacentMonth && onUpdateShiftInMonth) {
+                                                onUpdateShiftInMonth(emp.id, cellMonthKey, dayIdx, val as ShiftType);
+                                              } else if (!d.isAdjacentMonth) {
+                                                onUpdateShift(emp.id, dayIdx, val as ShiftType);
+                                              }
                                             }}
                                             className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-50"
                                           >
@@ -2686,14 +3115,15 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   </div>
                 </td>
                 {visibleDays.map(d => {
-                  const dayIdx = d.num - 1;
+                  const dayIdx = d.dayIdx;
+                  const dMonthKey = d.monthKey;
                   const count = displayedEmployees.filter(emp => {
-                    const s = resolveEffectiveShift(emp, d.dateStr, monthKey, dayIdx);
+                    const s = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
                     return isWorkingShift(s);
                   }).length;
-                  const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'DOM';
+                  const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
                   return (
-                    <td key={d.num} className={`sticky bottom-0 z-20 py-1.5 px-1 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
+                    <td key={d.dateStr} className={`sticky bottom-0 z-20 py-1.5 px-1 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
                       isWeekend ? 'bg-zinc-100 dark:bg-zinc-900' : 'bg-zinc-50 dark:bg-zinc-900'
                     }`}>
                       <span className="text-zinc-900 dark:text-zinc-100 font-extrabold">{count}</span>
@@ -2714,20 +3144,21 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                       </div>
                     </td>
                     {visibleDays.map(d => {
-                      const dayIdx = d.num - 1;
+                      const dayIdx = d.dayIdx;
+                      const dMonthKey = d.monthKey;
                       const count = displayedEmployees.filter(emp => {
-                        const assignedRole = emp.dailyAssignedRoles?.[monthKey]?.[dayIdx] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
+                        const assignedRole = emp.dailyAssignedRoles?.[dMonthKey]?.[dayIdx] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
                         if (assignedRole !== role) return false;
-                        const s = resolveEffectiveShift(emp, d.dateStr, monthKey, dayIdx);
+                        const s = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
                         return isWorkingShift(s);
                       }).length;
 
                       const isCriticalMissing = (role === 'Caixa' || role === 'Fiscal') && count === 0;
-                      const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'DOM';
+                      const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
 
                       return (
                         <td 
-                          key={d.num} 
+                          key={d.dateStr} 
                           className={`py-1 px-1 text-center text-[11px] tabular-nums border-b border-zinc-100 dark:border-zinc-800/60 ${
                             isCriticalMissing 
                               ? 'bg-red-500/20 text-red-700 dark:text-red-300 font-black ring-1 ring-inset ring-red-500/50' 
@@ -2755,19 +3186,20 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     </div>
                   </td>
                   {visibleDays.map(d => {
-                    const dayIdx = d.num - 1;
+                    const dayIdx = d.dayIdx;
+                    const dMonthKey = d.monthKey;
                     const isSun = d.isSunday;
 
                     const activeEmps = displayedEmployees.filter(emp => {
-                      const s = resolveEffectiveShift(emp, d.dateStr, monthKey, dayIdx);
+                      const s = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
                       return isWorkingShift(s);
                     });
 
                     let abCx = 0, abVend = 0, fcCx = 0, fcVend = 0;
                     activeEmps.forEach(emp => {
-                      const h = emp.dailyHours[monthKey]?.[dayIdx] || emp.workPeriod || '';
+                      const h = emp.dailyHours[dMonthKey]?.[dayIdx] || emp.workPeriod || '';
                       const group = getShiftClassification(h, isSun, jornadaSettings);
-                      const role = emp.dailyAssignedRoles?.[monthKey]?.[dayIdx] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
+                      const role = emp.dailyAssignedRoles?.[dMonthKey]?.[dayIdx] || normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
                       if (group === 'Abertura') {
                         if (role === 'Caixa') abCx++;
                         if (role === 'Vendas') abVend++;
@@ -2783,7 +3215,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     const partialOk = (abCx >= 1 && fcCx >= 1) || (abVend >= 2 || fcVend >= 2);
 
                     return (
-                      <td key={d.num} className="py-1 px-1 text-center font-black">
+                      <td key={d.dateStr} className="py-1 px-1 text-center font-black">
                         <span className={`inline-block px-1 py-0.5 rounded text-[9px] font-bold ${
                           fullOk 
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' 
@@ -2978,6 +3410,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       <MobileFilterDrawer
         isOpen={showMobileFilterDrawer}
         onClose={() => setShowMobileFilterDrawer(false)}
+        filter={filter}
+        onFilterChange={onFilterChange}
         onlyWorkingToday={onlyWorkingToday}
         setOnlyWorkingToday={setOnlyWorkingToday}
         selectedGroup={selectedGroup}
@@ -2994,6 +3428,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         cycleBadgesMode={legacyCycleMode}
         setCycleBadgesMode={setLegacyCycleMode}
         onResetFilters={() => {
+          onFilterChange('all');
           setOnlyWorkingToday(false);
           setSelectedGroup(null);
           setContractFilter('all');

@@ -257,9 +257,10 @@ export const Header: React.FC<HeaderProps> = ({
             {/* 2. Período da Grade */}
             <div className="space-y-1">
               <label className="text-[11px] font-black uppercase tracking-wider text-zinc-400">Período da Grade</label>
-              <div className="grid grid-cols-3 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
+              <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
                 {[
                   { id: 'all', label: 'Mês Todo' },
+                  { id: 'week', label: 'Filtro 5x2' },
                   { id: 'sunday', label: 'Domingos' },
                   { id: 'holiday', label: 'Feriados' }
                 ].map(p => (
@@ -267,9 +268,11 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     key={p.id}
                     onClick={() => onFilterChange(p.id)}
-                    className={`py-1 text-[11px] font-black uppercase rounded-lg transition-all text-center ${
+                    className={`py-1.5 text-[11px] font-black uppercase rounded-lg transition-all text-center ${
                       filter === p.id
-                        ? 'bg-orange-500 text-white shadow-sm'
+                        ? p.id === 'week'
+                          ? 'bg-purple-600 text-white shadow-sm'
+                          : 'bg-orange-500 text-white shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >

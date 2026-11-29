@@ -672,6 +672,26 @@ const App: React.FC = () => {
     jornadaSettings,
   });
 
+  const handleUpdateShiftInMonth = useCallback((empId: string, targetMonthKey: string, dayIdx: number, newShift: Employee['shifts'][string][number]) => {
+    if (isReadOnly) return;
+    if (targetMonthKey === monthKey) {
+      handleUpdateShift(empId, dayIdx, newShift);
+      return;
+    }
+    const [yStr, mStr] = targetMonthKey.split('-');
+    const daysInTargetMonth = new Date(Number(yStr), Number(mStr), 0).getDate();
+    setEmployees(prev => prev.map(emp => {
+      if (emp.id !== empId) return emp;
+      const existing = emp.shifts[targetMonthKey] || Array(daysInTargetMonth).fill('T');
+      const next = [...existing];
+      next[dayIdx] = newShift;
+      return {
+        ...emp,
+        shifts: { ...emp.shifts, [targetMonthKey]: next }
+      };
+    }), `Alteração de turno (${targetMonthKey})`);
+  }, [isReadOnly, monthKey, handleUpdateShift, setEmployees]);
+
   const {
     handleShareApoioWhatsApp,
     handleExportScheduleCsv,
@@ -1206,7 +1226,9 @@ const App: React.FC = () => {
                     tacticalDisplayMode={tacticalDisplayMode}
                     onToggleTacticalDisplayMode={(mode) => { if (mode) setTacticalDisplayMode(mode); else setTacticalDisplayMode(prev => prev === "off" ? "positions" : prev === "positions" ? "roles" : "off"); }}
                     onUpdateShift={handleUpdateShift}
+                    onUpdateShiftInMonth={handleUpdateShiftInMonth}
                     onUpdateShifts={handleUpdateShifts}
+                    lfCountsAsRest={Boolean(monthGuidelines[monthKey]?.lfCountsAsRest ?? migratedJornadaSettings.rulesConfig?.lfCountsAsRest)}
                     onUpdateEmployeeDailyHour={onUpdateEmployeeDailyHour}
                     onUpdateTacticalPosition={onUpdateTacticalPosition}
                     onShareWhatsApp={handleShareWhatsApp}

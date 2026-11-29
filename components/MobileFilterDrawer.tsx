@@ -5,6 +5,8 @@ interface MobileFilterDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   // Filters
+  filter?: 'all' | 'sunday' | 'holiday' | 'week';
+  onFilterChange?: (val: 'all' | 'sunday' | 'holiday' | 'week') => void;
   onlyWorkingToday: boolean;
   setOnlyWorkingToday: (val: boolean) => void;
   selectedGroup: string | null;
@@ -26,6 +28,8 @@ interface MobileFilterDrawerProps {
 export const MobileFilterDrawer: React.FC<MobileFilterDrawerProps> = ({
   isOpen,
   onClose,
+  filter = 'all',
+  onFilterChange,
   onlyWorkingToday,
   setOnlyWorkingToday,
   selectedGroup,
@@ -73,6 +77,39 @@ export const MobileFilterDrawer: React.FC<MobileFilterDrawerProps> = ({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar">
+
+          {/* Período da Grade (inclui Filtro 5x2) */}
+          {onFilterChange && (
+            <div>
+              <label className="text-xs font-black uppercase text-slate-400 tracking-wider block mb-2">
+                Período da Grade
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'all' as const, label: 'Mês Todo', icon: 'calendar_month' },
+                  { id: 'week' as const, label: 'Filtro 5x2', icon: 'date_range' },
+                  { id: 'sunday' as const, label: 'Domingos', icon: 'wb_sunny' },
+                  { id: 'holiday' as const, label: 'Feriados', icon: 'celebration' },
+                ].map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onFilterChange(p.id)}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                      filter === p.id
+                        ? p.id === 'week'
+                          ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-500 text-purple-700 dark:text-purple-300 shadow-sm'
+                          : 'bg-orange-50 dark:bg-orange-950/40 border-orange-500 text-orange-600 dark:text-orange-400 shadow-sm'
+                        : 'bg-slate-50 dark:bg-zinc-800/50 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Icon name={p.icon} className="text-base shrink-0" />
+                    <span>{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Presença Diária */}
           <div>
