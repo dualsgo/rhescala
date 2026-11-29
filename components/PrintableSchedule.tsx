@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Employee, MonthYear, Holiday, JornadaSettings } from '../types';
+import { Employee, MonthYear, Holiday, JornadaSettings, SchedulePublishConfig } from '../types';
 import { 
   buildHolidaySet, 
   getNationalHolidays, 
@@ -7,6 +7,7 @@ import {
   isEmployeeActiveInMonth, 
   isEmployeeActiveOnDay 
 } from '../constants';
+import { FIVE_BY_TWO_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
 import { getShiftClassification, isWorkingShift } from '../hooks/useScheduleEngine';
 
 interface PrintableScheduleProps {
@@ -15,6 +16,7 @@ interface PrintableScheduleProps {
   customHolidays: Holiday[];
   monthNotes?: string;
   jornadaSettings?: JornadaSettings;
+  publishConfig?: SchedulePublishConfig;
 }
 
 const WEEKDAY_INITIALS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'] as const;
@@ -24,20 +26,38 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
   currentMY, 
   customHolidays, 
   monthNotes,
-  jornadaSettings
+  jornadaSettings,
+  publishConfig,
 }) => {
   const monthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
   const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
 
-  const days = Array.from({ length: daysInMonth }, (_, i) => {
+  // Resolve recorte de dias para divulgação (Mês Completo, 1ª Quinzena, 2ª Quinzena ou Personalizado)
+  const [periodStartDay, periodEndDay] = useMemo<[number, number]>(() => {
+    const pType = publishConfig?.periodType || 'full_month';
+    if (pType === 'q1') return [1, Math.min(15, daysInMonth)];
+    if (pType === 'q2') return [Math.min(16, daysInMonth), daysInMonth];
+    if (pType === 'custom_range') {
+      const s = Math.min(daysInMonth, Math.max(1, publishConfig?.startDay || 1));
+      const e = Math.min(daysInMonth, Math.max(1, publishConfig?.endDay || daysInMonth));
+      return [Math.min(s, e), Math.max(s, e)];
+    }
+    return [1, daysInMonth];
+  }, [publishConfig, daysInMonth]);
+
+  const isPartialPeriod = periodStartDay > 1 || periodEndDay < daysInMonth;
+
+  const allDays = Array.from({ length: daysInMonth }, (_, i) => {
     const date = new Date(currentMY.year, currentMY.month, i + 1);
     const dow = date.getDay();
     const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
     return { num: i + 1, dow, dateStr, isHoliday: holidaySet.has(dateStr), isSunday: dow === 0 };
   });
 
+  const days = allDays.filter(d => d.num >= periodStartDay && d.num <= periodEndDay);
   const sundays = days.filter(d => d.isSunday);
+  const totalPages = sundays.length > 0 ? 3 : 2;
 
   const monthNames = [
     'JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO',
@@ -95,48 +115,60 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
     });
   }, [days, activeEmployees, monthKey, jornadaSettings]);
 
-  const mStartStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-01`;
-  const mEndStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+  const mStartStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(periodStartDay).padStart(2, '0')}`;
+  const mEndStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(periodEndDay).padStart(2, '0')}`;
 
-  // Férias
+  const periodSubtitleLabel = useMemo(() => {
+    const pType = publishConfig?.periodType || 'full_month';
+    const dStart = String(periodStartDay).padStart(2, '0');
+    const dEnd = String(periodEndDay).padStart(2, '0');
+    if (pType === 'q1') return `1ª QUINZENA (${dStart} A ${dEnd} DE ${monthName} DE ${currentMY.year})`;
+    if (pType === 'q2') return `2ª QUINZENA (${dStart} A ${dEnd} DE ${monthName} DE ${currentMY.year})`;
+    if (isPartialPeriod) return `PERÍODO DE ${dStart} A ${dEnd} DE ${monthName} DE ${currentMY.year}`;
+    return `Mês Oficial: ${monthName} de ${currentMY.year}`;
+  }, [publishConfig?.periodType, periodStartDay, periodEndDay, monthName, currentMY.year, isPartialPeriod]);
+
+  const scheduleRegimeTitle = useMemo(() => {
+    if (mStartStr >= FIVE_BY_TWO_EFFECTIVE_DATE) return 'ESCALA DE REVEZAMENTO 5 POR 2';
+    if (mEndStr < FIVE_BY_TWO_EFFECTIVE_DATE) return 'ESCALA DE REVEZAMENTO 6 POR 1';
+    return 'ESCALA DE REVEZAMENTO (TRANSIÇÃO 6x1 / 5x2)';
+  }, [mStartStr, mEndStr]);
+
+  // Férias no período divulgado
   const onVacation = activeEmployees.filter(e => {
     if (!e.vacationStart || !e.vacationEnd) return false;
-    const start = new Date(e.vacationStart + 'T00:00:00');
-    const end = new Date(e.vacationEnd + 'T00:00:00');
-    const startM = start.getMonth();
-    const endM = end.getMonth();
-    const startY = start.getFullYear();
-    const endY = end.getFullYear();
-    return (currentMY.year === startY && currentMY.month === startM) || (currentMY.year === endY && currentMY.month === endM);
+    return e.vacationStart <= mEndStr && e.vacationEnd >= mStartStr;
   });
 
-  // Atestados
+  // Atestados no período divulgado
   const onMedicalLeave = activeEmployees.filter(e => {
     if (e.atestadoStart && e.atestadoEnd && e.atestadoStart <= mEndStr && e.atestadoEnd >= mStartStr) return true;
-    const empShifts = e.shifts[monthKey] || [];
+    if (e.atestados && e.atestados.some(a => a.start <= mEndStr && a.end >= mStartStr)) return true;
+    const empShifts = (e.shifts[monthKey] || []).slice(periodStartDay - 1, periodEndDay);
     return empShifts.includes('AT');
   });
 
-  // Aniversariantes do mês
+  // Aniversariantes no período divulgado
   const birthdaysInMonth = activeEmployees.filter(e => {
     if (!e.birthday) return false;
     const parts = e.birthday.split('-');
     if (parts.length === 3) {
-      return parseInt(parts[1], 10) === currentMY.month + 1;
+      const m = parseInt(parts[1], 10);
+      const day = parseInt(parts[2], 10);
+      return m === currentMY.month + 1 && day >= periodStartDay && day <= periodEndDay;
     }
     return false;
   }).sort((a, b) => {
     return parseInt(a.birthday!.split('-')[2], 10) - parseInt(b.birthday!.split('-')[2], 10);
   });
 
-  // Feriados do mês
+  // Feriados no período divulgado
   const holidaysInMonth = useMemo(() => {
     const allHolidays = [...getNationalHolidays(currentMY.year), ...customHolidays];
     return allHolidays.filter(h => {
-      const d = new Date(h.date + 'T00:00:00');
-      return d.getFullYear() === currentMY.year && d.getMonth() === currentMY.month;
+      return h.date >= mStartStr && h.date <= mEndStr;
     }).sort((a, b) => a.date.localeCompare(b.date));
-  }, [currentMY, customHolidays]);
+  }, [currentMY.year, customHolidays, mStartStr, mEndStr]);
 
   const generationTimestamp = new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
@@ -195,16 +227,16 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                 RI HAPPY
               </span>
               <h1 className="text-[20px] font-black tracking-tight leading-none uppercase">
-                ESCALA DE REVEZAMENTO 6 POR 1
+                {scheduleRegimeTitle}
               </h1>
             </div>
             <p className="text-[11px] font-bold text-gray-700 uppercase mt-0.5 tracking-wider">
-              Mês Oficial: {monthName} de {currentMY.year} • Folgas e Turnos de Trabalho
+              {periodSubtitleLabel} • Folgas e Turnos de Trabalho
             </p>
           </div>
           <div className="text-right">
             <span className="text-[10px] font-black uppercase tracking-wider block">
-              Documento Oficial
+              {isPartialPeriod ? 'Divulgação Parcial Oficial' : 'Documento Oficial'}
             </span>
             <span className="text-[9px] font-semibold text-gray-600 block">
               Emitido em {generationTimestamp}
@@ -214,7 +246,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
 
         {/* Tabela Principal da Grade */}
         <div className="flex-1 flex flex-col justify-start overflow-hidden">
-          <table className="w-full table-fixed border-collapse border-2 border-black" style={{ fontSize: '8.5px' }}>
+          <table className="w-full table-fixed border-collapse border-2 border-black" style={{ fontSize: days.length <= 16 ? '9.5px' : '8.5px' }}>
             <thead>
               <tr className="bg-gray-100">
                 <th
@@ -229,7 +261,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     className={`border border-black px-0 py-0.5 text-center align-middle ${
                       d.isSunday ? 'bg-gray-200' : d.isHoliday ? 'bg-gray-150' : ''
                     }`}
-                    style={{ width: `${82 / daysInMonth}%` }}
+                    style={{ width: `${82 / Math.max(1, days.length)}%` }}
                   >
                     <div className="font-black text-[9px] leading-none tabular-nums">
                       {String(d.num).padStart(2, '0')}
@@ -265,6 +297,9 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                       } else if (shift.startsWith('FF')) {
                         display = 'FF';
                         cellClass = 'font-black bg-gray-100';
+                      } else if (shift === 'LF') {
+                        display = 'LF';
+                        cellClass = 'font-black bg-gray-200';
                       } else if (shift === 'FE') {
                         display = 'FE';
                         cellClass = 'font-black bg-gray-200';
@@ -385,10 +420,11 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
             <span><strong>FE</strong> Férias</span>
             <span><strong>AT</strong> Atestado Médico</span>
             <span><strong>DO</strong> Day Off Aniversário</span>
+            <span><strong>LF</strong> Loja Fechada</span>
             <span><strong>C</strong> Curso Teórico</span>
           </div>
           <div className="font-black uppercase tracking-widest text-right">
-            Página 1 de 3 • Grade Mensal Oficial
+            Página 1 de {totalPages} • {isPartialPeriod ? periodSubtitleLabel : 'Grade Mensal Oficial'}
           </div>
         </div>
       </section>
@@ -409,7 +445,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
               </h2>
             </div>
             <p className="text-[11px] font-bold text-gray-700 uppercase mt-0.5 tracking-wider">
-              Mês Oficial: {monthName} de {currentMY.year} • Procedimentos, Afastamentos e Intervalos
+              {periodSubtitleLabel} • Procedimentos, Afastamentos e Intervalos
             </p>
           </div>
           <div className="text-right">
@@ -695,7 +731,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
             Ri Happy Brinquedos • Gestão de Escalas e Rotinas Operacionais
           </div>
           <div className="font-black uppercase tracking-widest text-right">
-            Página 2 de 3 • Informações e Diretrizes
+            Página 2 de {totalPages} • Informações e Diretrizes
           </div>
         </div>
       </section>
@@ -703,6 +739,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
       {/* ========================================================================================= */}
       {/* PÁGINA 3: ESCALA DOS DOMINGOS (EM FORMA DE GRADE - FOCO SE TRABALHA OU FOLGA)              */}
       {/* ========================================================================================= */}
+      {sundays.length > 0 && (
       <section className="print-page print-page-3">
         {/* Header da Página 3 */}
         <div className="flex justify-between items-end border-b-2 border-black pb-1.5 mb-2.5 shrink-0">
@@ -716,7 +753,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
               </h2>
             </div>
             <p className="text-[11px] font-bold text-gray-700 uppercase mt-0.5 tracking-wider">
-              Mês Oficial: {monthName} de {currentMY.year} • Revezamento Dominical (Máx. 2 Domingos Consecutivos — Art. 67 CLT)
+              {periodSubtitleLabel} • Revezamento Dominical (Máx. 2 Domingos Consecutivos — Art. 67 CLT)
             </p>
           </div>
           <div className="text-right">
@@ -942,10 +979,11 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
             Escala Dominical Ri Happy • Auditoria CLT de Revezamento de Domingos
           </div>
           <div className="font-black uppercase tracking-widest text-right">
-            Página 3 de 3 • Escala Exclusiva de Domingos
+            Página 3 de {totalPages} • Escala Exclusiva de Domingos
           </div>
         </div>
       </section>
+      )}
     </div>
   );
 };

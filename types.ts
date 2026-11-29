@@ -276,6 +276,21 @@ export interface SyncStatus {
   history: SyncHistoryItem[];
   isSilent?: boolean;
 }
+
+export type SchedulePublishPeriodType =
+  | 'full_month'
+  | 'q1'
+  | 'q2'
+  | 'custom_range'
+  | 'week_5x2'
+  | 'monthly_5x2';
+
+export interface SchedulePublishConfig {
+  periodType: SchedulePublishPeriodType;
+  startDay?: number;       // 1-based (usado em custom_range)
+  endDay?: number;         // 1-based (usado em custom_range)
+  weekCycleIndex?: number; // índice da semana (usado em week_5x2)
+}
 export interface ScheduleRulesConfig {
   estoqueFixedSundayOff: {
     enabled: boolean;

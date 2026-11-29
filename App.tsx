@@ -22,7 +22,7 @@ import { Icon } from './components/Icon';
 import { Login } from './components/Login';
 import { useHolidayCredits } from './hooks/useHolidayCredits';
 import { PLACEHOLDER_EMPLOYEE, PLACEHOLDER_EMPLOYEE_ID, buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getDefaultProtectedDays, isEmployeeHiddenInMonth } from './constants';
-import { Employee, MonthYear, Holiday, JornadaSettings, OfficialScheduleSnapshot, TacticalDisplayMode, ProtectedDaysConfig, ProtectedDaysMap, AuditLogEntry, MonthGuidelines, AllocationReport } from './types';
+import { Employee, MonthYear, Holiday, JornadaSettings, OfficialScheduleSnapshot, TacticalDisplayMode, ProtectedDaysConfig, ProtectedDaysMap, AuditLogEntry, MonthGuidelines, AllocationReport, SchedulePublishConfig } from './types';
 import { EmployeeScheduleCard } from './components/EmployeeScheduleCard';
 import { InconsistencyModal } from './components/InconsistencyModal';
 import { detectInconsistencies } from './components/InconsistencyPanel';
@@ -34,6 +34,7 @@ import { ProtectedDaysModal } from './components/ProtectedDaysModal';
 import { CreateMonthModal } from './components/CreateMonthModal';
 import { DailyScheduleModulatorModal } from './components/DailyScheduleModulatorModal';
 import { RefreshMonthModal } from './components/RefreshMonthModal';
+import { PrintPeriodModal } from './components/PrintPeriodModal';
 import { analyzeMonthRefresh, applyMonthRefresh } from './src/engine/orchestration/refresh-month';
 import { applyMonthUpdateWithReport, generateCleanMonthScheduleWithReport } from './src/engine/orchestration/month-generator';
 import { normalizeProtectedDaysDetails } from './src/engine/config/schedule-constants';
@@ -162,6 +163,8 @@ const App: React.FC = () => {
   const [presetInitialEmpId, setPresetInitialEmpId] = useState<string | null>(null);
   const [editingTeamEmpId, setEditingTeamEmpId] = useState<string | null>(null);
   const [showDiffModal, setShowDiffModal] = useState(false);
+  const [showPrintPeriodModal, setShowPrintPeriodModal] = useState(false);
+  const [publishConfig, setPublishConfig] = useState<SchedulePublishConfig>({ periodType: 'full_month' });
   const [currentView, setCurrentView] = useState<string>('grid');
   const [currentMY, setCurrentMY] = useState<MonthYear>({ month: new Date().getMonth(), year: new Date().getFullYear() });
   const [isChangingMonth, setIsChangingMonth] = useState(false);
@@ -1105,7 +1108,7 @@ const App: React.FC = () => {
               onToggleEdit={() => setIsEditable(!isEditable)}
               allowRetroactive={allowRetroactive}
               onToggleRetroactive={() => setAllowRetroactive(!allowRetroactive)}
-              onPrint={() => window.print()}
+              onPrint={() => setShowPrintPeriodModal(true)}
               onCreateMonth={handleCreateMonth}
               onApplyFolgas={handleApplyFolgas}
               onSortearDomingo={handleSortearDomingo}
@@ -1397,7 +1400,10 @@ const App: React.FC = () => {
                    onOpenWorkedHolidays={() => setCurrentView('worked-holidays')}
                    onClose={() => setCurrentView('grid')} 
                    onUpdateShift={(empId, dayIdx, shift) => handleUpdateShifts([{ empId, dayIdx, newShift: shift }])}
+                   onUpdateShiftInMonth={handleUpdateShiftInMonth}
                    onUpdateHour={onUpdateEmployeeDailyHour}
+                   publishConfig={publishConfig}
+                   onPublishConfigChange={setPublishConfig}
                  />
                );
              case 'team':
@@ -1759,6 +1765,18 @@ const App: React.FC = () => {
           />
         )}
 
+        <PrintPeriodModal
+          isOpen={showPrintPeriodModal}
+          onClose={() => setShowPrintPeriodModal(false)}
+          currentMY={currentMY}
+          initialConfig={publishConfig}
+          onConfirmPrint={(cfg) => {
+            setPublishConfig(cfg);
+            setShowPrintPeriodModal(false);
+            setTimeout(() => window.print(), 80);
+          }}
+        />
+
         {currentView !== 'analysis' && (
           <Suspense fallback={null}>
             <PrintableSchedule 
@@ -1767,6 +1785,7 @@ const App: React.FC = () => {
               customHolidays={customHolidays} 
               monthNotes={monthNotes[monthKey] || ''}
               jornadaSettings={jornadaSettings}
+              publishConfig={publishConfig}
             />
           </Suspense>
         )}

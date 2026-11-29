@@ -1,18 +1,31 @@
-import React, { useMemo, useState } from 'react';
-import { Employee, MonthYear, Holiday, ShiftType, JornadaSettings } from '../types';
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  Employee,
+  MonthYear,
+  Holiday,
+  ShiftType,
+  JornadaSettings,
+  SchedulePublishConfig,
+  SchedulePublishPeriodType,
+} from '../types';
 import { isWorkingShift } from '../hooks/useScheduleEngine';
 import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { Icon } from './Icon';
-import { 
-  buildHolidaySet, 
-  DEFAULT_JORNADA_SETTINGS, 
-  getNationalHolidays,
-  getShortName, 
-  isEmployeeActiveInMonth 
+import {
+  buildHolidaySet,
+  DEFAULT_JORNADA_SETTINGS,
+  getShortName,
+  isEmployeeActiveInMonth,
 } from '../constants';
 import { toPng } from 'html-to-image';
 import { addDaysToISODate } from '../src/utils/date';
 import { getShiftCellStyle, ROLE_VISUAL_MAP, normalizeEmployeeRole } from '../src/utils/design-system';
+import {
+  getFiveByTwoWeeksForMonth,
+  evaluateEmployeeFiveByTwoWindow,
+  FiveByTwoWeekWindow,
+  FiveByTwoDaySlot,
+} from '../src/engine/config/five-by-two-weeks';
 
 interface AnalysisPanelProps {
   employees: Employee[];
@@ -20,10 +33,13 @@ interface AnalysisPanelProps {
   customHolidays: Holiday[];
   onClose: () => void;
   onUpdateShift?: (empId: string, dayIdx: number, newShift: ShiftType) => void;
+  onUpdateShiftInMonth?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateHour?: (empId: string, dayIdx: number, newHour: string) => void;
   jornadaSettings?: JornadaSettings;
   holidayCredits?: Record<string, HolidayCredit[]>;
   onOpenWorkedHolidays?: () => void;
+  publishConfig?: SchedulePublishConfig;
+  onPublishConfigChange?: (config: SchedulePublishConfig) => void;
 }
 
 const WEEKDAY_NAMES = [
@@ -33,9 +49,16 @@ const WEEKDAY_NAMES = [
 
 const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
+const FIVE_BY_TWO_WEEKDAY_NAMES = [
+  'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado',
+  'Domingo', 'Segunda-feira', 'Terça-feira',
+];
+
+const FIVE_BY_TWO_WEEKDAY_SHORT = ['Qua', 'Qui', 'Sex', 'Sáb', 'Dom', 'Seg', 'Ter'];
+
 const MONTH_NAMES = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ];
 
 const BASE_SHIFT_OPTIONS: { value: ShiftType; label: string; desc: string }[] = [
@@ -48,26 +71,122 @@ const BASE_SHIFT_OPTIONS: { value: ShiftType; label: string; desc: string }[] = 
   { value: 'C', label: 'C', desc: 'Curso Teórico' },
 ];
 
-export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({ 
-  employees, 
-  currentMY, 
-  customHolidays, 
-  onClose, 
-  onUpdateShift, 
-  onUpdateHour, 
+interface EvaluatedDaySlot {
+  dateStr: string;
+  monthKey: string;
+  dayIdx: number;
+  isSunday: boolean;
+  isHoliday: boolean;
+  hasMonthData: boolean;
+}
+
+interface StandardWeekOption {
+  index: number;
+  startDay: number;
+  endDay: number;
+  label: string;
+}
+
+export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
+  employees,
+  currentMY,
+  customHolidays,
+  onClose,
+  onUpdateShift,
+  onUpdateShiftInMonth,
+  onUpdateHour,
   jornadaSettings = DEFAULT_JORNADA_SETTINGS,
   holidayCredits = {},
   onOpenWorkedHolidays,
+  publishConfig,
+  onPublishConfigChange,
 }) => {
   const [viewMode, setViewMode] = useState<'individual' | 'team'>('individual');
   const [calendarMode, setCalendarMode] = useState<'edit' | 'preview'>(onUpdateShift ? 'edit' : 'preview');
   const [searchTerm, setSearchTerm] = useState('');
-  
+  const [localPublishConfig, setLocalPublishConfig] = useState<SchedulePublishConfig>(
+    publishConfig || { periodType: 'full_month' }
+  );
+
+  const activeConfig = publishConfig || localPublishConfig;
+  const updateConfig = (patch: Partial<SchedulePublishConfig>) => {
+    const next: SchedulePublishConfig = { ...activeConfig, ...patch };
+    if (onPublishConfigChange) {
+      onPublishConfigChange(next);
+    } else {
+      setLocalPublishConfig(next);
+    }
+  };
+
   const monthKey = `${currentMY.year}-${(currentMY.month + 1).toString().padStart(2, '0')}`;
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
-  const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
+  const holidaySet = useMemo(() => buildHolidaySet(currentMY.year, customHolidays), [currentMY.year, customHolidays]);
 
-  // Active employees for this month
+  // Janelas didáticas 5x2 (Quarta a Terça, a partir de 16/12/2026)
+  const fiveByTwoWindows = useMemo<FiveByTwoWeekWindow[]>(() => {
+    return getFiveByTwoWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
+  }, [currentMY.year, currentMY.month, customHolidays]);
+
+  // Semanas padrão Dom-Sáb do mês (fallback para meses anteriores ao início do 5x2)
+  const standardMonthWeeks = useMemo<StandardWeekOption[]>(() => {
+    const firstDow = new Date(currentMY.year, currentMY.month, 1).getDay();
+    const list: StandardWeekOption[] = [];
+    let dayCursor = 1;
+    let firstRowCapacity = 7 - firstDow;
+    let wIdx = 0;
+    while (dayCursor <= daysInMonth) {
+      const span = wIdx === 0 ? firstRowCapacity : 7;
+      const startD = dayCursor;
+      const endD = Math.min(daysInMonth, dayCursor + span - 1);
+      const mm = String(currentMY.month + 1).padStart(2, '0');
+      list.push({
+        index: wIdx,
+        startDay: startD,
+        endDay: endD,
+        label: `${String(startD).padStart(2, '0')}/${mm}–${String(endD).padStart(2, '0')}/${mm}`,
+      });
+      dayCursor = endD + 1;
+      wIdx++;
+    }
+    return list;
+  }, [currentMY.year, currentMY.month, daysInMonth]);
+
+  // Na visão de equipe, modos exclusivos de PNG individual caem graciosamente para Mês Completo
+  const effectivePeriodType: SchedulePublishPeriodType =
+    viewMode === 'team' && (activeConfig.periodType === 'week_5x2' || activeConfig.periodType === 'monthly_5x2')
+      ? 'full_month'
+      : activeConfig.periodType;
+
+  // Índice selecionado para o modo Semana (PNG)
+  const selectedWeekIdx = useMemo(() => {
+    const raw = activeConfig.weekCycleIndex ?? 0;
+    if (fiveByTwoWindows.length > 0) {
+      const foundIdx = fiveByTwoWindows.findIndex(w => w.cycleIndex === raw);
+      if (foundIdx >= 0) return foundIdx;
+      return Math.min(Math.max(0, raw), fiveByTwoWindows.length - 1);
+    }
+    if (standardMonthWeeks.length > 0) {
+      return Math.min(Math.max(0, raw), standardMonthWeeks.length - 1);
+    }
+    return 0;
+  }, [activeConfig.weekCycleIndex, fiveByTwoWindows, standardMonthWeeks]);
+
+  // Intervalo de dias dentro do mês corrente (para full_month, q1, q2 e custom_range)
+  const [periodStartDay, periodEndDay] = useMemo<[number, number]>(() => {
+    if (effectivePeriodType === 'q1') return [1, Math.min(15, daysInMonth)];
+    if (effectivePeriodType === 'q2') return [Math.min(16, daysInMonth), daysInMonth];
+    if (effectivePeriodType === 'custom_range') {
+      const s = Math.min(daysInMonth, Math.max(1, activeConfig.startDay || 1));
+      const e = Math.min(daysInMonth, Math.max(1, activeConfig.endDay || daysInMonth));
+      return [Math.min(s, e), Math.max(s, e)];
+    }
+    if (effectivePeriodType === 'week_5x2' && fiveByTwoWindows.length === 0 && standardMonthWeeks[selectedWeekIdx]) {
+      return [standardMonthWeeks[selectedWeekIdx].startDay, standardMonthWeeks[selectedWeekIdx].endDay];
+    }
+    return [1, daysInMonth];
+  }, [effectivePeriodType, daysInMonth, activeConfig.startDay, activeConfig.endDay, fiveByTwoWindows.length, standardMonthWeeks, selectedWeekIdx]);
+
+  // Colaboradores ativos no mês
   const activeEmployees = useMemo(() => {
     return employees.filter(e => isEmployeeActiveInMonth(e, currentMY.year, currentMY.month));
   }, [employees, currentMY.year, currentMY.month]);
@@ -76,28 +195,89 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     activeEmployees[0]?.id || null
   );
 
-  const getEffectiveShift = (emp: Employee, dayIdx: number): ShiftType => {
-    const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
-    
-    // Check vacation
+  useEffect(() => {
+    if (!selectedEmpId && activeEmployees.length > 0) {
+      setSelectedEmpId(activeEmployees[0].id);
+    }
+  }, [activeEmployees, selectedEmpId]);
+
+  const getEffectiveShiftForDate = (
+    emp: Employee,
+    targetMonthKey: string,
+    dayIdx: number,
+    dateStr: string
+  ): ShiftType => {
     if (emp.vacationStart) {
       const start = emp.vacationStart;
       const end = emp.vacationEnd || addDaysToISODate(start, 29);
       if (dateStr >= start && dateStr <= end) return 'FE';
     }
 
-    // Check birthday
     if (emp.birthday) {
       const empMD = emp.birthday.length > 5 ? emp.birthday.substring(5) : emp.birthday;
       const dateMD = dateStr.substring(5);
       if (empMD === dateMD) return 'DO';
     }
 
-    const monthShifts = emp.shifts[monthKey] || [];
+    const monthShifts = emp.shifts[targetMonthKey];
+    if (!monthShifts) return 'F';
     return monthShifts[dayIdx] || 'F';
   };
 
-  // Operational statistics per employee
+  const getEffectiveShift = (emp: Employee, dayIdx: number): ShiftType => {
+    const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
+    return getEffectiveShiftForDate(emp, monthKey, dayIdx, dateStr);
+  };
+
+  // Slots de dias avaliados nos cartões de estatística conforme o período/modo ativo
+  const getEvaluatedSlotsForEmployee = (emp: Employee): EvaluatedDaySlot[] => {
+    if (effectivePeriodType === 'week_5x2' && fiveByTwoWindows.length > 0) {
+      const win = fiveByTwoWindows[selectedWeekIdx] || fiveByTwoWindows[0];
+      return win.days.map(d => ({
+        dateStr: d.dateStr,
+        monthKey: d.monthKey,
+        dayIdx: d.dayIdx,
+        isSunday: d.isSunday,
+        isHoliday: d.isHoliday,
+        hasMonthData: !d.isAdjacentMonth || Boolean(emp.shifts[d.monthKey]),
+      }));
+    }
+
+    if (effectivePeriodType === 'monthly_5x2' && fiveByTwoWindows.length > 0) {
+      const slots: EvaluatedDaySlot[] = [];
+      for (const win of fiveByTwoWindows) {
+        for (const d of win.days) {
+          slots.push({
+            dateStr: d.dateStr,
+            monthKey: d.monthKey,
+            dayIdx: d.dayIdx,
+            isSunday: d.isSunday,
+            isHoliday: d.isHoliday,
+            hasMonthData: !d.isAdjacentMonth || Boolean(emp.shifts[d.monthKey]),
+          });
+        }
+      }
+      return slots;
+    }
+
+    const slots: EvaluatedDaySlot[] = [];
+    for (let dayNum = periodStartDay; dayNum <= periodEndDay; dayNum++) {
+      const dIdx = dayNum - 1;
+      const date = new Date(currentMY.year, currentMY.month, dayNum);
+      const ds = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+      slots.push({
+        dateStr: ds,
+        monthKey,
+        dayIdx: dIdx,
+        isSunday: date.getDay() === 0,
+        isHoliday: holidaySet.has(ds),
+        hasMonthData: true,
+      });
+    }
+    return slots;
+  };
+
+  // Estatísticas operacionais por colaborador refletindo exatamente o período de divulgação selecionado
   const employeeSummaries = useMemo(() => {
     return activeEmployees.map(emp => {
       let worked = 0;
@@ -109,35 +289,37 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
       let maxStreak = 0;
       let totalHours = 0;
 
-      for (let d = 0; d < daysInMonth; d++) {
-        const s = getEffectiveShift(emp, d);
-        const date = new Date(currentMY.year, currentMY.month, d + 1);
-        const isSun = date.getDay() === 0;
-        const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(d + 1).padStart(2, '0')}`;
-        const isHol = holidaySet.has(dateStr);
+      const slots = getEvaluatedSlotsForEmployee(emp);
+
+      for (const slot of slots) {
+        if (!slot.hasMonthData) continue;
+
+        const s = getEffectiveShiftForDate(emp, slot.monthKey, slot.dayIdx, slot.dateStr);
 
         if (isWorkingShift(s)) {
           worked++;
           currentStreak++;
           if (currentStreak > maxStreak) maxStreak = currentStreak;
-          if (isSun) sundaysWorked++;
-          if (isHol) holidaysWorked++;
+          if (slot.isSunday) sundaysWorked++;
+          if (slot.isHoliday) holidaysWorked++;
 
-          // Daily hours
-          const dailyH = (emp.dailyHours?.[monthKey] || [])[d] || emp.workPeriod || '';
+          const dailyH = (emp.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || emp.workPeriod || '';
           const match = dailyH.match(/(\d+):?(\d*)?\s*-\s*(\d+):?(\d*)?/);
           if (match) {
-            const h1 = parseInt(match[1]);
-            const h2 = parseInt(match[3]);
-            const duration = (h2 >= h1 ? h2 - h1 : (24 - h1 + h2)) - 1; // approx lunch discount
+            const h1 = parseInt(match[1], 10);
+            const h2 = parseInt(match[3], 10);
+            const duration = (h2 >= h1 ? h2 - h1 : 24 - h1 + h2) - 1;
             totalHours += Math.max(4, Math.min(8.8, duration));
           } else {
             totalHours += 7.33;
           }
+        } else if (s === 'LF') {
+          // Loja Fechada interrompe sequência trabalhada mas não soma como folga semanal (F)
+          currentStreak = 0;
         } else {
           currentStreak = 0;
           folgas++;
-          if (isSun) sundaysOff++;
+          if (slot.isSunday) sundaysOff++;
         }
       }
 
@@ -153,22 +335,74 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         hasCltAlert: maxStreak > 6,
       };
     });
-  }, [activeEmployees, daysInMonth, monthKey, holidaySet, currentMY]);
+  }, [
+    activeEmployees,
+    daysInMonth,
+    monthKey,
+    holidaySet,
+    currentMY,
+    effectivePeriodType,
+    periodStartDay,
+    periodEndDay,
+    fiveByTwoWindows,
+    selectedWeekIdx,
+  ]);
 
   const selectedSummary = useMemo(() => {
     return employeeSummaries.find(s => s.emp.id === selectedEmpId) || employeeSummaries[0] || null;
   }, [employeeSummaries, selectedEmpId]);
 
-  // Filtered employees for sidebar
   const filteredSummaries = useMemo(() => {
     if (!searchTerm.trim()) return employeeSummaries;
     const q = searchTerm.toLowerCase();
-    return employeeSummaries.filter(s => 
-      s.emp.name.toLowerCase().includes(q) ||
-      (s.emp.cargo || '').toLowerCase().includes(q) ||
-      (s.emp.shiftName || '').toLowerCase().includes(q)
+    return employeeSummaries.filter(
+      s =>
+        s.emp.name.toLowerCase().includes(q) ||
+        (s.emp.cargo || '').toLowerCase().includes(q) ||
+        (s.emp.shiftName || '').toLowerCase().includes(q)
     );
   }, [employeeSummaries, searchTerm]);
+
+  // Rótulo amigável do período exibido no cabeçalho do cartão individual (sai no PNG)
+  const periodBannerTitle = useMemo(() => {
+    const mName = MONTH_NAMES[currentMY.month];
+    if (effectivePeriodType === 'q1') {
+      return `Escala Quinzenal • 1ª Quinzena (01 a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year})`;
+    }
+    if (effectivePeriodType === 'q2') {
+      const suffix5x2 =
+        currentMY.year > 2026 || (currentMY.year === 2026 && currentMY.month === 11)
+          ? ' • Regime 5x2'
+          : '';
+      return `Escala Quinzenal • 2ª Quinzena (${String(periodStartDay).padStart(2, '0')} a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year})${suffix5x2}`;
+    }
+    if (effectivePeriodType === 'custom_range') {
+      return `Escala por Período • ${String(periodStartDay).padStart(2, '0')} a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year}`;
+    }
+    if (effectivePeriodType === 'week_5x2') {
+      if (fiveByTwoWindows.length > 0) {
+        const win = fiveByTwoWindows[selectedWeekIdx] || fiveByTwoWindows[0];
+        return `Escala Semanal 5x2 (Quarta a Terça) • Semana ${win.label}`;
+      }
+      const stdW = standardMonthWeeks[selectedWeekIdx];
+      return `Escala Semanal • ${stdW ? stdW.label : `${mName} de ${currentMY.year}`}`;
+    }
+    if (effectivePeriodType === 'monthly_5x2') {
+      if (currentMY.year === 2026 && currentMY.month === 11) {
+        return `Escala Mensal 5x2 (Quarta a Terça) • A partir de 16/12/2026`;
+      }
+      return `Escala Mensal 5x2 (Ciclos de Quarta a Terça) • ${mName} de ${currentMY.year}`;
+    }
+    return `Escala Mensal • ${mName} de ${currentMY.year}`;
+  }, [effectivePeriodType, currentMY, periodStartDay, periodEndDay, fiveByTwoWindows, standardMonthWeeks, selectedWeekIdx]);
+
+  const handleShiftMutation = (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => {
+    if (targetMonthKey === monthKey) {
+      onUpdateShift?.(empId, dayIdx, newShift);
+    } else if (onUpdateShiftInMonth) {
+      onUpdateShiftInMonth(empId, targetMonthKey, dayIdx, newShift);
+    }
+  };
 
   const handleDownloadPng = async () => {
     const el = document.getElementById('individual-calendar-capture');
@@ -180,7 +414,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         backgroundColor: '#ffffff',
         pixelRatio: 2,
         width: targetWidth,
-        filter: (node) => {
+        filter: node => {
           if (node instanceof HTMLElement && node.dataset?.exportHide === 'true') {
             return false;
           }
@@ -192,10 +426,24 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
           width: `${targetWidth}px`,
           maxWidth: 'none',
           borderRadius: '16px',
-        }
+        },
       });
+      const empSlug = selectedSummary.emp.name.toLowerCase().replace(/\s+/g, '-');
+      const modeSlug =
+        effectivePeriodType === 'q1'
+          ? '1a-quinzena'
+          : effectivePeriodType === 'q2'
+            ? '2a-quinzena'
+            : effectivePeriodType === 'custom_range'
+              ? `periodo-${periodStartDay}-a-${periodEndDay}`
+              : effectivePeriodType === 'week_5x2'
+                ? `semana-5x2-${(fiveByTwoWindows[selectedWeekIdx]?.label || `${selectedWeekIdx + 1}`).replace(/[^\w]+/g, '-')}`
+                : effectivePeriodType === 'monthly_5x2'
+                  ? 'mensal-5x2-qua-ter'
+                  : 'mes-completo';
+
       const link = document.createElement('a');
-      link.download = `calendario-semanal-${selectedSummary.emp.name.toLowerCase().replace(/\s+/g, '-')}-${monthKey}.png`;
+      link.download = `calendario-${modeSlug}-${empSlug}-${monthKey}.png`;
       link.href = dataUrl;
       link.click();
     } catch (err) {
@@ -205,153 +453,349 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
   return (
     <div className="flex flex-col h-full print:h-auto print:overflow-visible animate-fade-in bg-zinc-50 dark:bg-zinc-950 print:bg-white text-zinc-900 dark:text-zinc-100 print:text-black overflow-hidden">
-      
       {/* ── Top Bar ── */}
-      <header className="px-4 sm:px-6 py-3.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 no-print">
-        
-        {/* Left: Back & Title */}
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors shrink-0"
-            title="Voltar para a Escala"
-            aria-label="Voltar para a Escala"
-          >
-            <Icon name="arrow_back" className="text-xl" />
-          </button>
-          
-          <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
-            <Icon name="calendar_month" className="text-xl" />
+      <header className="px-4 sm:px-6 py-3 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-col gap-2.5 shrink-0 no-print">
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: Back & Title */}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors shrink-0"
+              title="Voltar para a Escala"
+              aria-label="Voltar para a Escala"
+            >
+              <Icon name="arrow_back" className="text-xl" />
+            </button>
+
+            <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+              <Icon name="calendar_month" className="text-xl" />
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
+                  {effectivePeriodType === 'week_5x2' || effectivePeriodType === 'monthly_5x2'
+                    ? 'Calendário Didático 5x2 (Qua–Ter)'
+                    : 'Calendário Semanal (Dom–Sáb)'}
+                </h2>
+                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
+                  {MONTH_NAMES[currentMY.month]} {currentMY.year}
+                </span>
+              </div>
+              <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                {viewMode === 'individual'
+                  ? selectedSummary
+                    ? `${selectedSummary.emp.name} • ${periodBannerTitle}`
+                    : 'Selecione um colaborador'
+                  : `Visão de equipe • ${periodBannerTitle}`}
+              </p>
+            </div>
           </div>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
-                Calendário Semanal (Dom-Sáb)
-              </h2>
-              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
-                {MONTH_NAMES[currentMY.month]} {currentMY.year}
-              </span>
+          {/* Right: Controls & Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Edit / Preview Mode Switcher (Individual mode) */}
+            {viewMode === 'individual' && onUpdateShift && (
+              <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1 border border-zinc-200/70 dark:border-zinc-700/70">
+                <button
+                  type="button"
+                  onClick={() => setCalendarMode('edit')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    calendarMode === 'edit'
+                      ? 'bg-orange-500 text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                  title="Modo Edição: alterar folgas, feriados pendentes e horários de turno"
+                >
+                  <Icon name="edit_calendar" className="text-sm" />
+                  <span className="hidden lg:inline">Modo Edição</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalendarMode('preview')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    calendarMode === 'preview'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                  title="Modo Visualizar: versão limpa (sem horários) pronta para baixar ou imprimir para o colaborador"
+                >
+                  <Icon name="visibility" className="text-sm" />
+                  <span className="hidden lg:inline">Modo Visualizar</span>
+                </button>
+              </div>
+            )}
+
+            {/* Mode Switcher (Colaborador vs Equipe) */}
+            <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1">
+              <button
+                onClick={() => setViewMode('individual')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  viewMode === 'individual'
+                    ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Icon name="person" className="text-sm" />
+                <span className="hidden sm:inline">Colaborador</span>
+              </button>
+              <button
+                onClick={() => setViewMode('team')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  viewMode === 'team'
+                    ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Icon name="groups" className="text-sm" />
+                <span className="hidden sm:inline">Equipe Completa</span>
+              </button>
             </div>
-            <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
-              {viewMode === 'individual' 
-                ? (selectedSummary ? `Visualizando escala de ${selectedSummary.emp.name}` : 'Selecione um colaborador')
-                : 'Visão de equipe completa em semanas (Dom-Sáb)'}
-            </p>
+
+            {/* Download PNG (individual mode only) */}
+            {viewMode === 'individual' && selectedSummary && (
+              <button
+                onClick={handleDownloadPng}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white transition-colors shadow-xs"
+                title="Baixar PNG individual do período selecionado"
+              >
+                <Icon name="download" className="text-sm" />
+                <span className="hidden md:inline">Baixar PNG</span>
+              </button>
+            )}
+
+            {/* Print */}
+            <button
+              onClick={() => window.print()}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 transition-colors"
+              title="Imprimir visualização atual"
+            >
+              <Icon name="print" className="text-sm" />
+              <span className="hidden md:inline">Imprimir</span>
+            </button>
+
+            {/* Close */}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors ml-1"
+              title="Fechar"
+              aria-label="Fechar painel"
+            >
+              <Icon name="close" className="text-lg" />
+            </button>
           </div>
         </div>
 
-        {/* Right: Controls & Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          
-          {/* Edit / Preview Mode Switcher (Individual mode) */}
-          {viewMode === 'individual' && onUpdateShift && (
-            <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1 border border-zinc-200/70 dark:border-zinc-700/70">
-              <button
-                type="button"
-                onClick={() => setCalendarMode('edit')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  calendarMode === 'edit'
-                    ? 'bg-orange-500 text-white shadow-xs'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-                title="Modo Edição: alterar folgas, feriados pendentes e horários de turno"
+        {/* ── Barra de Período de Divulgação & Modos Didáticos 5x2 ── */}
+        <div
+          data-export-hide="true"
+          className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 mr-1 flex items-center gap-1">
+              <Icon name="date_range" className="text-xs text-orange-500" />
+              Divulgar Período:
+            </span>
+
+            <button
+              type="button"
+              onClick={() => updateConfig({ periodType: 'full_month' })}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                effectivePeriodType === 'full_month'
+                  ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              Mês Completo
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updateConfig({ periodType: 'q1' })}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                effectivePeriodType === 'q1'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              1ª Quinzena (01–15)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updateConfig({ periodType: 'q2' })}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                effectivePeriodType === 'q2'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              2ª Quinzena (16–{daysInMonth})
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                updateConfig({
+                  periodType: 'custom_range',
+                  startDay: activeConfig.startDay || 1,
+                  endDay: activeConfig.endDay || Math.min(15, daysInMonth),
+                })
+              }
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                effectivePeriodType === 'custom_range'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              Período Específico
+            </button>
+
+            {/* Modos exclusivos para o PNG de Calendário Individual (didática da escala 5x2) */}
+            {viewMode === 'individual' && (
+              <>
+                <span className="h-4 w-px bg-zinc-200 dark:bg-zinc-700 mx-1 hidden sm:inline-block" />
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 dark:text-indigo-400 ml-0.5 mr-0.5 flex items-center gap-1">
+                  <Icon name="school" className="text-xs" />
+                  PNG 5x2 Didático:
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateConfig({
+                      periodType: 'week_5x2',
+                      weekCycleIndex: fiveByTwoWindows[0]?.cycleIndex ?? 0,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                    effectivePeriodType === 'week_5x2'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+                  }`}
+                  title="Exibir somente 1 semana fechada (Quarta a Terça) no PNG individual para facilitar o entendimento"
+                >
+                  <Icon name="view_week" className="text-xs" />
+                  <span>Semana (PNG)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => updateConfig({ periodType: 'monthly_5x2' })}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                    effectivePeriodType === 'monthly_5x2'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                  }`}
+                  title="Mensal 5x2 iniciando na Quarta-feira (a partir de 16/12, de Quarta a Terça)"
+                >
+                  <Icon name="calendar_view_month" className="text-xs" />
+                  <span>Mensal 5x2 (Qua–Ter)</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Subcontroles contextuais: Período Personalizado ou Seletor de Semana 5x2 */}
+          {effectivePeriodType === 'custom_range' && (
+            <div className="flex items-center gap-1.5 text-xs font-bold bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800/60 px-2.5 py-1 rounded-lg">
+              <span className="text-[11px] text-orange-800 dark:text-orange-200">Dia</span>
+              <select
+                aria-label="Dia inicial do período"
+                value={periodStartDay}
+                onChange={e =>
+                  updateConfig({
+                    startDay: Number(e.target.value),
+                    endDay: Math.max(Number(e.target.value), periodEndDay),
+                  })
+                }
+                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-xs font-black"
               >
-                <Icon name="edit_calendar" className="text-sm" />
-                <span className="hidden lg:inline">Modo Edição</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCalendarMode('preview')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  calendarMode === 'preview'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-                title="Modo Visualizar: versão limpa (sem horários) pronta para baixar ou imprimir para o colaborador"
+                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
+                  <option key={d} value={d}>
+                    {String(d).padStart(2, '0')}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-orange-800 dark:text-orange-200">até</span>
+              <select
+                aria-label="Dia final do período"
+                value={periodEndDay}
+                onChange={e =>
+                  updateConfig({
+                    startDay: Math.min(periodStartDay, Number(e.target.value)),
+                    endDay: Number(e.target.value),
+                  })
+                }
+                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-xs font-black"
               >
-                <Icon name="visibility" className="text-sm" />
-                <span className="hidden lg:inline">Modo Visualizar</span>
-              </button>
+                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
+                  <option key={d} value={d}>
+                    {String(d).padStart(2, '0')}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
-          {/* Mode Switcher (Colaborador vs Equipe) */}
-          <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1">
-            <button
-              onClick={() => setViewMode('individual')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                viewMode === 'individual'
-                  ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Icon name="person" className="text-sm" />
-              <span className="hidden sm:inline">Colaborador</span>
-            </button>
-            <button
-              onClick={() => setViewMode('team')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                viewMode === 'team'
-                  ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Icon name="groups" className="text-sm" />
-              <span className="hidden sm:inline">Equipe Completa</span>
-            </button>
-          </div>
-
-          {/* Download PNG (individual mode only) */}
-          {viewMode === 'individual' && selectedSummary && (
-            <button
-              onClick={handleDownloadPng}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 transition-colors"
-              title="Baixar imagem do calendário"
-            >
-              <Icon name="download" className="text-sm" />
-              <span className="hidden md:inline">Baixar PNG</span>
-            </button>
+          {effectivePeriodType === 'week_5x2' && viewMode === 'individual' && (
+            <div className="flex flex-wrap items-center gap-1 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 px-2 py-1 rounded-xl">
+              <span className="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300 px-1">
+                Semana:
+              </span>
+              {fiveByTwoWindows.length > 0
+                ? fiveByTwoWindows.map((win, idx) => {
+                    const isSelected = idx === selectedWeekIdx;
+                    return (
+                      <button
+                        key={win.cycleIndex}
+                        type="button"
+                        onClick={() => updateConfig({ weekCycleIndex: win.cycleIndex })}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-black transition-all ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+                        }`}
+                      >
+                        {win.label}
+                      </button>
+                    );
+                  })
+                : standardMonthWeeks.map(sw => {
+                    const isSelected = sw.index === selectedWeekIdx;
+                    return (
+                      <button
+                        key={sw.index}
+                        type="button"
+                        onClick={() => updateConfig({ weekCycleIndex: sw.index })}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-black transition-all ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+                        }`}
+                      >
+                        {sw.label}
+                      </button>
+                    );
+                  })}
+            </div>
           )}
-
-          {/* Print */}
-          <button
-            onClick={() => window.print()}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 transition-colors"
-            title="Imprimir visualização"
-          >
-            <Icon name="print" className="text-sm" />
-            <span className="hidden md:inline">Imprimir</span>
-          </button>
-
-          {/* Close */}
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors ml-1"
-            title="Fechar"
-            aria-label="Fechar painel"
-          >
-            <Icon name="close" className="text-lg" />
-          </button>
         </div>
       </header>
 
       {/* ── Main Content Area ── */}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
-        
         {viewMode === 'individual' ? (
           <>
             {/* ── Left Sidebar: Employee Selector ── */}
             <aside className="w-full md:w-80 lg:w-96 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 flex flex-col shrink-0 no-print">
-              
-              {/* Search & Header */}
               <div className="p-3.5 border-b border-zinc-200 dark:border-zinc-800">
                 <div className="relative">
                   <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-sm" />
                   <input
                     type="text"
                     value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    onChange={e => setSearchTerm(e.target.value)}
                     placeholder="Buscar colaborador ou função..."
                     className="w-full pl-8 pr-3 py-1.5 bg-zinc-100 dark:bg-zinc-800 text-xs rounded-xl border border-transparent focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 outline-none transition-all placeholder:text-zinc-400"
                   />
@@ -366,11 +810,20 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-bold text-zinc-400 mt-2 px-1">
                   <span>{filteredSummaries.length} colaboradores</span>
-                  <span>Mês: {MONTH_NAMES[currentMY.month]}</span>
+                  <span>
+                    {effectivePeriodType === 'q1'
+                      ? '1ª Quinzena'
+                      : effectivePeriodType === 'q2'
+                        ? '2ª Quinzena'
+                        : effectivePeriodType === 'week_5x2'
+                          ? 'Semana PNG'
+                          : effectivePeriodType === 'monthly_5x2'
+                            ? 'Mensal 5x2'
+                            : MONTH_NAMES[currentMY.month]}
+                  </span>
                 </div>
               </div>
 
-              {/* Employee Scrollable List */}
               <div className="flex-1 overflow-y-auto p-2 space-y-1.5 custom-scrollbar">
                 {filteredSummaries.map(s => {
                   const isSelected = selectedSummary?.emp.id === s.emp.id;
@@ -389,13 +842,15 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <p className={`text-xs font-black truncate uppercase ${
-                            isSelected ? 'text-orange-950 dark:text-orange-100' : 'text-zinc-900 dark:text-zinc-100'
-                          }`}>
+                          <p
+                            className={`text-xs font-black truncate uppercase ${
+                              isSelected ? 'text-orange-950 dark:text-orange-100' : 'text-zinc-900 dark:text-zinc-100'
+                            }`}
+                          >
                             {s.emp.name}
                           </p>
                           {s.hasCltAlert && (
-                            <span 
+                            <span
                               className="px-1 py-0.2 rounded text-[10px] font-black bg-rose-500 text-white shrink-0 animate-pulse"
                               title={`Sequência de ${s.maxStreak} dias sem folga (alerta CLT)`}
                             >
@@ -408,9 +863,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${roleConfig.badgeClass}`}>
                             {roleConfig.code}
                           </span>
-                          <span className="text-zinc-400 truncate">
-                            {s.emp.shiftName || 'Turno Padrão'}
-                          </span>
+                          <span className="text-zinc-400 truncate">{s.emp.shiftName || 'Turno Padrão'}</span>
                           {(holidayCredits[s.emp.id] || []).some(c => c.status === 'pending') && (
                             <span
                               className="px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-200 dark:border-fuchsia-800"
@@ -422,16 +875,15 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                         </div>
                       </div>
 
-                      {/* Quick counts */}
                       <div className="text-right shrink-0">
-                        <span className={`text-xs font-black tabular-nums block ${
-                          isSelected ? 'text-orange-600 dark:text-orange-400' : 'text-zinc-800 dark:text-zinc-200'
-                        }`}>
+                        <span
+                          className={`text-xs font-black tabular-nums block ${
+                            isSelected ? 'text-orange-600 dark:text-orange-400' : 'text-zinc-800 dark:text-zinc-200'
+                          }`}
+                        >
                           {s.worked}d trab
                         </span>
-                        <span className="text-[11px] font-bold text-zinc-400 tabular-nums">
-                          {s.folgas} folgas
-                        </span>
+                        <span className="text-[11px] font-bold text-zinc-400 tabular-nums">{s.folgas} folgas</span>
                       </div>
                     </button>
                   );
@@ -439,20 +891,19 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
                 {filteredSummaries.length === 0 && (
                   <div className="p-8 text-center text-zinc-400 text-xs">
-                    Nenhum colaborador encontrado com "{searchTerm}".
+                    Nenhum colaborador encontrado com &quot;{searchTerm}&quot;.
                   </div>
                 )}
               </div>
             </aside>
 
-            {/* ── Main Hero Area: Dom-Sáb Calendar ── */}
+            {/* ── Main Hero Area: Individual Calendar & PNG Capture ── */}
             <main className="flex-1 overflow-y-auto print:overflow-visible p-4 sm:p-6 lg:p-8 print:p-0 bg-zinc-100/60 dark:bg-zinc-950 print:bg-white custom-scrollbar">
               {selectedSummary ? (
-                <div 
-                  id="individual-calendar-capture" 
+                <div
+                  id="individual-calendar-capture"
                   className="max-w-5xl mx-auto bg-white dark:bg-zinc-900 print:bg-white rounded-2xl border border-zinc-200 dark:border-zinc-800 print:border-zinc-300 p-4 sm:p-7 print:p-4 shadow-xs print:shadow-none space-y-5"
                 >
-                  
                   {/* Employee Hero Card & Metrics */}
                   <div className="flex flex-col gap-4 pb-5 border-b border-zinc-200 dark:border-zinc-800">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -474,9 +925,30 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                                 </span>
                               );
                             })()}
+                            {effectivePeriodType !== 'full_month' && (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider shrink-0 ${
+                                  effectivePeriodType === 'monthly_5x2'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                                    : effectivePeriodType === 'week_5x2'
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800'
+                                      : 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800'
+                                }`}
+                              >
+                                {effectivePeriodType === 'q1'
+                                  ? '1ª Quinzena'
+                                  : effectivePeriodType === 'q2'
+                                    ? '2ª Quinzena'
+                                    : effectivePeriodType === 'custom_range'
+                                      ? `Dias ${String(periodStartDay).padStart(2, '0')}–${String(periodEndDay).padStart(2, '0')}`
+                                      : effectivePeriodType === 'week_5x2'
+                                        ? 'Recorte Semanal 5x2'
+                                        : 'Ciclo Mensal 5x2 (Qua–Ter)'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            Escala Mensal • {MONTH_NAMES[currentMY.month]} de {currentMY.year}
+                            {periodBannerTitle}
                             {calendarMode === 'edit' && (
                               <span
                                 data-export-hide="true"
@@ -528,53 +1000,61 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       )}
                     </div>
 
-                    {/* Pending Holiday Credits Connection Bar (Modo Edição only, hidden on export/print) */}
-                    {calendarMode === 'edit' && onUpdateShift && (() => {
-                      const empCredits = holidayCredits[selectedSummary.emp.id] || [];
-                      const pending = empCredits.filter(c => c.status === 'pending');
-                      const scheduled = empCredits.filter(c => c.status === 'scheduled' || c.status === 'granted');
-                      return (
-                        <div
-                          data-export-hide="true"
-                          className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs no-print print:hidden ${
-                            pending.length > 0
-                              ? 'bg-fuchsia-50/80 dark:bg-fuchsia-950/30 border-fuchsia-200 dark:border-fuchsia-800/70 text-fuchsia-900 dark:text-fuchsia-200'
-                              : 'bg-zinc-50 dark:bg-zinc-800/50 border-zinc-200/80 dark:border-zinc-700/70 text-zinc-600 dark:text-zinc-300'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <Icon
-                              name={pending.length > 0 ? 'event_available' : 'info'}
-                              className={`text-sm shrink-0 ${pending.length > 0 ? 'text-fuchsia-600 dark:text-fuchsia-400' : 'text-zinc-400'}`}
-                            />
-                            {pending.length > 0 ? (
-                              <span className="font-bold">
-                                <strong className="font-black uppercase">{pending.length} folga(s) de feriado disponível(is) para agendar:</strong>{' '}
-                                {pending.map(c => `${formatHolidayDDMM(c.holidayDate)} (${c.holidayName})`).join(' • ')}
-                              </span>
-                            ) : (
-                              <span className="font-semibold text-zinc-500 dark:text-zinc-400">
-                                Nenhuma folga de feriado pendente no momento
-                                {scheduled.length > 0 ? ` (${scheduled.length} já agendada(s)/concedida(s))` : ' — a opção FF só é liberada quando o colaborador trabalha em feriado.'}
-                              </span>
+                    {/* Pending Holiday Credits Connection Bar */}
+                    {calendarMode === 'edit' &&
+                      onUpdateShift &&
+                      (() => {
+                        const empCredits = holidayCredits[selectedSummary.emp.id] || [];
+                        const pending = empCredits.filter(c => c.status === 'pending');
+                        const scheduled = empCredits.filter(c => c.status === 'scheduled' || c.status === 'granted');
+                        return (
+                          <div
+                            data-export-hide="true"
+                            className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs no-print print:hidden ${
+                              pending.length > 0
+                                ? 'bg-fuchsia-50/80 dark:bg-fuchsia-950/30 border-fuchsia-200 dark:border-fuchsia-800/70 text-fuchsia-900 dark:text-fuchsia-200'
+                                : 'bg-zinc-50 dark:bg-zinc-800/50 border-zinc-200/80 dark:border-zinc-700/70 text-zinc-600 dark:text-zinc-300'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <Icon
+                                name={pending.length > 0 ? 'event_available' : 'info'}
+                                className={`text-sm shrink-0 ${
+                                  pending.length > 0 ? 'text-fuchsia-600 dark:text-fuchsia-400' : 'text-zinc-400'
+                                }`}
+                              />
+                              {pending.length > 0 ? (
+                                <span className="font-bold">
+                                  <strong className="font-black uppercase">
+                                    {pending.length} folga(s) de feriado disponível(is) para agendar:
+                                  </strong>{' '}
+                                  {pending.map(c => `${formatHolidayDDMM(c.holidayDate)} (${c.holidayName})`).join(' • ')}
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-zinc-500 dark:text-zinc-400">
+                                  Nenhuma folga de feriado pendente no momento
+                                  {scheduled.length > 0
+                                    ? ` (${scheduled.length} já agendada(s)/concedida(s))`
+                                    : ' — a opção FF só é liberada quando o colaborador trabalha em feriado.'}
+                                </span>
+                              )}
+                            </div>
+                            {onOpenWorkedHolidays && (
+                              <button
+                                type="button"
+                                onClick={onOpenWorkedHolidays}
+                                className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-fuchsia-300 dark:border-fuchsia-700 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-900/40 font-black text-[10px] uppercase tracking-wider flex items-center gap-1 transition-colors shrink-0"
+                                title="Abrir menu de Controle de Créditos e Folgas de Feriados Pendentes"
+                              >
+                                <Icon name="list_alt" className="text-xs" />
+                                <span>Folgas de Feriado Pendentes</span>
+                              </button>
                             )}
                           </div>
-                          {onOpenWorkedHolidays && (
-                            <button
-                              type="button"
-                              onClick={onOpenWorkedHolidays}
-                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-fuchsia-300 dark:border-fuchsia-700 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-900/40 font-black text-[10px] uppercase tracking-wider flex items-center gap-1 transition-colors shrink-0"
-                              title="Abrir menu de Controle de Créditos e Folgas de Feriados Pendentes"
-                            >
-                              <Icon name="list_alt" className="text-xs" />
-                              <span>Folgas de Feriado Pendentes</span>
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })()}
+                        );
+                      })()}
 
-                    {/* Operational Summary Containers (Responsive 2 cols on mobile, 4 equal cols on sm+/print) */}
+                    {/* Operational Summary Containers */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-2.5 sm:gap-3 w-full">
                       <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl px-3 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
                         <span className="block text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 truncate w-full">
@@ -611,17 +1091,24 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* ── Calendário Semanal (Dom-Sáb) ── */}
+                  {/* ── Calendário Semanal / Quinzenal / Didático 5x2 ── */}
                   <IndividualWeeklyCalendarView
                     employee={selectedSummary.emp}
                     currentMY={currentMY}
                     customHolidays={customHolidays}
                     getEffectiveShift={getEffectiveShift}
+                    getEffectiveShiftForDate={getEffectiveShiftForDate}
                     calendarMode={calendarMode}
-                    onUpdateShift={onUpdateShift}
+                    onShiftMutation={onUpdateShift ? handleShiftMutation : undefined}
                     onUpdateHour={onUpdateHour}
                     jornadaSettings={jornadaSettings}
                     employeeHolidayCredits={holidayCredits[selectedSummary.emp.id] || []}
+                    periodType={effectivePeriodType}
+                    periodStartDay={periodStartDay}
+                    periodEndDay={periodEndDay}
+                    fiveByTwoWindows={fiveByTwoWindows}
+                    selectedWeekIdx={selectedWeekIdx}
+                    onFallbackToFullMonth={() => updateConfig({ periodType: 'full_month' })}
                   />
 
                   {/* Legend Bar */}
@@ -629,27 +1116,31 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="font-bold text-zinc-400 uppercase tracking-wider text-[10px]">Legenda:</span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500"></span> 
+                        <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500"></span>
                         <strong className="text-zinc-700 dark:text-zinc-300">T</strong> Trabalho
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-rose-500"></span> 
+                        <span className="w-2.5 h-2.5 rounded-xs bg-rose-500"></span>
                         <strong className="text-zinc-700 dark:text-zinc-300">F</strong> Folga
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-fuchsia-500"></span> 
-                        <strong className="text-zinc-700 dark:text-zinc-300">Ref. DD/MM</strong> Folga Compensatória (Feriado)
+                        <span className="w-2.5 h-2.5 rounded-xs bg-zinc-400"></span>
+                        <strong className="text-zinc-700 dark:text-zinc-300">LF</strong> Loja Fechada
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-sky-500"></span> 
+                        <span className="w-2.5 h-2.5 rounded-xs bg-fuchsia-500"></span>
+                        <strong className="text-zinc-700 dark:text-zinc-300">Ref. DD/MM</strong> Folga Feriado
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-sky-500"></span>
                         <strong className="text-zinc-700 dark:text-zinc-300">FE</strong> Férias
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-amber-500"></span> 
+                        <span className="w-2.5 h-2.5 rounded-xs bg-amber-500"></span>
                         <strong className="text-zinc-700 dark:text-zinc-300">AT</strong> Atestado
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-purple-500"></span> 
+                        <span className="w-2.5 h-2.5 rounded-xs bg-purple-500"></span>
                         <strong className="text-zinc-700 dark:text-zinc-300">DO</strong> Day Off
                       </span>
                     </div>
@@ -666,7 +1157,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       </span>
                     )}
                   </div>
-
                 </div>
               ) : (
                 <div className="flex items-center justify-center h-64 text-zinc-400 text-sm font-semibold">
@@ -678,19 +1168,22 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         ) : (
           /* ── Team Calendar (Dom-Sáb) ── */
           <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-zinc-100/60 dark:bg-zinc-950 custom-scrollbar">
-            <div id="printable-team-calendar" className="max-w-7xl mx-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 sm:p-8 shadow-xs">
+            <div
+              id="printable-team-calendar"
+              className="max-w-7xl mx-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 sm:p-8 shadow-xs"
+            >
               <div className="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-black uppercase tracking-tight text-zinc-900 dark:text-zinc-100">
-                    Escala Geral de Equipe — {MONTH_NAMES[currentMY.month]} {currentMY.year}
+                    Escala Geral de Equipe — {periodBannerTitle}
                   </h3>
                   <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                    Exibição de todos os colaboradores presentes por semana (Domingo a Sábado)
+                    Exibição dos colaboradores presentes por semana (Domingo a Sábado)
                   </p>
                 </div>
                 <button
                   onClick={() => window.print()}
-                  className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white transition-all shadow-xs"
+                  className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white transition-all shadow-xs no-print"
                 >
                   <Icon name="print" className="text-sm" /> Imprimir Escala
                 </button>
@@ -701,28 +1194,36 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 currentMY={currentMY}
                 customHolidays={customHolidays}
                 getEffectiveShift={getEffectiveShift}
+                periodStartDay={periodStartDay}
+                periodEndDay={periodEndDay}
               />
             </div>
           </main>
         )}
-
       </div>
     </div>
   );
 };
 
-// ─── Individual Weekly Calendar Grid ───────────────────────────────────────────
+// ─── Individual Weekly / Quinzenal / 5x2 Didactic Calendar Grid ───────────────
 
 interface IndividualWeeklyCalendarViewProps {
   employee: Employee;
   currentMY: MonthYear;
   customHolidays: Holiday[];
   getEffectiveShift: (emp: Employee, dayIdx: number) => ShiftType;
+  getEffectiveShiftForDate: (emp: Employee, targetMonthKey: string, dayIdx: number, dateStr: string) => ShiftType;
   calendarMode: 'edit' | 'preview';
-  onUpdateShift?: (empId: string, dayIdx: number, newShift: ShiftType) => void;
+  onShiftMutation?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateHour?: (empId: string, dayIdx: number, newHour: string) => void;
   jornadaSettings?: JornadaSettings;
   employeeHolidayCredits?: HolidayCredit[];
+  periodType: SchedulePublishPeriodType;
+  periodStartDay: number;
+  periodEndDay: number;
+  fiveByTwoWindows: FiveByTwoWeekWindow[];
+  selectedWeekIdx: number;
+  onFallbackToFullMonth: () => void;
 }
 
 const formatHolidayDDMM = (dateOrRef: string): string => {
@@ -746,28 +1247,32 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   currentMY,
   customHolidays,
   getEffectiveShift,
+  getEffectiveShiftForDate,
   calendarMode,
-  onUpdateShift,
+  onShiftMutation,
   onUpdateHour,
   jornadaSettings = DEFAULT_JORNADA_SETTINGS,
   employeeHolidayCredits = [],
+  periodType,
+  periodStartDay,
+  periodEndDay,
+  fiveByTwoWindows,
+  selectedWeekIdx,
+  onFallbackToFullMonth,
 }) => {
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
-  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay(); // 0 is Sunday
+  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
   const monthKey = `${currentMY.year}-${(currentMY.month + 1).toString().padStart(2, '0')}`;
   const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
-  const canEdit = calendarMode === 'edit' && !!onUpdateShift;
+  const canEdit = calendarMode === 'edit' && !!onShiftMutation;
 
-  const getAvailHours = (dayIdx: number): string[] => {
-    const date = new Date(currentMY.year, currentMY.month, dayIdx + 1);
-    const ds = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
-    if (holidaySet.has(ds)) return jornadaSettings.shiftHours.holiday;
+  const getAvailHours = (year: number, month: number, dayIdx: number, isHol: boolean): string[] => {
+    const date = new Date(year, month, dayIdx + 1);
+    if (isHol) return jornadaSettings.shiftHours.holiday;
     if (date.getDay() === 0) return jornadaSettings.shiftHours.sunday;
     return jornadaSettings.shiftHours.weekday;
   };
 
-  // Mapeia cada dia de folga compensatória (FF) para a data do feriado trabalhado
-  // exclusivamente a partir dos créditos reais calculados por useHolidayCredits
   const { holidayCompMap, eligiblePendingCredits } = useMemo(() => {
     const map: Record<string, { dateLabel: string; holidayName?: string }> = {};
     const pendingList: { id: string; holidayDate: string; holidayName: string }[] = [];
@@ -800,41 +1305,464 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     return { holidayCompMap: map, eligiblePendingCredits: pendingList };
   }, [employee.isYoungApprentice, employee.status, employeeHolidayCredits]);
 
-  // Build calendar matrix (leading empty cells for first week)
-  const calendarCells: ({ type: 'empty' } | {
-    type: 'day';
-    day: number;
+  // Renderizador compartilhado de um card diário (usado nos modos Dom-Sáb e Qua-Ter 5x2)
+  const renderDayCard = (params: {
+    key: string;
+    displayLabel: string;
+    monthBadge?: string;
     dayIdx: number;
+    targetMonthKey: string;
+    year: number;
+    month: number;
     dateStr: string;
     shift: ShiftType;
     isSunday: boolean;
-    isSaturday: boolean;
     isHoliday: boolean;
     hours: string;
-  })[] = [];
+    hasMonthData?: boolean;
+  }) => {
+    const {
+      key,
+      displayLabel,
+      monthBadge,
+      dayIdx,
+      targetMonthKey,
+      year,
+      month,
+      dateStr,
+      shift,
+      isSunday,
+      isHoliday,
+      hours,
+      hasMonthData = true,
+    } = params;
 
+    if (!hasMonthData) {
+      return (
+        <div
+          key={key}
+          className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 p-2 sm:p-2.5 flex flex-col justify-between opacity-75"
+        >
+          <div className="flex items-center justify-between w-full">
+            <span className="text-xs sm:text-sm font-black tabular-nums text-zinc-400 dark:text-zinc-500">
+              {displayLabel}
+            </span>
+            {monthBadge && (
+              <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-zinc-200 dark:bg-zinc-800 text-zinc-500">
+                {monthBadge}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col items-center justify-center my-auto text-center">
+            <span className="text-xs font-black text-zinc-400 uppercase">—</span>
+            <span className="text-[9px] font-bold text-zinc-400 uppercase mt-0.5">Mês em breve</span>
+          </div>
+          <div className="h-1" />
+        </div>
+      );
+    }
+
+    const isWorking = isWorkingShift(shift);
+    const isFF = typeof shift === 'string' && shift.startsWith('FF');
+    const ffInfo = isFF ? holidayCompMap[dateStr] : undefined;
+    const cellStyle = getShiftCellStyle(shift);
+    const availHours = getAvailHours(year, month, dayIdx, isHoliday);
+    const isSameMonth = targetMonthKey === monthKey;
+
+    const mainBadgeLabel = isFF
+      ? ffInfo?.dateLabel
+        ? `Ref. ${ffInfo.dateLabel}`
+        : 'Folga Fer.'
+      : shift;
+
+    const subLabel = isWorking
+      ? 'Trabalho'
+      : shift === 'F'
+        ? 'Folga'
+        : isFF
+          ? ffInfo?.holidayName
+            ? `Feriado • ${ffInfo.holidayName}`
+            : 'Folga Feriado'
+          : shift === 'LF'
+            ? 'Loja Fechada'
+            : shift === 'FE'
+              ? 'Férias'
+              : shift === 'AT'
+                ? 'Atestado'
+                : shift === 'DO'
+                  ? 'Day Off'
+                  : shift === 'C'
+                    ? 'Curso'
+                    : 'Folga';
+
+    return (
+      <div
+        key={key}
+        className={`group relative aspect-square sm:aspect-[4/3] rounded-2xl border transition-all p-2 sm:p-2.5 flex flex-col justify-between ${cellStyle.bg} ${cellStyle.border} ${
+          canEdit ? 'hover:shadow-md cursor-pointer' : ''
+        }`}
+      >
+        {/* Day Header */}
+        <div className="flex items-center justify-between w-full gap-1">
+          <span
+            className={`text-xs sm:text-sm font-black tabular-nums ${
+              isSunday ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-700 dark:text-zinc-200'
+            }`}
+          >
+            {displayLabel}
+          </span>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {monthBadge && (
+              <span className="px-1 py-0.2 rounded text-[8.5px] font-black uppercase bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                {monthBadge}
+              </span>
+            )}
+            {isHoliday && (
+              <span
+                className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-fuchsia-500 text-white shadow-xs"
+                title="Feriado"
+              >
+                FER
+              </span>
+            )}
+            {isSunday && !isHoliday && (
+              <span className="text-[10px] font-black text-rose-500 dark:text-rose-400 uppercase">Dom</span>
+            )}
+          </div>
+        </div>
+
+        {/* Central Badge */}
+        <div className="flex flex-col items-center justify-center my-auto px-0.5 text-center">
+          <span className={`${isFF ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} font-black tracking-tight leading-tight ${cellStyle.text}`}>
+            {mainBadgeLabel}
+          </span>
+          <span className="text-[9.5px] sm:text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tight line-clamp-1 text-center mt-0.5">
+            {subLabel}
+          </span>
+        </div>
+
+        {/* Bottom: Horário editável apenas no Modo Edição no mês corrente */}
+        {calendarMode === 'edit' ? (
+          <div data-export-hide="true" className="w-full text-center relative z-20 no-print print:hidden">
+            {isWorking && onUpdateHour && isSameMonth ? (
+              <select
+                value={hours}
+                onChange={e => onUpdateHour(employee.id, dayIdx, e.target.value)}
+                onClick={e => e.stopPropagation()}
+                className="w-full text-[10px] font-bold text-zinc-700 dark:text-zinc-200 bg-white/85 dark:bg-zinc-800/85 hover:bg-white dark:hover:bg-zinc-800 rounded-md border border-zinc-300/70 dark:border-zinc-700 py-0.5 px-1 text-center cursor-pointer outline-none truncate shadow-2xs"
+                title="Clique para alterar o turno / horário deste dia"
+              >
+                {availHours.map(h => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+                {hours && !availHours.includes(hours) && <option value={hours}>{hours}</option>}
+              </select>
+            ) : (
+              <span className="text-[9.5px] font-medium text-zinc-400 dark:text-zinc-500 truncate block">
+                {isFF && ffInfo?.dateLabel ? `Ref. ${ffInfo.dateLabel}` : isWorking && hours ? hours : '—'}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="h-1" />
+        )}
+
+        {/* Direct Shift Selector overlay */}
+        {canEdit && onShiftMutation && (
+          <select
+            value={shift}
+            onChange={e => onShiftMutation(employee.id, targetMonthKey, dayIdx, e.target.value as ShiftType)}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 no-print print:hidden"
+            title={`Clique para alterar o status do dia ${displayLabel}`}
+          >
+            {BASE_SHIFT_OPTIONS.map(opt => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label} — {opt.desc}
+              </option>
+            ))}
+
+            {isFF && !eligiblePendingCredits.some(c => `FF ${c.id}` === shift) && (
+              <option value={shift}>
+                {ffInfo?.dateLabel
+                  ? `Ref. ${ffInfo.dateLabel} — Folga Feriado${ffInfo.holidayName ? ` (${ffInfo.holidayName})` : ''}`
+                  : 'FF — Sem crédito de feriado válido'}
+              </option>
+            )}
+
+            {eligiblePendingCredits.length > 0 ? (
+              <optgroup label="Folgas de Feriado Pendentes (Direito Adquirido)">
+                {eligiblePendingCredits.map(c => (
+                  <option key={c.id} value={`FF ${c.id}`}>
+                    Ref. {formatHolidayDDMM(c.holidayDate)} — Folga Feriado ({c.holidayName})
+                  </option>
+                ))}
+              </optgroup>
+            ) : !isFF ? (
+              <option value="" disabled>
+                ── Sem folga de feriado pendente para este colaborador ──
+              </option>
+            ) : null}
+          </select>
+        )}
+      </div>
+    );
+  };
+
+  // Renderizador de uma linha de 7 dias Quarta -> Terça (FiveByTwoWeekWindow)
+  const renderFiveByTwoWindowCards = (win: FiveByTwoWeekWindow) => {
+    return win.days.map((slot: FiveByTwoDaySlot) => {
+      const hasData = !slot.isAdjacentMonth || Boolean(employee.shifts[slot.monthKey]);
+      const shift = hasData ? getEffectiveShiftForDate(employee, slot.monthKey, slot.dayIdx, slot.dateStr) : 'F';
+      const hours = (employee.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || employee.workPeriod || '';
+      const ddmm = `${String(slot.num).padStart(2, '0')}/${String(slot.month + 1).padStart(2, '0')}`;
+
+      return renderDayCard({
+        key: `5x2-${slot.dateStr}`,
+        displayLabel: ddmm,
+        monthBadge: slot.isAdjacentMonth ? slot.shortMonthLabel : undefined,
+        dayIdx: slot.dayIdx,
+        targetMonthKey: slot.monthKey,
+        year: slot.year,
+        month: slot.month,
+        dateStr: slot.dateStr,
+        shift,
+        isSunday: slot.isSunday,
+        isHoliday: slot.isHoliday,
+        hours,
+        hasMonthData: hasData,
+      });
+    });
+  };
+
+  // Cabeçalho didático de colunas Quarta -> Terça
+  const renderFiveByTwoWeekdayHeader = () => (
+    <div className="grid grid-cols-7 gap-2 sm:gap-3 mb-2.5">
+      {FIVE_BY_TWO_WEEKDAY_NAMES.map((wd, idx) => {
+        const isStartWed = idx === 0;
+        const isSun = idx === 4;
+        return (
+          <div
+            key={wd}
+            className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
+              isSun
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-900/40'
+                : isStartWed
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+            }`}
+          >
+            <span className="hidden sm:inline">{wd.split('-')[0]}</span>
+            <span className="sm:hidden">{FIVE_BY_TWO_WEEKDAY_SHORT[idx]}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  // ── MODO 1: SEMANA 5x2 DIDÁTICA (Quarta a Terça — somente PNG Individual) ──
+  if (periodType === 'week_5x2' && fiveByTwoWindows.length > 0) {
+    const win = fiveByTwoWindows[selectedWeekIdx] || fiveByTwoWindows[0];
+    const eval5x2 = evaluateEmployeeFiveByTwoWindow(employee, win.days, false);
+    const hasUncreatedAdj = win.days.some(d => d.isAdjacentMonth && !employee.shifts[d.monthKey]);
+
+    return (
+      <div className="w-full space-y-3.5">
+        {/* Banner didático incluído no PNG */}
+        <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
+              <Icon name="school" className="text-sm text-indigo-600 dark:text-indigo-400" />
+              <span>Ciclo Semanal 5x2 • Quarta a Terça ({win.label})</span>
+            </div>
+            <p className="text-xs font-medium text-indigo-900/80 dark:text-indigo-200/80">
+              Na escala 5x2 cada semana começa na <strong>Quarta-feira</strong> e termina na <strong>Terça-feira</strong> (7 dias corridos), com previsão de <strong>5 dias trabalhados e 2 folgas</strong>.
+              {eval5x2.lfCount > 0 && ' Lembrete: dia de Loja Fechada (LF) não desconta das suas 2 folgas.'}
+            </p>
+          </div>
+
+          <div
+            className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider shrink-0 self-start sm:self-center border ${
+              hasUncreatedAdj
+                ? 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700'
+                : eval5x2.restCount >= 2
+                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+            }`}
+          >
+            {hasUncreatedAdj
+              ? 'Inclui virada de mês'
+              : `${eval5x2.workCount} Trab. • ${eval5x2.restCount} Folgas`}
+          </div>
+        </div>
+
+        {renderFiveByTwoWeekdayHeader()}
+
+        <div className="grid grid-cols-7 gap-2 sm:gap-3">
+          {renderFiveByTwoWindowCards(win)}
+        </div>
+      </div>
+    );
+  }
+
+  // ── MODO 2: MENSAL 5x2 DIDÁTICO (Começando de Quarta a Terça, a partir de 16/12) ──
+  if (periodType === 'monthly_5x2') {
+    if (fiveByTwoWindows.length === 0) {
+      return (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-6 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+            <Icon name="event_upcoming" className="text-2xl" />
+          </div>
+          <h4 className="text-sm font-black uppercase text-amber-900 dark:text-amber-100">
+            A Escala 5x2 inicia em 16/12/2026 (Quarta-feira)
+          </h4>
+          <p className="text-xs font-medium text-amber-800/90 dark:text-amber-200/80 max-w-md mx-auto">
+            Este mês antecede o início do regime 5x2. Utilize o modo Mês Completo ou Quinzenal (Dom–Sáb) para visualizar e divulgar este período.
+          </p>
+          <button
+            type="button"
+            data-export-hide="true"
+            onClick={onFallbackToFullMonth}
+            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black uppercase tracking-wider transition-colors"
+          >
+            Ver Mês Completo (Dom–Sáb)
+          </button>
+        </div>
+      );
+    }
+
+    const isTransitionDec2026 = currentMY.year === 2026 && currentMY.month === 11;
+
+    return (
+      <div className="w-full space-y-4">
+        {/* Explicação didática no topo do calendário (sai no PNG para o colaborador entender de imediato) */}
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+              <Icon name="lightbulb" className="text-sm text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {isTransitionDec2026
+                  ? 'Entenda sua Nova Escala 5x2 • Início Quarta-feira 16/12'
+                  : 'Calendário Mensal 5x2 Organizado de Quarta a Terça'}
+              </span>
+            </div>
+            <p className="text-xs font-medium text-emerald-900/85 dark:text-emerald-200/85">
+              {isTransitionDec2026
+                ? 'Como a escala 5x2 começa no dia 16/12 (Quarta-feira), cada linha horizontal abaixo mostra 1 semana completa de Quarta a Terça (7 dias), facilitando conferir suas 2 folgas por semana.'
+                : 'Cada linha horizontal abaixo representa 1 ciclo fechado de 7 dias da escala 5x2 (de Quarta-feira a Terça-feira), garantindo leitura direta das 2 folgas semanais.'}
+            </p>
+          </div>
+
+          <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0 self-start sm:self-center">
+            Quarta ➔ Terça (5x2)
+          </span>
+        </div>
+
+        {renderFiveByTwoWeekdayHeader()}
+
+        {/* Linhas agrupadas por ciclo semanal 5x2 (Quarta a Terça) */}
+        <div className="space-y-3">
+          {fiveByTwoWindows.map((win, idx) => {
+            const hasUncreatedAdj = win.days.some(d => d.isAdjacentMonth && !employee.shifts[d.monthKey]);
+            const evalWin = evaluateEmployeeFiveByTwoWindow(employee, win.days, false);
+
+            return (
+              <div
+                key={win.cycleIndex}
+                className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40 p-2.5 sm:p-3 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900">
+                      Semana {idx + 1}
+                    </span>
+                    <span className="text-xs font-black text-zinc-700 dark:text-zinc-200">
+                      {win.label} <span className="font-semibold text-zinc-400">(Quarta a Terça)</span>
+                    </span>
+                  </div>
+
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                      hasUncreatedAdj
+                        ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700'
+                        : evalWin.restCount >= 2
+                          ? 'bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                          : 'bg-amber-100/90 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                    }`}
+                  >
+                    {hasUncreatedAdj
+                      ? 'Completa no próximo mês'
+                      : `${evalWin.workCount} Trab. • ${evalWin.restCount} Folgas${evalWin.lfCount > 0 ? ` • ${evalWin.lfCount} LF` : ''}`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-7 gap-2 sm:gap-3">
+                  {renderFiveByTwoWindowCards(win)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // ── MODO PADRÃO / QUINZENAL / PERÍODO ESPECÍFICO (Dom – Sáb) ──
+  type StandardCell =
+    | { type: 'empty' }
+    | { type: 'out_of_period'; day: number }
+    | {
+        type: 'day';
+        day: number;
+        dayIdx: number;
+        dateStr: string;
+        shift: ShiftType;
+        isSunday: boolean;
+        isHoliday: boolean;
+        hours: string;
+      };
+
+  const rawCells: StandardCell[] = [];
   for (let i = 0; i < firstDayOfMonth; i++) {
-    calendarCells.push({ type: 'empty' });
+    rawCells.push({ type: 'empty' });
   }
 
   for (let i = 1; i <= daysInMonth; i++) {
+    if (i < periodStartDay || i > periodEndDay) {
+      rawCells.push({ type: 'out_of_period', day: i });
+      continue;
+    }
     const dayIdx = i - 1;
     const shift = getEffectiveShift(employee, dayIdx);
     const date = new Date(currentMY.year, currentMY.month, i);
     const ds = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
     const hours = (employee.dailyHours?.[monthKey] || [])[dayIdx] || employee.workPeriod || '';
 
-    calendarCells.push({
+    rawCells.push({
       type: 'day',
       day: i,
       dayIdx,
       dateStr: ds,
       shift,
       isSunday: date.getDay() === 0,
-      isSaturday: date.getDay() === 6,
       isHoliday: holidaySet.has(ds),
       hours,
     });
+  }
+
+  while (rawCells.length % 7 !== 0) {
+    rawCells.push({ type: 'empty' });
+  }
+
+  // Remove semanas inteiras fora do período selecionado (ex.: ao divulgar 1ª ou 2ª quinzena)
+  const visibleCells: StandardCell[] = [];
+  for (let rowStart = 0; rowStart < rawCells.length; rowStart += 7) {
+    const weekSlice = rawCells.slice(rowStart, rowStart + 7);
+    if (weekSlice.some(c => c.type === 'day')) {
+      visibleCells.push(...weekSlice);
+    }
   }
 
   return (
@@ -844,8 +1772,8 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         {WEEKDAY_NAMES.map((wd, idx) => {
           const isSun = idx === 0;
           return (
-            <div 
-              key={wd} 
+            <div
+              key={wd}
               className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
                 isSun
                   ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-900/40'
@@ -861,157 +1789,46 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
 
       {/* Grid of Days */}
       <div className="grid grid-cols-7 gap-2 sm:gap-3">
-        {calendarCells.map((cell, idx) => {
+        {visibleCells.map((cell, idx) => {
           if (cell.type === 'empty') {
             return (
-              <div 
-                key={`empty-${idx}`} 
+              <div
+                key={`empty-${idx}`}
                 className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-200/60 dark:border-zinc-800/40 bg-zinc-50/30 dark:bg-zinc-900/20"
               />
             );
           }
 
-          const { day, dayIdx, dateStr, shift, isSunday, isHoliday, hours } = cell;
-          const isWorking = isWorkingShift(shift);
-          const isFF = typeof shift === 'string' && shift.startsWith('FF');
-          const ffInfo = isFF ? holidayCompMap[dateStr] : undefined;
-          const cellStyle = getShiftCellStyle(shift);
-          const availHours = getAvailHours(dayIdx);
-
-          const mainBadgeLabel = isFF
-            ? (ffInfo?.dateLabel ? `Ref. ${ffInfo.dateLabel}` : 'Folga Fer.')
-            : shift;
-
-          const subLabel = isWorking
-            ? 'Trabalho'
-            : shift === 'F'
-              ? 'Folga'
-              : isFF
-                ? (ffInfo?.holidayName ? `Feriado • ${ffInfo.holidayName}` : 'Folga Feriado')
-                : shift === 'LF'
-                  ? 'Loja Fechada'
-                  : shift === 'FE'
-                  ? 'Férias'
-                  : shift === 'AT'
-                    ? 'Atestado'
-                    : shift === 'DO'
-                      ? 'Day Off'
-                      : shift === 'C'
-                        ? 'Curso'
-                        : 'Folga';
-
-          return (
-            <div
-              key={`day-${day}`}
-              className={`group relative aspect-square sm:aspect-[4/3] rounded-2xl border transition-all p-2 sm:p-2.5 flex flex-col justify-between ${cellStyle.bg} ${cellStyle.border} ${
-                canEdit ? 'hover:shadow-md cursor-pointer' : ''
-              }`}
-            >
-              {/* Day Header (Number & Flags) */}
-              <div className="flex items-center justify-between w-full">
-                <span className={`text-xs sm:text-sm font-black tabular-nums ${
-                  isSunday ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-700 dark:text-zinc-200'
-                }`}>
-                  {day}
+          if (cell.type === 'out_of_period') {
+            return (
+              <div
+                key={`out-${cell.day}`}
+                className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-200/70 dark:border-zinc-800/50 bg-zinc-50/40 dark:bg-zinc-900/25 p-2 sm:p-2.5 flex flex-col justify-between opacity-45"
+              >
+                <span className="text-xs font-bold tabular-nums text-zinc-400 dark:text-zinc-600">
+                  {cell.day}
                 </span>
-
-                {isHoliday && (
-                  <span 
-                    className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-fuchsia-500 text-white shadow-xs" 
-                    title="Feriado"
-                  >
-                    FER
-                  </span>
-                )}
-                {isSunday && !isHoliday && (
-                  <span className="text-[10px] font-black text-rose-500 dark:text-rose-400 uppercase">
-                    Dom
-                  </span>
-                )}
-              </div>
-
-              {/* Central Badge: Shift Status (Exibe data de referência para FF) */}
-              <div className="flex flex-col items-center justify-center my-auto px-0.5 text-center">
-                <span className={`${isFF ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} font-black tracking-tight leading-tight ${cellStyle.text}`}>
-                  {mainBadgeLabel}
+                <span className="text-[9px] font-bold uppercase text-zinc-400 dark:text-zinc-600 text-center my-auto">
+                  —
                 </span>
-                <span className="text-[9.5px] sm:text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tight line-clamp-1 text-center mt-0.5">
-                  {subLabel}
-                </span>
-              </div>
-
-              {/* Bottom: Turno/Horário editável apenas no Modo Edição (oculto no Modo Visualizar e na exportação/impressão) */}
-              {calendarMode === 'edit' ? (
-                <div
-                  data-export-hide="true"
-                  className="w-full text-center relative z-20 no-print print:hidden"
-                >
-                  {isWorking && onUpdateHour ? (
-                    <select
-                      value={hours}
-                      onChange={(e) => onUpdateHour(employee.id, dayIdx, e.target.value)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="w-full text-[10px] font-bold text-zinc-700 dark:text-zinc-200 bg-white/85 dark:bg-zinc-800/85 hover:bg-white dark:hover:bg-zinc-800 rounded-md border border-zinc-300/70 dark:border-zinc-700 py-0.5 px-1 text-center cursor-pointer outline-none truncate shadow-2xs"
-                      title="Clique para alterar o turno / horário deste dia"
-                    >
-                      {availHours.map(h => (
-                        <option key={h} value={h}>{h}</option>
-                      ))}
-                      {hours && !availHours.includes(hours) && (
-                        <option value={hours}>{hours}</option>
-                      )}
-                    </select>
-                  ) : (
-                    <span className="text-[9.5px] font-medium text-zinc-400 dark:text-zinc-500 truncate block">
-                      {isFF && ffInfo?.dateLabel ? `Ref. ${ffInfo.dateLabel}` : '—'}
-                    </span>
-                  )}
-                </div>
-              ) : (
                 <div className="h-1" />
-              )}
+              </div>
+            );
+          }
 
-              {/* Direct Shift Selector overlay if in Edit Mode */}
-              {canEdit && (
-                <select
-                  value={shift}
-                  onChange={(e) => onUpdateShift(employee.id, dayIdx, e.target.value as ShiftType)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 no-print print:hidden"
-                  title={`Clique para alterar o status do dia ${day}`}
-                >
-                  {BASE_SHIFT_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label} — {opt.desc}
-                    </option>
-                  ))}
-
-                  {/* Mantém a opção atual selecionada caso o dia já esteja com FF */}
-                  {isFF && !eligiblePendingCredits.some(c => `FF ${c.id}` === shift) && (
-                    <option value={shift}>
-                      {ffInfo?.dateLabel
-                        ? `Ref. ${ffInfo.dateLabel} — Folga Feriado${ffInfo.holidayName ? ` (${ffInfo.holidayName})` : ''}`
-                        : `FF — Sem crédito de feriado válido`}
-                    </option>
-                  )}
-
-                  {/* Sugere apenas as folgas de feriado às quais o colaborador tem direito pendente */}
-                  {eligiblePendingCredits.length > 0 ? (
-                    <optgroup label="Folgas de Feriado Pendentes (Direito Adquirido)">
-                      {eligiblePendingCredits.map(c => (
-                        <option key={c.id} value={`FF ${c.id}`}>
-                          Ref. {formatHolidayDDMM(c.holidayDate)} — Folga Feriado ({c.holidayName})
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : !isFF ? (
-                    <option value="" disabled>
-                      ── Sem folga de feriado pendente para este colaborador ──
-                    </option>
-                  ) : null}
-                </select>
-              )}
-            </div>
-          );
+          return renderDayCard({
+            key: `day-${cell.day}`,
+            displayLabel: String(cell.day),
+            dayIdx: cell.dayIdx,
+            targetMonthKey: monthKey,
+            year: currentMY.year,
+            month: currentMY.month,
+            dateStr: cell.dateStr,
+            shift: cell.shift,
+            isSunday: cell.isSunday,
+            isHoliday: cell.isHoliday,
+            hours: cell.hours,
+          });
         })}
       </div>
     </div>
@@ -1020,12 +1837,14 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
 
 // ─── Team Monthly Calendar View (Dom-Sáb) ─────────────────────────────────────
 
-const TeamMonthlyCalendar: React.FC<{ 
-  employees: Employee[]; 
-  currentMY: MonthYear; 
+const TeamMonthlyCalendar: React.FC<{
+  employees: Employee[];
+  currentMY: MonthYear;
   customHolidays: Holiday[];
   getEffectiveShift: (emp: Employee, dayIdx: number) => ShiftType;
-}> = ({ employees, currentMY, customHolidays, getEffectiveShift }) => {
+  periodStartDay: number;
+  periodEndDay: number;
+}> = ({ employees, currentMY, customHolidays, getEffectiveShift, periodStartDay, periodEndDay }) => {
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
   const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
   const monthKey = `${currentMY.year}-${(currentMY.month + 1).toString().padStart(2, '0')}`;
@@ -1037,7 +1856,7 @@ const TeamMonthlyCalendar: React.FC<{
       .sort((a, b) => {
         const getStartHour = (wp: string) => {
           const match = wp.match(/(\d+)h/);
-          return match ? parseInt(match[1]) : 99;
+          return match ? parseInt(match[1], 10) : 99;
         };
         const hA = getStartHour(a.workPeriod || '');
         const hB = getStartHour(b.workPeriod || '');
@@ -1046,35 +1865,59 @@ const TeamMonthlyCalendar: React.FC<{
       });
   }, [employees, currentMY.year, currentMY.month]);
 
-  const cells = [];
+  type TeamCell =
+    | { type: 'empty' }
+    | {
+        type: 'day';
+        day: number;
+        isHoliday: boolean;
+        isSunday: boolean;
+        workingEmps: {
+          emp: Employee;
+          name: string;
+          shift: ShiftType;
+          hours: string;
+          isWorking: boolean;
+          isCourse: boolean;
+        }[];
+      };
+
+  const rawCells: TeamCell[] = [];
   for (let i = 0; i < firstDayOfMonth; i++) {
-    cells.push({ type: 'empty' as const });
+    rawCells.push({ type: 'empty' });
   }
 
   for (let i = 1; i <= daysInMonth; i++) {
+    if (i < periodStartDay || i > periodEndDay) {
+      rawCells.push({ type: 'empty' });
+      continue;
+    }
+
     const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
     const date = new Date(currentMY.year, currentMY.month, i);
     const isHoliday = holidaySet.has(dateStr);
     const isSunday = date.getDay() === 0;
 
-    const workingEmps = activeEmployees.map(emp => {
-      const shift = getEffectiveShift(emp, i - 1);
-      const hours = (emp.dailyHours?.[monthKey] || [])[i - 1] || emp.workPeriod || '';
-      const isWorking = isWorkingShift(shift);
-      const isCourse = shift === 'C';
+    const workingEmps = activeEmployees
+      .map(emp => {
+        const shift = getEffectiveShift(emp, i - 1);
+        const hours = (emp.dailyHours?.[monthKey] || [])[i - 1] || emp.workPeriod || '';
+        const isWorking = isWorkingShift(shift);
+        const isCourse = shift === 'C';
 
-      return {
-        emp,
-        name: getShortName(emp.name, employees),
-        shift,
-        hours,
-        isWorking,
-        isCourse,
-      };
-    }).filter(d => d.isWorking || d.isCourse);
+        return {
+          emp,
+          name: getShortName(emp.name, employees),
+          shift,
+          hours,
+          isWorking,
+          isCourse,
+        };
+      })
+      .filter(d => d.isWorking || d.isCourse);
 
-    cells.push({
-      type: 'day' as const,
+    rawCells.push({
+      type: 'day',
       day: i,
       isHoliday,
       isSunday,
@@ -1082,16 +1925,28 @@ const TeamMonthlyCalendar: React.FC<{
     });
   }
 
+  while (rawCells.length % 7 !== 0) {
+    rawCells.push({ type: 'empty' });
+  }
+
+  const cells: TeamCell[] = [];
+  for (let rowStart = 0; rowStart < rawCells.length; rowStart += 7) {
+    const slice = rawCells.slice(rowStart, rowStart + 7);
+    if (slice.some(c => c.type === 'day')) {
+      cells.push(...slice);
+    }
+  }
+
   return (
     <div className="w-full">
       {/* Weekday Headers */}
       <div className="grid grid-cols-7 gap-2.5 mb-3 print:gap-1">
         {WEEKDAY_NAMES.map((wd, idx) => (
-          <div 
-            key={wd} 
+          <div
+            key={wd}
             className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
-              idx === 0 
-                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400' 
+              idx === 0
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
                 : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
             }`}
           >
@@ -1105,8 +1960,8 @@ const TeamMonthlyCalendar: React.FC<{
         {cells.map((cell, idx) => {
           if (cell.type === 'empty') {
             return (
-              <div 
-                key={`empty-${idx}`} 
+              <div
+                key={`empty-${idx}`}
                 className="min-h-[140px] rounded-2xl border border-dashed border-zinc-200/50 dark:border-zinc-800/40 bg-zinc-50/20"
               />
             );
@@ -1123,9 +1978,11 @@ const TeamMonthlyCalendar: React.FC<{
             >
               {/* Day Header */}
               <div className="flex items-center justify-between mb-2">
-                <span className={`text-xs font-black tabular-nums ${
-                  cell.isSunday ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-700 dark:text-zinc-300'
-                }`}>
+                <span
+                  className={`text-xs font-black tabular-nums ${
+                    cell.isSunday ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
                   {cell.day}
                 </span>
                 <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-500">
@@ -1139,8 +1996,8 @@ const TeamMonthlyCalendar: React.FC<{
                   <div
                     key={wIdx}
                     className={`flex items-center justify-between text-[11px] font-bold px-1.5 py-0.5 rounded-md border ${
-                      w.isCourse 
-                        ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200' 
+                      w.isCourse
+                        ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200'
                         : 'bg-zinc-50 dark:bg-zinc-800/60 text-zinc-800 dark:text-zinc-200 border-zinc-200/60 dark:border-zinc-700/60'
                     }`}
                   >
