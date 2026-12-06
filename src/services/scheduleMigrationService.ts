@@ -1,5 +1,7 @@
 import { Employee, JornadaSettings, MonthGuidelines, normalizeEmployeeRole, normalizeShiftCode } from '../../types';
 import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES } from '../engine/config/schedule-constants';
+import { getLegalOverride } from '../engine/clt/legal-overrides';
+import { isWorkingShift } from '../engine/shifts/shift-predicates';
 
 export interface MigrationResult {
   employees: Employee[];
@@ -26,14 +28,23 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
       empChanged = true;
     }
 
-    // 2. Migração em shifts (converte códigos transitórios legados P1..P4 em 'T')
+    // 2. Migração em shifts (converte códigos transitórios legados P1..P4 em 'T'
+    // e restaura 'LF' nos fechamentos universais 01/01 e 25/12 caso tenham sido sobrescritos por 'T')
     const newShifts = { ...emp.shifts };
     Object.keys(newShifts).forEach(key => {
       const row = newShifts[key];
       if (Array.isArray(row)) {
         let rowChanged = false;
-        const updatedRow = row.map(s => {
-          const norm = normalizeShiftCode(s);
+        const updatedRow = row.map((s, idx) => {
+          let norm = normalizeShiftCode(s);
+          const dateStr = `${key}-${String(idx + 1).padStart(2, '0')}`;
+          const isUniversalClosed =
+            (key.endsWith('-12') && idx === 24) || (key.endsWith('-01') && idx === 0);
+
+          if (isUniversalClosed && isWorkingShift(norm) && !getLegalOverride(emp, dateStr)) {
+            norm = 'LF';
+          }
+
           if (norm !== s) {
             rowChanged = true;
             return norm;

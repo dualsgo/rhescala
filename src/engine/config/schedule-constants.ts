@@ -358,13 +358,19 @@ export function getStoreClosedDatesForYear(
   const fmt = (d: Date): string =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  // 1. 1º de Janeiro (Ano Novo) e 25 de Dezembro (Natal)
-  if (!deletedNationalHolidays.includes(`national-${year}-0`)) {
-    map.set(`${year}-01-01`, 'Ano Novo (Loja Fechada)');
-  }
-  if (!deletedNationalHolidays.includes(`national-${year}-9`)) {
-    map.set(`${year}-12-25`, 'Natal (Loja Fechada)');
-  }
+  // 1. 1º de Janeiro (Ano Novo) e 25 de Dezembro (Natal) são fechamentos obrigatórios de shopping/varejo,
+  // mesmo que o feriado nacional tenha sido editado ou ocultado da lista de feriados trabalhados (FF).
+  map.set(`${year}-01-01`, 'Ano Novo (Loja Fechada)');
+  map.set(`${year}-12-25`, 'Natal (Loja Fechada)');
+
+  // 1b. Qualquer feriado customizado cujo título indique explicitamente "Loja Fechada" / "Fechada"
+  customHolidays.forEach(h => {
+    if (!h?.date?.startsWith(`${year}-`)) return;
+    const normName = (h.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (normName.includes('loja fechada') || normName.includes('fechada') || normName.includes('natal') || normName.includes('ano novo')) {
+      map.set(h.date, `${h.name} (Loja Fechada)`);
+    }
+  });
 
   // 2. Terça-feira de Carnaval (47 dias antes do Domingo de Páscoa)
   const carnivalTuesday = easterDate(year);
@@ -413,6 +419,52 @@ export function getStoreClosedReason(
   deletedNationalHolidays: string[] = []
 ): string | null {
   return getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays).get(dateStr) || null;
+}
+
+/**
+ * Combina as datas oficiais de Loja Fechada do ano com quaisquer dias do mês em que a equipe ativa
+ * já esteja marcada majoritariamente com 'LF' na grade (ex.: fechamento manual, inventário ou balanço),
+ * impedindo que recálculos ou otimizações revertam 'LF' para 'T'.
+ */
+export function getEffectiveStoreClosedDates(
+  year: number,
+  month: number,
+  employees: Employee[],
+  customHolidays: Holiday[] = [],
+  deletedNationalHolidays: string[] = []
+): Map<string, string> {
+  const map = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  for (let d = 0; d < daysInMonth; d++) {
+    const dateStr = `${monthKey}-${String(d + 1).padStart(2, '0')}`;
+    if (map.has(dateStr)) continue;
+
+    let activeCount = 0;
+    let lfCount = 0;
+    let workingCount = 0;
+
+    for (const emp of employees) {
+      if (!emp || emp.status !== 'active' || isEmployeeHiddenInMonth(emp, monthKey)) continue;
+      if ((emp.hiredAt && dateStr < emp.hiredAt) || (emp.firedAt && dateStr > emp.firedAt)) continue;
+      const row = emp.shifts?.[monthKey];
+      if (!row || row.length <= d) continue;
+      const s = row[d];
+      if (s === 'N/A') continue;
+      activeCount++;
+      if (s === 'LF') lfCount++;
+      else if (s === 'T' || ['P1', 'PC', 'P2', 'P3', 'P4', 'ESTQ', 'CX', 'REP', 'VEND', 'FISC', 'AP'].includes(s)) {
+        workingCount++;
+      }
+    }
+
+    if (activeCount > 0 && lfCount > 0 && (workingCount === 0 || lfCount >= Math.ceil(activeCount * 0.5))) {
+      map.set(dateStr, 'Loja Fechada (LF)');
+    }
+  }
+
+  return map;
 }
 
 /**

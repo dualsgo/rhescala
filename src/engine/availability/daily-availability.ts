@@ -1,7 +1,7 @@
 import { Employee, Holiday, JornadaSettings } from '../../../types';
 import {
   DEFAULT_JORNADA_SETTINGS,
-  getStoreClosedDatesForYear,
+  getEffectiveStoreClosedDates,
   isEmployeeHiddenInMonth,
 } from '../config/schedule-constants';
 import { getLegalOverride } from '../clt/legal-overrides';
@@ -37,8 +37,9 @@ export function getDailyAvailability(
   settings: JornadaSettings = DEFAULT_JORNADA_SETTINGS
 ): DailyAvailability {
   const year = parseInt(dateISO.slice(0, 4), 10);
+  const month = parseInt(dateISO.slice(5, 7), 10) - 1;
   const monthKey = dateISO.slice(0, 7);
-  const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+  const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
   const isClosedLF = storeClosedDates.has(dateISO);
 
   if (isClosedLF) {
