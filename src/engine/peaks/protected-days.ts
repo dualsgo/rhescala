@@ -67,7 +67,7 @@ export function isValidSwap(
     let curStreak = prevStreak;
     for (let i = 0; i < daysInMonth; i++) {
         const s = simulated[i];
-        if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+        if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
             curStreak = 0;
         } else {
             curStreak++;

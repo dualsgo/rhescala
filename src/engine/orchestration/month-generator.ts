@@ -33,6 +33,7 @@ import {
 import { getLegalOverrideForDay } from '../clt/legal-overrides';
 import { optimizeProtectedDays } from '../peaks/protected-days';
 import { isWorkingShift, getShiftClassification } from '../shifts/shift-predicates';
+import { normalizeDecisionReasonsForMonth } from '../shifts/effective-shift';
 import { assignDailyRolesForMonth, isEmployeeCaixaEligible } from '../tactical/tactical-positions';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
 import { resolveMonthGuidelines } from '../config/guidelines';
@@ -1139,6 +1140,19 @@ export function applyMonthUpdateWithReport(
         if (result[emp.id]) {
             result[emp.id].dailyAssignedRoles = dailyAssignedMatrix[emp.id] || {};
         }
+    }
+
+    // Normalização final dos motivos: passos posteriores da geração
+    // (picos, dias protegidos, balanceador) podem trocar turnos sem
+    // atualizar o motivo; o motivo exibido deve sempre derivar do
+    // turno final da célula, nunca contradizê-lo.
+    for (const emp of employees) {
+        const entry = result[emp.id];
+        if (!entry) continue;
+        entry.decisionReasons = normalizeDecisionReasonsForMonth(
+            entry.shifts,
+            entry.decisionReasons
+        ).reasons;
     }
 
     return { data: result, report: allocationReport };

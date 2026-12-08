@@ -3,9 +3,8 @@ import React, { useMemo } from 'react';
 import { Icon } from './Icon';
 import { Employee, MonthYear, Holiday, JornadaSettings } from '../types';
 import { buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getShortName, isEmployeeActiveInMonth, isEmployeeActiveOnDay } from '../constants';
-import { isWorkingShift } from '../src/engine/shifts/shift-predicates';
+import { isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
 import { calculateLunches } from '../hooks/useScheduleEngine';
-import { isEmployeeOnAtestado } from '../src/utils/atestado';
 
 
 interface DaySummaryCardProps {
@@ -67,22 +66,12 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
 
     employees.filter(e => isEmployeeActiveInMonth(e, currentMY.year, currentMY.month)).forEach(e => {
       const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(selectedDayIdx + 1).padStart(2, '0')}`;
-      let shift = (e.shifts[monthKey] || [])[selectedDayIdx];
-
-      // Override with hiredAt, firedAt, vacation, atestado or birthday if applicable
-      if (e.hiredAt && dateStr < e.hiredAt) {
-        shift = 'N/A';
-      } else if (e.firedAt && dateStr > e.firedAt) {
-        shift = 'N/A';
-      } else if (isEmployeeOnAtestado(e, dateStr)) {
-        shift = 'AT';
-      } else if (e.vacationStart && e.vacationEnd && dateStr >= e.vacationStart && dateStr <= e.vacationEnd) {
-        shift = 'FE';
-      } else if (e.birthday) {
-        const empMD = e.birthday.length > 5 ? e.birthday.substring(5) : e.birthday;
-        const dateMD = dateStr.substring(5);
-        if (empMD === dateMD) shift = 'F';
-      }
+      // Turno efetivo (única fonte de verdade, igual à grade): vigência,
+      // atestado, férias e aniversário aplicados; dia ausente na matriz = 'T'.
+      // Antes este resumo lia a matriz crua (dia ausente = indefinido, logo
+      // não-contado) enquanto a grade exibia 'T' — daí o resumo contar 18
+      // e a grade mostrar 19 no mesmo dia.
+      const shift = resolveEffectiveShift(e, dateStr, monthKey, selectedDayIdx);
 
       const hForDay = (e.dailyHours[monthKey] || [])[selectedDayIdx] || e.workPeriod;
 
@@ -125,7 +114,7 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
     const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(selectedDayIdx + 1).padStart(2, '0')}`;
     return employees.filter(e => {
       if (!isEmployeeActiveOnDay(e, dateStr, monthKey, selectedDayIdx)) return false;
-      const shift = (e.shifts[monthKey] || [])[selectedDayIdx];
+      const shift = resolveEffectiveShift(e, dateStr, monthKey, selectedDayIdx);
       return isWorkingShift(shift);
     });
   }, [employees, currentMY.year, currentMY.month, monthKey, selectedDayIdx]);

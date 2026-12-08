@@ -2,6 +2,7 @@ import { Employee, JornadaSettings, MonthGuidelines, normalizeEmployeeRole, norm
 import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES } from '../engine/config/schedule-constants';
 import { getLegalOverride } from '../engine/clt/legal-overrides';
 import { isWorkingShift } from '../engine/shifts/shift-predicates';
+import { getEffectiveShiftsForMonth, normalizeDecisionReasonsForMonth } from '../engine/shifts/effective-shift';
 
 export interface MigrationResult {
   employees: Employee[];
@@ -58,6 +59,31 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
       }
     });
 
+    // 3. Normalização dos motivos (DecisionReason) contra o turno EFETIVO do
+    // dia: corrige só os contraditórios (ex.: "Folga obrigatória..." num dia
+    // de trabalho, ou "Trabalho regular escalado" num dia de folga/atestado),
+    // preservando os motivos de folga válidos já gravados. Não toca nos
+    // turnos — só no rótulo do motivo.
+    let newDecisionReasons = emp.decisionReasons;
+    if (emp.decisionReasons) {
+      const updatedReasons = { ...emp.decisionReasons };
+      Object.keys(emp.shifts || {}).forEach(key => {
+        const stored = emp.decisionReasons?.[key];
+        if (!stored) return;
+        const [yStr, mStr] = key.split('-');
+        const year = Number(yStr);
+        const month = Number(mStr) - 1;
+        if (!year || month < 0 || month > 11) return;
+        const effective = getEffectiveShiftsForMonth({ ...emp, shifts: newShifts }, year, month);
+        const { reasons, changed } = normalizeDecisionReasonsForMonth(effective, stored);
+        if (changed) {
+          updatedReasons[key] = reasons;
+          empChanged = true;
+        }
+      });
+      newDecisionReasons = updatedReasons;
+    }
+
     if (empChanged) {
       hasChanged = true;
       return {
@@ -65,6 +91,7 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
         cargo: normalizedCargo,
         role: normalizedCargo,
         shifts: newShifts,
+        decisionReasons: newDecisionReasons,
       };
     }
 

@@ -1,6 +1,7 @@
 import { Employee, ShiftType, Holiday, JornadaSettings } from '../../../types';
 import { DEFAULT_JORNADA_SETTINGS, APPRENTICE_WORK_PERIOD, buildHolidaySet, getStoreClosedDatesForYear } from '../config/schedule-constants';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
+import { addDaysToISODate } from '../../utils/date';
 
 export const WEEKDAY_NAMES = [
   'Domingo', 'Segunda', 'Terça', 'Quarta',
@@ -85,11 +86,27 @@ export function getPrevMonthWorkStreak(
     if (shifts) {
       for (let d = daysInPrevMonth - 1; d >= 0; d--) {
         const s = shifts[d];
-        if (isWorkingShift(s) || s === 'C') {
-          streak++;
-        } else {
-          break;
-        }
+        // Dia sem registro: dado desconhecido — interrompe a contagem
+        // (nunca presume 30 dias trabalhados; o fallback 'T' do turno
+        // efetivo é convenção de exibição da grade, não dado real).
+        if (s == null) break;
+        // Afastamento legal registrado (atestado, férias, aniversário,
+        // fora de vigência) sobre um 'T' gravado: não é dia trabalhado.
+        // (Checagem local para não criar ciclo com legal-overrides, que
+        // importa isBirthday daqui.)
+        const dateStr = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}-${String(d + 1).padStart(2, '0')}`;
+        const onLegalLeave =
+          isEmployeeOnAtestado(emp, dateStr) ||
+          (emp.vacationStart !== undefined &&
+            dateStr >= emp.vacationStart &&
+            dateStr <= (emp.vacationEnd || addDaysToISODate(emp.vacationStart, 29))) ||
+          isBirthday(emp, dateStr) ||
+          (emp.hiredAt !== undefined && dateStr < emp.hiredAt) ||
+          (emp.firedAt !== undefined && dateStr > emp.firedAt);
+        if (onLegalLeave) break;
+        // AT, C e demais ausências não contam como dia trabalhado.
+        if (!isWorkingShift(s)) break;
+        streak++;
       }
     }
     result.set(emp.id, streak);

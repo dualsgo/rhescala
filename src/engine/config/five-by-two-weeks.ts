@@ -202,7 +202,8 @@ export function evaluateEmployeeFiveByTwoWindow(
     let w = 0;
     for (const wd of windowDays) {
       const s = resolveEffectiveShift(emp, wd.dateStr, wd.monthKey, wd.dayIdx);
-      if (isWorkingShift(s) || s === 'C') w++;
+      // Curso (C) é ausência (o aprendiz está no curso), não dia trabalhado.
+      if (isWorkingShift(s)) w++;
       else r++;
     }
     return {
@@ -229,9 +230,9 @@ export function evaluateEmployeeFiveByTwoWindow(
     } else if (s === 'FE' || s === 'AT' || s === 'N/A') {
       legalAwayCount++;
       restCount++;
-    } else if (s === 'F' || s === 'DO' || (typeof s === 'string' && s.startsWith('FF'))) {
+    } else if (s === 'F' || s === 'C' || s === 'DO' || (typeof s === 'string' && s.startsWith('FF'))) {
       restCount++;
-    } else if (isWorkingShift(s) || s === 'C') {
+    } else if (isWorkingShift(s)) {
       workCount++;
     }
   }

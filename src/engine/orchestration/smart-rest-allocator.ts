@@ -52,13 +52,17 @@ function isShiftRestForSchedule(
 ): boolean {
   if (!s) return false;
   if (s === 'LF') return lfCountsAsRest;
+  // 'C' (curso) NÃO entra aqui: dia de curso não é folga semanal — ele
+  // apenas não conta como dia trabalhado (ver isShiftRestForStreak).
+  // Contá-lo como folga faria o alocador colocar menos folgas reais.
   return ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s.startsWith('FF');
 }
 
 function isShiftRestForStreak(s: ShiftType | undefined): boolean {
   if (!s) return false;
-  // LF (loja fechada) interrompe o trabalho físico consecutivo (colaborador não trabalhou no dia)
-  return ['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s.startsWith('FF');
+  // LF (loja fechada) interrompe o trabalho físico consecutivo (colaborador não trabalhou no dia).
+  // 'C' (curso) também: o aprendiz está no curso, não na loja.
+  return ['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s.startsWith('FF');
 }
 
 function buildCalendarWeeks(year: number, month: number, daysInMonth: number): number[][] {
