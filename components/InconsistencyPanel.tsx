@@ -2,10 +2,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Employee, MonthYear, ShiftType } from '../types';
 import { Icon } from './Icon';
-import { getPrevMonthConsecutive, getPrevMonthWorkStreak, isWorkingShift } from '../hooks/useScheduleEngine';
+import { getPrevMonthConsecutive, getPrevMonthWorkStreak, isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
 import { getShortName, isEmployeeActiveInMonth } from '../constants';
-import { addDaysToISODate } from '../src/utils/date';
-import { isEmployeeOnAtestado } from '../src/utils/atestado';
+import { computeWorkStreaks, getEffectiveShiftsForMonth } from '../src/engine/shifts/effective-shift';
+import { getEffectiveJornadaOnDate } from '../src/engine/config/schedule-constants';
 
 
 interface InconsistencyPanelProps {
@@ -39,29 +39,15 @@ export interface Inconsistency {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// 'T', Posições (P1-P4) e 'C' (Curso) contam como atividade que impede a folga (regra 6x1).
-// Mas apenas 'T' e Posições contam como presença física na loja para cobertura.
-const isActivityShift = (s: ShiftType | undefined): boolean => isWorkingShift(s) || s === 'C';
-const isStorePresence = (s: ShiftType | undefined): boolean => isWorkingShift(s);
-
-
-function getEffectiveShift(emp: Employee, year: number, month: number, dayIdx: number): ShiftType {
-    const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
-    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
-    
-    if (emp.hiredAt && dateStr < emp.hiredAt) return 'N/A';
-    if (emp.firedAt && dateStr > emp.firedAt) return 'N/A';
-
-    if (emp.vacationStart) {
-        const start = emp.vacationStart;
-        // Sem vacationEnd: 30 dias corridos incluindo o dia inicial (start + 29)
-        const end = emp.vacationEnd || addDaysToISODate(start, 29);
-        if (dateStr >= start && dateStr <= end) return 'FE';
-    }
-    if (isEmployeeOnAtestado(emp, dateStr)) return 'AT';
-    const shifts = (emp.shifts[monthKey] ?? []) as ShiftType[];
-    return shifts[dayIdx] || 'F';
-}
+// Só dia efetivamente trabalhado na loja ('T' e códigos táticos de trabalho)
+// conta para o contador de dias consecutivos e para presença no domingo.
+// AT (atestado), C (curso) e demais ausências NÃO contam: zeram o contador.
+// 'C' em especial não é presença na loja (o aprendiz está no curso).
+// O turno efetivo de cada dia vem de `resolveEffectiveShift` (única fonte
+// de verdade, igual à grade): dia ausente na matriz vale 'T', nunca 'F'.
+// A versão anterior deste arquivo usava `shifts[dayIdx] || 'F'`, o que
+// escondia violações de colaboradores com a escala ainda não materializada.
+const isStorePresence = (s: string | undefined): boolean => isWorkingShift(s);
 
 // ─── Detection ────────────────────────────────────────────────────────────────
 
@@ -73,6 +59,7 @@ export function detectInconsistencies(
 ): Inconsistency[] {
   const results:    Inconsistency[] = [];
   const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
 
   // Previous month work streaks & consecutive Sundays
   const prevWorkStreaks = getPrevMonthWorkStreak(employees, year, month);
@@ -87,49 +74,45 @@ export function detectInconsistencies(
   for (const emp of employees) {
     if (!isEmployeeActiveInMonth(emp, year, month) || emp.isYoungApprentice) continue;
 
-    // ── Rule 1: 6×1 — 7 or more consecutive working days (including cross-month) ──
-    const prevStreak  = prevWorkStreaks.get(emp.id) || 0;
-    let workStreak    = prevStreak;
-    let streakStartFromPrev = prevStreak > 0;
-    let streakStart   = 0;
-
-    for (let d = 0; d < daysInMonth; d++) {
-      const s = getEffectiveShift(emp, year, month, d);
-
-      if (isActivityShift(s)) {
-        if (workStreak === 0) { streakStart = d; streakStartFromPrev = false; }
-        workStreak++;
-
-        if (workStreak > 6) {
-          const fixDay = d;
-          const fixDayNum = fixDay + 1;
-          const detailMsg = streakStartFromPrev && streakStart === 0
-            ? `7º dia consecutivo de trabalho sem folga (${prevStreak} dia(s) no mês anterior + ${d + 1} neste mês). Folga obrigatória no dia ${fixDayNum}!`
-            : `7º dia consecutivo de trabalho sem folga (dia ${streakStart + 1} → dia ${d + 1}). Folga obrigatória no dia ${fixDayNum}!`;
-
-          results.push({
-            id:       `${emp.id}-6x1-${streakStart}-${d}`,
-            empId:    emp.id,
-            empName:  emp.name,
-            type:     'consecutive_work',
-            severity: 'error',
-            detail:   detailMsg,
-            dayIdx:   d,
-            fix: {
-              label:    `Dar folga no 7º dia (dia ${fixDayNum})`,
-              empId:    emp.id,
-              dayIdx:   fixDay,
-              newShift: 'F',
-            },
-          });
-          // Assume the fix is applied so we can keep checking the rest of the month!
-          workStreak = 0;
-          streakStartFromPrev = false;
-        }
-      } else {
-        workStreak    = 0;
-        streakStartFromPrev = false;
+    // ── Rule 1: 6×1 / 5×2 — 7 ou mais dias consecutivos de trabalho (6 ou mais
+    // no 5x2), incluindo carryover do mês anterior. TODAS as sequências
+    // infratoras do mês são reportadas — uma por sequência, no dia em que
+    // o limite é ultrapassado — e não só a primeira. AT, C e demais
+    // ausências zeram o contador (ver `computeWorkStreaks`).
+    const prevStreak = prevWorkStreaks.get(emp.id) || 0;
+    const effectiveShifts = getEffectiveShiftsForMonth(emp, year, month);
+    const { violations } = computeWorkStreaks(
+      effectiveShifts,
+      prevStreak,
+      (dayIdx) => {
+        const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
+        return getEffectiveJornadaOnDate(emp, dateStr) === '5x2' ? 5 : 6;
       }
+    );
+
+    for (const v of violations) {
+      const d = v.dayIdx;
+      const fixDayNum = d + 1;
+      const limitDay = v.runLength; // 7º dia no 6x1, 6º dia no 5x2
+      const detailMsg = v.startedInPrevMonth
+        ? `${limitDay}º dia consecutivo de trabalho sem folga (${prevStreak} dia(s) no mês anterior + ${d + 1} neste mês). Folga obrigatória no dia ${fixDayNum}!`
+        : `${limitDay}º dia consecutivo de trabalho sem folga (dia ${v.streakStartIdx + 1} → dia ${d + 1}). Folga obrigatória no dia ${fixDayNum}!`;
+
+      results.push({
+        id: `${emp.id}-6x1-${v.streakStartIdx}-${d}`,
+        empId: emp.id,
+        empName: emp.name,
+        type: 'consecutive_work',
+        severity: 'error',
+        detail: detailMsg,
+        dayIdx: d,
+        fix: {
+          label: `Dar folga no ${limitDay}º dia (dia ${fixDayNum})`,
+          empId: emp.id,
+          dayIdx: d,
+          newShift: 'F',
+        },
+      });
     }
 
     // ── Rule 2: 3+ consecutive Sundays (considering retro) ────────────────
@@ -138,9 +121,10 @@ export function detectInconsistencies(
     let streakIndices: number[] = []; 
 
     for (const sunIdx of sundaysThisMonth) {
-      const s = getEffectiveShift(emp, year, month, sunIdx);
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(sunIdx + 1).padStart(2, '0')}`;
+      const s = resolveEffectiveShift(emp, dateStr, monthKey, sunIdx);
 
-      if (isActivityShift(s)) {
+      if (isWorkingShift(s)) {
         currentStreak++;
         streakIndices.push(sunIdx);
       } else {
@@ -178,7 +162,8 @@ export function detectInconsistencies(
   for (const sunIdx of sundaysThisMonth) {
     const workers = employees.filter(emp => {
       if (!isEmployeeActiveInMonth(emp, year, month) || emp.isYoungApprentice || emp.status !== 'active') return false;
-      const s = getEffectiveShift(emp, year, month, sunIdx);
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(sunIdx + 1).padStart(2, '0')}`;
+      const s = resolveEffectiveShift(emp, dateStr, monthKey, sunIdx);
       return isStorePresence(s);
     });
 

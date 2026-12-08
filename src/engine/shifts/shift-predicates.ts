@@ -1,6 +1,7 @@
 import { DEFAULT_JORNADA_SETTINGS } from '../config/schedule-constants';
 import { Employee, JornadaSettings } from '../../../types';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
+import { addDaysToISODate } from '../../utils/date';
 
 export const WORKING_TACTICAL_CODES = [
   'P1', 'PC', 'P2', 'P3', 'P4', 'ESTQ',
@@ -19,15 +20,49 @@ export function isWorkingShift(s: string | undefined | null): boolean {
 }
 
 /**
+ * Predicado inverso de `isWorkingShift`: true para todo código que representa
+ * um dia em que o colaborador NÃO trabalhou na loja — folgas ('F', 'FF'),
+ * loja fechada ('LF'), férias ('FE'), atestado ('AT'), curso ('C'),
+ * day off ('DO') e fora de vigência ('N/A').
+ * AT e C são ausências: nunca contam como dia trabalhado no contador de
+ * dias consecutivos nem como presença na loja. `undefined`/vazio retorna
+ * false (código desconhecido, não ausência confirmada).
+ */
+export function isRestShift(s: string | undefined | null): boolean {
+  if (!s) return false;
+  return !isWorkingShift(s);
+}
+
+/**
+ * Verifica se a data informada é o aniversário do colaborador (comparação MM-DD).
+ */
+function isBirthdayOnDate(
+  emp: Pick<Employee, 'birthday'> | undefined | null,
+  dateStr: string
+): boolean {
+  if (!emp?.birthday) return false;
+  const empMD = emp.birthday.length > 5 ? emp.birthday.substring(5) : emp.birthday;
+  const dateMD = dateStr.length > 5 ? dateStr.substring(5) : dateStr;
+  return empMD === dateMD;
+}
+
+/**
  * Resolve o código de turno efetivo do colaborador em uma data específica,
  * aplicando a mesma precedência visual da grade mensal:
  * 1. Fora da vigência contratual (hiredAt / firedAt) -> 'N/A'
  * 2. Período de atestado médico (atestadoStart..atestadoEnd) -> 'AT'
- * 3. Período de férias (vacationStart..vacationEnd) -> 'FE'
- * 4. Turno gravado na matriz mensal (com fallback para 'T' se vazio)
+ * 3. Período de férias (vacationStart..vacationEnd; sem vacationEnd, 30 dias
+ *    corridos a partir do início) -> 'FE'
+ * 4. Aniversário -> 'DO' (day off legal, mesma precedência de getLegalOverride)
+ * 5. Turno gravado na matriz mensal (com fallback para 'T' se vazio)
+ *
+ * Esta é a ÚNICA fonte de verdade para o turno efetivo de um dia: grade,
+ * totais, resumo, auditoria e contadores de dias consecutivos devem usá-la,
+ * em vez de reimplementar a precedência (ou de ler a matriz crua, que trata
+ * dia ausente ora como 'T', ora como 'F' conforme o lugar).
  */
 export function resolveEffectiveShift(
-  emp: Pick<Employee, 'shifts' | 'hiredAt' | 'firedAt' | 'atestadoStart' | 'atestadoEnd' | 'atestados' | 'vacationStart' | 'vacationEnd'>,
+  emp: Pick<Employee, 'shifts' | 'hiredAt' | 'firedAt' | 'atestadoStart' | 'atestadoEnd' | 'atestados' | 'vacationStart' | 'vacationEnd' | 'birthday'>,
   dateStr: string,
   monthKey: string,
   dayIdx: number
@@ -41,6 +76,10 @@ export function resolveEffectiveShift(
     rawShift = 'AT';
   } else if (emp.vacationStart && emp.vacationEnd && dateStr >= emp.vacationStart && dateStr <= emp.vacationEnd) {
     rawShift = 'FE';
+  } else if (emp.vacationStart && !emp.vacationEnd && dateStr >= emp.vacationStart && dateStr <= addDaysToISODate(emp.vacationStart, 29)) {
+    rawShift = 'FE';
+  } else if (isBirthdayOnDate(emp, dateStr)) {
+    rawShift = 'DO';
   }
   return rawShift;
 }

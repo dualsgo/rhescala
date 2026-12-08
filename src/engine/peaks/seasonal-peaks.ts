@@ -106,7 +106,7 @@ export function optimizeOctoberPeak(
         streak = prevStreak;
         for (let i = 0; i < daysInMonth; i++) {
             const s = shifts[i];
-            if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+            if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                 streak = 0;
             } else {
                 streak++;
@@ -191,7 +191,7 @@ export function optimizeDecemberPeak(
 
         const isProtected = (idx: number) => isProtectedShift(shifts[idx]);
         const isRestCode = (s: ShiftType | undefined) =>
-            ['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s as string) || Boolean(s?.startsWith('FF'));
+            ['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s as string) || Boolean(s?.startsWith('FF'));
 
         // 1. Limpa folgas comuns 'F' nos 5 dias de pico do Natal (20 a 24)
         criticalIndices.forEach(idx => {
