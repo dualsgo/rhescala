@@ -308,8 +308,11 @@ const App: React.FC = () => {
   );
 
   const activeInconsistencies = useMemo(
-    () => detectInconsistencies(employees, currentMY.year, currentMY.month, new Date()),
-    [employees, currentMY]
+    () => detectInconsistencies(employees, currentMY.year, currentMY.month, new Date(), {
+      lfCountsAsRest: Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest),
+      customHolidays,
+    }),
+    [employees, currentMY, jornadaSettings, customHolidays]
   );
 
   const activeSuggestionsCount = useMemo(

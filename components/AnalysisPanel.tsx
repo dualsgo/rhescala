@@ -29,7 +29,7 @@ import {
   getMondayWeeksForMonth,
   formatDayMonth,
 } from '../src/engine/config/monday-weeks';
-import { getEmployeeCycleMetrics } from '../src/engine/audit/schedule-intelligence';
+import { auditEmployeeWeeklyRests, getEmployeeCycleMetrics } from '../src/engine/audit/schedule-intelligence';
 
 interface AnalysisPanelProps {
   employees: Employee[];
@@ -306,6 +306,40 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         }
       }
 
+      // Alerta CLT lateral na mesma régua da Central de Alertas e da
+      // grade: teto legal de 6 dias corridos, folgas da semana
+      // Segunda–Domingo (2 no 5x2 / 1 no 6x1) e revezamento de
+      // domingo — não só a sequência corrida do período filtrado.
+      const lfCountsAsRest = Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest);
+      const slotDates = slots.filter(sl => sl.hasMonthData).map(sl => sl.dateStr);
+      const periodStart = slotDates[0];
+      const periodEnd = slotDates[slotDates.length - 1];
+      const weeklyRestViolations = periodStart && periodEnd && !emp.isYoungApprentice
+        ? auditEmployeeWeeklyRests(emp, currentMY.year, currentMY.month, {
+            lfCountsAsRest,
+            customHolidays,
+          }).filter(w => w.weekStartDate <= periodEnd && w.weekEndDate >= periodStart)
+        : [];
+      const cycleMetrics = getEmployeeCycleMetrics(
+        emp,
+        currentMY.year,
+        currentMY.month,
+        customHolidays,
+        lfCountsAsRest
+      );
+      const sundayRotationBreaks = slotDates.filter(
+        ds => cycleMetrics.get(ds)?.sunday?.breaksRotation
+      ).length;
+      const cltAlertReasons = [
+        maxStreak > 6 ? `sequência de ${maxStreak} dias corridos sem folga (teto legal: 6)` : null,
+        weeklyRestViolations.length > 0
+          ? `${weeklyRestViolations.length} semana(s) Seg–Dom sem fechar as folgas da jornada (${weeklyRestViolations.map(w => w.weekLabel).join(', ')})`
+          : null,
+        sundayRotationBreaks > 0
+          ? `${sundayRotationBreaks} quebra(s) do revezamento de domingo`
+          : null,
+      ].filter(Boolean) as string[];
+
       return {
         emp,
         worked,
@@ -315,7 +349,10 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
         holidaysWorked,
         maxStreak,
         totalHours: Math.round(totalHours),
-        hasCltAlert: maxStreak > 6,
+        weeklyRestViolations: weeklyRestViolations.length,
+        sundayRotationBreaks,
+        cltAlertReasons,
+        hasCltAlert: cltAlertReasons.length > 0,
       };
     });
   }, [
@@ -329,6 +366,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     periodEndDay,
     fiveByTwoWindows,
     selectedWeekIdx,
+    jornadaSettings,
+    customHolidays,
   ]);
 
   const selectedSummary = useMemo(() => {
@@ -844,9 +883,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                           {s.hasCltAlert && (
                             <span
                               className="px-1 py-0.2 rounded text-[10px] font-black bg-rose-500 text-white shrink-0 animate-pulse"
-                              title={`Sequência de ${s.maxStreak} dias sem folga (alerta CLT)`}
+                              title={`Alerta CLT: ${s.cltAlertReasons.join('; ')}`}
                             >
-                              7º
+                              {s.maxStreak > 6 ? '7º' : 'CLT'}
                             </span>
                           )}
                         </div>

@@ -2650,7 +2650,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                               const is7thDay = streak === 7;
                               const hasAlert = streak > 6 && isWorkingDay;
-                              const hasCellViolation = hasAlert || isSundayViolation;
+                              // Contorno vermelho também quando a semana Seg–Dom
+                              // já não fecha as folgas da jornada (weekImpossible),
+                              // não só no 7+ dias corridos / quebra de domingo.
+                              const hasCellViolation = hasAlert || isSundayViolation || weekImpossible;
                               const isPast = d.dateStr < todayStr;
                               const isSelectedCol = !d.isAdjacentMonth && safeSelectedDayIdx === dayIdx;
                               const pastDimClass = filter !== 'week' && isPast && !isSelectedCol && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale' : '';

@@ -5,8 +5,8 @@ import { Icon } from './Icon';
 import { getPrevMonthConsecutive, getPrevMonthWorkStreak, isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
 import { getShortName, isEmployeeActiveInMonth } from '../constants';
 import { computeWorkStreaks, getEffectiveShiftsForMonth } from '../src/engine/shifts/effective-shift';
-import { getEffectiveJornadaOnDate, maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
-import { buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
+import { maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
+import { auditEmployeeWeeklyRests, buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
 import { ScheduleSuggestionsList } from './ScheduleSuggestionsList';
 
 
@@ -35,7 +35,7 @@ export interface Inconsistency {
   id:       string;
   empId:    string;    // '' for team-wide issues
   empName:  string;
-  type:     'consecutive_work' | 'consecutive_sunday' | 'sunday_understaffed';
+  type:     'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed';
   detail:   string;
   dayIdx:   number;
   severity: 'error' | 'warning';
@@ -60,7 +60,8 @@ export function detectInconsistencies(
   employees:  Employee[],
   year:       number,
   month:      number,    // 0-indexed
-  _today?:     Date
+  _today?:     Date,
+  options: { lfCountsAsRest?: boolean; customHolidays?: Holiday[] } = {}
 ): Inconsistency[] {
   const results:    Inconsistency[] = [];
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -79,29 +80,25 @@ export function detectInconsistencies(
   for (const emp of employees) {
     if (!isEmployeeActiveInMonth(emp, year, month) || emp.isYoungApprentice) continue;
 
-    // ── Rule 1: 6×1 / 5×2 — 7 ou mais dias consecutivos de trabalho (6 ou mais
-    // no 5x2), incluindo carryover do mês anterior. TODAS as sequências
-    // infratoras do mês são reportadas — uma por sequência, no dia em que
-    // o limite é ultrapassado — e não só a primeira. AT, C e demais
-    // ausências zeram o contador (ver `computeWorkStreaks`).
+    // ── Rule 1: teto legal CLT — 7 ou mais dias corridos de trabalho,
+    // em qualquer jornada, incluindo carryover do mês anterior. Seis
+    // dias corridos entre duas semanas Seg–Dom válidas (2 folgas em
+    // cada uma no 5x2) NÃO é violação: quem audita a folga da semana
+    // é a Rule 1b, por semana Segunda–Domingo. TODAS as sequências
+    // infratoras do mês são reportadas — uma por sequência, no dia em
+    // que o teto é ultrapassado. AT, C e demais ausências zeram o
+    // contador (ver `computeWorkStreaks`).
     const prevStreak = prevWorkStreaks.get(emp.id) || 0;
     const effectiveShifts = getEffectiveShiftsForMonth(emp, year, month);
-    const { violations } = computeWorkStreaks(
-      effectiveShifts,
-      prevStreak,
-      (dayIdx) => {
-        const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
-        return getEffectiveJornadaOnDate(emp, dateStr) === '5x2' ? 5 : 6;
-      }
-    );
+    const { violations } = computeWorkStreaks(effectiveShifts, prevStreak, 6);
 
     for (const v of violations) {
       const d = v.dayIdx;
       const fixDayNum = d + 1;
-      const limitDay = v.runLength; // 7º dia no 6x1, 6º dia no 5x2
+      const limitDay = v.runLength; // 7º dia corrido: teto legal CLT
       const detailMsg = v.startedInPrevMonth
-        ? `${limitDay}º dia consecutivo de trabalho sem folga (${prevStreak} dia(s) no mês anterior + ${d + 1} neste mês). Folga obrigatória no dia ${fixDayNum}!`
-        : `${limitDay}º dia consecutivo de trabalho sem folga (dia ${v.streakStartIdx + 1} → dia ${d + 1}). Folga obrigatória no dia ${fixDayNum}!`;
+        ? `${limitDay}º dia consecutivo de trabalho sem folga (${prevStreak} dia(s) no mês anterior + ${d + 1} neste mês) — acima do teto legal de 6 dias corridos. Folga obrigatória no dia ${fixDayNum}!`
+        : `${limitDay}º dia consecutivo de trabalho sem folga (dia ${v.streakStartIdx + 1} → dia ${d + 1}) — acima do teto legal de 6 dias corridos. Folga obrigatória no dia ${fixDayNum}!`;
 
       results.push({
         id: `${emp.id}-6x1-${v.streakStartIdx}-${d}`,
@@ -117,6 +114,36 @@ export function detectInconsistencies(
           dayIdx: d,
           newShift: 'F',
         },
+      });
+    }
+
+    // ── Rule 1b: folgas da semana Segunda–Domingo — 2 por semana no
+    // 5x2 (desde 14/12/2026), 1 por semana no 6x1, incluindo dias de
+    // meses vizinhos nas pontas. É o que pega a semana com 1 ou 0
+    // folgas mesmo sem sequência longa de dias corridos (ex.: semana
+    // do Natal, em que o LF de 25/12 zera a sequência mas não conta
+    // como folga semanal).
+    for (const w of auditEmployeeWeeklyRests(emp, year, month, options)) {
+      const fixDayNum = w.fixDayIdx !== null ? w.fixDayIdx + 1 : null;
+      results.push({
+        id: `${emp.id}-weekly-rest-${w.weekStartDate}`,
+        empId: emp.id,
+        empName: emp.name,
+        type: 'weekly_rest',
+        severity: 'error',
+        detail:
+          `Semana Seg–Dom ${w.weekLabel} (${w.jornada}) com apenas ${w.restsInWeek} folga(s) da jornada — ` +
+          `o ${w.jornada} pede ${w.requiredRests} por semana, falta(m) ${w.missingRests}.` +
+          (fixDayNum !== null ? ` Folga obrigatória ainda nesta semana (ex.: dia ${fixDayNum}).` : ''),
+        dayIdx: w.dayIdx,
+        fix: w.fixDayIdx !== null
+          ? {
+              label: `Dar folga no dia ${fixDayNum} para fechar a semana ${w.weekLabel}`,
+              empId: emp.id,
+              dayIdx: w.fixDayIdx,
+              newShift: 'F',
+            }
+          : null,
       });
     }
 
@@ -213,8 +240,11 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   // issues re-computed EVERY TIME employees or month changes
   // — this is the ONLY source of truth; no local "applied" state needed
   const issues = useMemo(
-    () => detectInconsistencies(employees, currentMY.year, currentMY.month, today),
-    [employees, currentMY, today]
+    () => detectInconsistencies(employees, currentMY.year, currentMY.month, today, {
+      lfCountsAsRest,
+      customHolidays,
+    }),
+    [employees, currentMY, today, lfCountsAsRest, customHolidays]
   );
 
   const errors   = issues.filter(i => i.severity === 'error');
@@ -244,8 +274,8 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
     const fixesAppliedPerDay = new Map<number, number>();
     const bulkUpdates: { empId: string, dayIdx: number, newShift: ShiftType }[] = [];
 
-    // Prioridade 1: Quebra 6x1 (Legalmente obrigatório)
-    const workInconsistencies = issues.filter(i => i.type === 'consecutive_work');
+    // Prioridade 1: teto legal de dias corridos e folga da semana Seg–Dom
+    const workInconsistencies = issues.filter(i => i.type === 'consecutive_work' || i.type === 'weekly_rest');
     for (const issue of workInconsistencies) {
       if (issue.fix) {
         bulkUpdates.push({
@@ -382,7 +412,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
             <div className="flex items-center gap-4 px-5 py-2.5 bg-white  border-b border-slate-100 ">
               <span className="flex items-center gap-1.5 text-[11px] font-bold text-red-600 ">
                 <span className="w-2 h-2 rounded-full bg-red-500  inline-block" />
-                Erro (6×1)
+                Erro (CLT / semana Seg–Dom)
               </span>
               <span className="text-[11px] font-bold text-red-600  flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-red-500  inline-block" />
@@ -422,7 +452,8 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                         <Icon
                           name={
                             issue.type === 'sunday_understaffed' ? 'group' :
-                            issue.type === 'consecutive_sunday'  ? 'wb_sunny' : 'block'
+                            issue.type === 'consecutive_sunday'  ? 'wb_sunny' :
+                            issue.type === 'weekly_rest'         ? 'event_busy' : 'block'
                           }
                           className="text-base"
                         />
@@ -436,7 +467,8 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                             {displayName}
                           </span>
                           <span className={`text-[11px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700`}>
-                            {issue.type === 'consecutive_work' ? 'Quebra 6×1' :
+                            {issue.type === 'consecutive_work' ? '7+ Dias Seguidos' :
+                             issue.type === 'weekly_rest' ? 'Folga da Semana Seg–Dom' :
                              issue.type === 'consecutive_sunday' ? 'Domingo 1x1' :
                              'Dom. Insuficiente'}
                           </span>

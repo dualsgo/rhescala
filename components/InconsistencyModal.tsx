@@ -33,11 +33,14 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
   lfCountsAsRest = false,
   minSundayWorkers = 6,
 }) => {
-  const [filterType, setFilterType] = useState<'all' | 'consecutive_work' | 'consecutive_sunday' | 'sunday_understaffed'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed'>('all');
 
   const issues = useMemo(
-    () => detectInconsistencies(employees, currentMY.year, currentMY.month, today),
-    [employees, currentMY, today]
+    () => detectInconsistencies(employees, currentMY.year, currentMY.month, today, {
+      lfCountsAsRest,
+      customHolidays,
+    }),
+    [employees, currentMY, today, lfCountsAsRest, customHolidays]
   );
 
   const filteredIssues = useMemo(() => {
@@ -46,6 +49,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
   }, [issues, filterType]);
 
   const workIssuesCount = issues.filter(i => i.type === 'consecutive_work').length;
+  const weeklyRestIssuesCount = issues.filter(i => i.type === 'weekly_rest').length;
   const sundayIssuesCount = issues.filter(i => i.type === 'consecutive_sunday').length;
   const understaffedCount = issues.filter(i => i.type === 'sunday_understaffed').length;
 
@@ -61,8 +65,8 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
     const fixesAppliedPerDay = new Map<number, number>();
     const bulkUpdates: { empId: string; dayIdx: number; newShift: ShiftType }[] = [];
 
-    // Prioridade 1: Quebra 6x1 / 7 dias seguidos
-    const workInconsistencies = issues.filter(i => i.type === 'consecutive_work');
+    // Prioridade 1: teto legal de dias corridos e folga da semana Seg–Dom
+    const workInconsistencies = issues.filter(i => i.type === 'consecutive_work' || i.type === 'weekly_rest');
     for (const issue of workInconsistencies) {
       if (issue.fix) {
         bulkUpdates.push({
@@ -164,6 +168,17 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
             7+ Dias Seguidos ({workIssuesCount})
           </button>
           <button
+            onClick={() => setFilterType('weekly_rest')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              filterType === 'weekly_rest'
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
+            Folga da Semana Seg–Dom ({weeklyRestIssuesCount})
+          </button>
+          <button
             onClick={() => setFilterType('consecutive_sunday')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
               filterType === 'consecutive_sunday'
@@ -222,7 +237,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <div
                       className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm ${
-                        issue.type === 'consecutive_work'
+                        issue.type === 'consecutive_work' || issue.type === 'weekly_rest'
                           ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400'
                           : issue.type === 'consecutive_sunday'
                           ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
@@ -235,6 +250,8 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                             ? 'groups'
                             : issue.type === 'consecutive_sunday'
                             ? 'wb_sunny'
+                            : issue.type === 'weekly_rest'
+                            ? 'event_busy'
                             : 'block'
                         }
                         className="text-xl"
@@ -248,7 +265,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                         </span>
                         <span
                           className={`text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                            issue.type === 'consecutive_work'
+                            issue.type === 'consecutive_work' || issue.type === 'weekly_rest'
                               ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
                               : issue.type === 'consecutive_sunday'
                               ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
@@ -256,7 +273,9 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                           }`}
                         >
                           {issue.type === 'consecutive_work'
-                            ? '7+ Dias Seguidos (6×1)'
+                            ? '7+ Dias Seguidos (teto CLT)'
+                            : issue.type === 'weekly_rest'
+                            ? 'Folga da Semana Seg–Dom'
                             : issue.type === 'consecutive_sunday'
                             ? 'Domingo 1x1'
                             : 'Mínimo Domingo'}

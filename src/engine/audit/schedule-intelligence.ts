@@ -6,7 +6,7 @@ import {
   maxConsecutiveSundaysOnDate,
   SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE,
 } from '../config/schedule-constants';
-import { getMondayWeekSlotsForMonth } from '../config/monday-weeks';
+import { getMondayWeeksForMonth, getMondayWeekSlotsForMonth } from '../config/monday-weeks';
 import { isWorkingShift, resolveEffectiveShift } from '../shifts/shift-predicates';
 
 /**
@@ -404,6 +404,104 @@ export function getEmployeeCycleMetrics(
 
   const metrics = computeCycleMetrics(inputs, { lfCountsAsRest });
   return new Map(metrics.map(m => [m.dateStr, m]));
+}
+
+// ─── Auditoria de folgas por semana Seg–Dom ───────────────────────────────────
+
+export interface WeeklyRestViolation {
+  /** Segunda-feira da semana (YYYY-MM-DD). */
+  weekStartDate: string;
+  /** Domingo que fecha a semana (YYYY-MM-DD). */
+  weekEndDate: string;
+  /** Rótulo '14/12–20/12' (datas reais, com mês vizinho nas pontas). */
+  weekLabel: string;
+  jornada: '6x1' | '5x2';
+  /** Folgas da jornada exigidas na semana: 2 no 5x2, 1 no 6x1. */
+  requiredRests: number;
+  /** Folgas da jornada (F/FF/DO; LF só com lfCountsAsRest) escaladas. */
+  restsInWeek: number;
+  missingRests: number;
+  /** Dia do mês exibido para ancorar o alerta (domingo, ou último dia da semana no mês). */
+  dayIdx: number;
+  /**
+   * Dia de trabalho dentro do mês exibido que pode virar a folga que
+   * falta (último dia trabalhado da semana no mês); null se a semana
+   * não tem dia trabalhado corrigível neste mês.
+   */
+  fixDayIdx: number | null;
+}
+
+/**
+ * Audita as folgas de cada semana Segunda–Domingo que toca o mês
+ * exibido — a mesma semana dos badges da grade e do filtro 5x2.
+ *
+ * É esta auditoria (e não a contagem de dias corridos) que responde
+ * "a semana fechou as folgas da jornada?": 2 folgas/semana no 5x2
+ * (desde 14/12/2026) e 1 folga/semana no 6x1. Dias de meses vizinhos
+ * nas pontas entram na conta quando há escala gerada para eles; sem
+ * dados do vizinho a semana não é auditada (nada é presumido).
+ *
+ * LF não completa a folga semanal (salvo `lfCountsAsRest`); AT/C/FE/N/A
+ * não contam como trabalho nem como folga da jornada — semana com 3+
+ * dias de afastamento legal é tratada como semana de afastamento e
+ * não gera alerta de folga faltando.
+ */
+export function auditEmployeeWeeklyRests(
+  emp: Employee,
+  year: number,
+  month: number,
+  options: { lfCountsAsRest?: boolean; customHolidays?: Holiday[] } = {}
+): WeeklyRestViolation[] {
+  if (emp.isYoungApprentice) return [];
+  const lfCountsAsRest = Boolean(options.lfCountsAsRest);
+  const violations: WeeklyRestViolation[] = [];
+
+  for (const week of getMondayWeeksForMonth(year, month, options.customHolidays ?? [])) {
+    const inMonthDays = week.days.filter(d => !d.isAdjacentMonth);
+    if (inMonthDays.length === 0) continue;
+
+    // Jornada da semana = jornada do domingo que a fecha (mesma regra
+    // de computeCycleMetrics: 07–13/12 fecha em 6x1, 14–20/12 em 5x2).
+    const jornada = getEffectiveJornadaOnDate(emp, week.endDate);
+    const requiredRests = requiredRestsFor(jornada);
+
+    let rests = 0;
+    let legalAway = 0;
+    let evaluable = true;
+    const workDaysInMonth: number[] = [];
+
+    for (const slot of week.days) {
+      const hasData = !slot.isAdjacentMonth || Boolean(emp.shifts?.[slot.monthKey]);
+      if (!hasData) {
+        evaluable = false;
+        break;
+      }
+      const shift = resolveEffectiveShift(emp, slot.dateStr, slot.monthKey, slot.dayIdx);
+      if (isJornadaRestShift(shift, lfCountsAsRest)) rests++;
+      else if (isLegalAwayShift(shift)) legalAway++;
+      else if (isWorkingShift(shift) && !slot.isAdjacentMonth) workDaysInMonth.push(slot.dayIdx);
+    }
+    if (!evaluable) continue;
+    // Semana majoritariamente de afastamento legal (férias/atestado/
+    // fora de contrato): conformidade é do afastamento, não da folga.
+    if (legalAway >= 3) continue;
+    if (rests >= requiredRests) continue;
+
+    const sundayInMonth = inMonthDays.find(d => d.isSunday);
+    violations.push({
+      weekStartDate: week.startDate,
+      weekEndDate: week.endDate,
+      weekLabel: week.label,
+      jornada,
+      requiredRests,
+      restsInWeek: rests,
+      missingRests: requiredRests - rests,
+      dayIdx: (sundayInMonth ?? inMonthDays[inMonthDays.length - 1]).dayIdx,
+      fixDayIdx: workDaysInMonth.length > 0 ? workDaysInMonth[workDaysInMonth.length - 1] : null,
+    });
+  }
+
+  return violations;
 }
 
 // ─── Motor de sugestões ───────────────────────────────────────────────────────
