@@ -19,6 +19,7 @@ import {
     getEffectiveJornadaOnDate,
     getEffectiveStoreClosedDates,
     getStoreClosedDatesForYear,
+    holidayWorkGeneratesCredit,
 } from '../config/schedule-constants';
 import {
     WEEKDAY_NAMES,
@@ -196,7 +197,7 @@ function inferPendingHolidayCreditsBeforeMonth(
             else if (emp.vacationStart && emp.vacationEnd && dStr >= emp.vacationStart && dStr <= emp.vacationEnd) s = 'FE';
             else if (isEmployeeOnAtestado(emp, dStr)) s = 'AT';
 
-            if (nationals.has(dStr) && (s === 'T' || ['P1', 'PC', 'P2', 'P3', 'P4', 'ESTQ', 'CX', 'REP', 'VEND', 'FISC', 'AP'].includes(s))) {
+            if (nationals.has(dStr) && holidayWorkGeneratesCredit(dStr) && (s === 'T' || ['P1', 'PC', 'P2', 'P3', 'P4', 'ESTQ', 'CX', 'REP', 'VEND', 'FISC', 'AP'].includes(s))) {
                 const hObj = customHolidays.find(h => h.date === dStr);
                 worked.push({ id: dStr, holidayDate: dStr, holidayName: hObj?.name || 'Feriado' });
                 if (dStr.endsWith('-05-01')) {
@@ -296,7 +297,7 @@ export function applyMonthUpdateWithReport(
         const hours: string[] = Array.from({ length: daysInMonth }, (_, i) => {
             const dow = new Date(year, month, i + 1).getDay();
             const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-            return getTargetHours(app, dow, holidaySet.has(dateStr), settings);
+            return getTargetHours(app, dow, holidaySet.has(dateStr), settings, dateStr);
         });
 
         for (let i = 0; i < daysInMonth; i++) {
@@ -341,7 +342,7 @@ export function applyMonthUpdateWithReport(
             const hours: string[] = Array.from({ length: daysInMonth }, (_, i) => {
                 const dow = new Date(year, month, i + 1).getDay();
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-                return getTargetHours(emp, dow, holidaySet.has(dateStr), settings);
+                return getTargetHours(emp, dow, holidaySet.has(dateStr), settings, dateStr);
             });
 
             for (let i = 0; i < daysInMonth; i++) {
@@ -432,7 +433,7 @@ export function applyMonthUpdateWithReport(
         const hours: string[] = Array.from({ length: daysInMonth }, (_, i) => {
             const dow = new Date(year, month, i + 1).getDay();
             const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-            return getTargetHours(emp, dow, holidaySet.has(dateStr), settings);
+            return getTargetHours(emp, dow, holidaySet.has(dateStr), settings, dateStr);
         });
 
         // Caminhamento dia a dia conectando o streak do mês anterior com o novo mês
@@ -1265,7 +1266,7 @@ export function applyHoursOnly(
             const dow = date.getDay();
             const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
             const isHoliday = holidaySet.has(dateStr);
-            hours.push(getTargetHours(emp, dow, isHoliday, settings));
+            hours.push(getTargetHours(emp, dow, isHoliday, settings, dateStr));
         }
         result[emp.id] = hours;
     });

@@ -238,7 +238,7 @@ export const HolidayCreditsTable: React.FC<HolidayCreditsTableProps> = ({
               <span className="text-xs font-bold uppercase text-zinc-400">Controle Oficial de Feriados</span>
             </div>
             <h3 className="text-base sm:text-lg font-black uppercase text-zinc-900 dark:text-zinc-100 tracking-tight mt-0.5">
-              Grade de Créditos e Folgas de Feriados Trabalhados — {currentMY.year}
+              Grade de Créditos e Folgas de Feriados Trabalhados — {currentMY.year} (feriado trabalhado a partir de 16/12/2026 não gera crédito novo)
             </h3>
           </div>
           <div className="flex items-center gap-3 text-[11px] font-bold text-zinc-500">

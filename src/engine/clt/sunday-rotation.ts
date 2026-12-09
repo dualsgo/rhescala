@@ -110,6 +110,31 @@ export function buildSundayAssignments(
 ): { assignments: Map<string, Set<number>>, nextConsecutive: Map<string, number> } {
   const assignments = new Map<string, Set<number>>();
   const consecutive = new Map<string, number>();
+  // Revezamento justo: total de domingos trabalhados (mês anterior +
+  // corrente). Quem já trabalhou mais domingos vai para o fim da fila,
+  // sem furar cobertura mínima, caixa/vendas, pico ou limite de
+  // domingos seguidos. FF no domingo conta como trabalhado, igual ao
+  // carryover de consecutivos (getPrevMonthConsecutive).
+  const sundayWorkedCount = new Map<string, number>();
+  {
+    let prevMonth = month - 1;
+    let prevYear = year;
+    if (prevMonth < 0) { prevMonth = 11; prevYear -= 1; }
+    const prevKey = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
+    const daysPrev = new Date(prevYear, prevMonth + 1, 0).getDate();
+    for (const emp of activeRegular) {
+      const prevShifts = emp.shifts?.[prevKey];
+      let count = 0;
+      if (prevShifts) {
+        for (let d = 0; d < daysPrev; d++) {
+          if (new Date(prevYear, prevMonth, d + 1).getDay() !== 0) continue;
+          const s = prevShifts[d];
+          if (isWorkingShift(s) || (typeof s === 'string' && s.startsWith('FF'))) count++;
+        }
+      }
+      sundayWorkedCount.set(emp.id, count);
+    }
+  }
 
   for (const emp of activeRegular) {
     assignments.set(emp.id, new Set());
@@ -125,7 +150,9 @@ export function buildSundayAssignments(
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const rotIdx = (emp: Employee) => (activeRegular.indexOf(emp) - rotationOffset + activeRegular.length) % activeRegular.length;
 
+  let sundayOrdinal = 0;
   for (const sundayDayIdx of sundaysInMonth) {
+    sundayOrdinal++;
     const dayNum = sundayDayIdx + 1;
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     const isProtectedSunday = protectedDetails[dayNum] !== undefined;
@@ -225,6 +252,9 @@ export function buildSundayAssignments(
           const expCmp = compareExperienceAsc(b, a);
           if (expCmp !== 0) return expCmp;
         }
+        const workedA = sundayWorkedCount.get(a.id) ?? 0;
+        const workedB = sundayWorkedCount.get(b.id) ?? 0;
+        if (workedA !== workedB) return workedA - workedB;
         const streakA = consecutive.get(a.id) ?? 0;
         const streakB = consecutive.get(b.id) ?? 0;
         if (streakA !== streakB) return streakA - streakB;
@@ -246,13 +276,19 @@ export function buildSundayAssignments(
         }
       };
 
-      pickPriorityWorker(aberturaCandidates, isCaixaApto);
-      pickPriorityWorker(fechamentoCandidates, isCaixaApto);
+      // Alterna o turno escolhido primeiro a cada domingo: sem isto,
+      // quando neededWorkers corta no meio das prioridades, o mesmo
+      // turno (abertura) trabalharia sistematicamente mais domingos.
+      const sides = sundayOrdinal % 2 === 1
+        ? [aberturaCandidates, fechamentoCandidates]
+        : [fechamentoCandidates, aberturaCandidates];
+      pickPriorityWorker(sides[0], isCaixaApto);
+      pickPriorityWorker(sides[1], isCaixaApto);
 
       // Prioridade 2: Garantir pelo menos 2 Vendas na Abertura e 2 no Fechamento
       for (let i = 0; i < 2; i++) {
-        pickPriorityWorker(aberturaCandidates, isVendasApto);
-        pickPriorityWorker(fechamentoCandidates, isVendasApto);
+        pickPriorityWorker(sides[0], isVendasApto);
+        pickPriorityWorker(sides[1], isVendasApto);
       }
 
       // Ordenar os remanescentes de regularCanWork para preencher as vagas restantes do domingo
@@ -292,6 +328,9 @@ export function buildSundayAssignments(
           emp.id,
           resting.has(emp.id) ? 0 : (consecutive.get(emp.id) ?? 0) + 1
         );
+        if (!resting.has(emp.id)) {
+          sundayWorkedCount.set(emp.id, (sundayWorkedCount.get(emp.id) ?? 0) + 1);
+        }
       }
     }
   }

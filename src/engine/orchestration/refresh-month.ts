@@ -144,7 +144,7 @@ export function analyzeMonthRefresh(
         const date = new Date(year, month, d + 1);
         const dow = date.getDay();
         const dateStr = `${monthKey}-${String(d + 1).padStart(2, '0')}`;
-        const expectedHour = getDefaultHourForDay(emp, holidaySet.has(dateStr), dow === 0);
+        const expectedHour = getDefaultHourForDay(emp, holidaySet.has(dateStr), dow === 0, dateStr);
         if (!currentHours[d]) {
           missingOrOutdatedHours++;
         } else if (
@@ -295,7 +295,7 @@ export function applyMonthRefresh(
       }
 
       if (nextShifts[d] === 'T') {
-        const expectedHour = getDefaultHourForDay(emp, holidaySet.has(dateStr), dow === 0);
+        const expectedHour = getDefaultHourForDay(emp, holidaySet.has(dateStr), dow === 0, dateStr);
         if (!nextHours[d] && expectedHour) {
           nextHours[d] = expectedHour;
           changed = true;
@@ -303,10 +303,14 @@ export function applyMonthRefresh(
           emp.workPeriod &&
           dow !== 0 &&
           !holidaySet.has(dateStr) &&
-          nextHours[d] !== emp.workPeriod &&
+          expectedHour &&
+          nextHours[d] !== expectedHour &&
+          ['10h às 18h20', '12h às 20h20', '13h40 às 22h', '10h às 19h24', '12h36 às 22h'].includes(nextHours[d]) &&
           !emp.isYoungApprentice
         ) {
-          nextHours[d] = emp.workPeriod;
+          // Sincroniza turno padrão com o regime da data (7h20/8h24),
+          // preservando horários avulsos fora do padrão.
+          nextHours[d] = expectedHour;
           changed = true;
         }
       }

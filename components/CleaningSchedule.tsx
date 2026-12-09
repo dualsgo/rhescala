@@ -4,6 +4,7 @@ import { Employee, MonthYear, Holiday } from '../types';
 import { getCleaningSchedule } from '../hooks/useScheduleEngine';
 import { buildHolidaySet, getShortName, isEmployeeHiddenInMonth } from '../constants';
 import { Icon } from './Icon';
+import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
 import { toPng } from 'html-to-image';
 
 interface CleaningScheduleProps {
@@ -14,7 +15,7 @@ interface CleaningScheduleProps {
   onClose: () => void;
 }
 
-const WEEKDAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const WEEKDAY_NAMES = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
 export const CleaningSchedule: React.FC<CleaningScheduleProps> = ({ employees, currentMY, customHolidays, deletedNationalHolidays = [], onClose }) => {
@@ -56,10 +57,13 @@ export const CleaningSchedule: React.FC<CleaningScheduleProps> = ({ employees, c
     }
   };
 
-  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
-  const calendarCells: Array<typeof assignments[number] | null> = [];
-  for (let i = 0; i < firstDayOfMonth; i++) calendarCells.push(null);
-  assignments.forEach(a => calendarCells.push(a));
+  // Semana Seg–Dom completa: pontas com dias reais do mês vizinho
+  // (esmaecidos, sem responsável presumido), nunca células em branco.
+  const mondaySlots = getMondayWeekSlotsForMonth(currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays);
+  const calendarCells = mondaySlots.map(slot => ({
+    slot,
+    assignment: slot.isAdjacentMonth ? null : assignments[slot.dayIdx] ?? null,
+  }));
 
   return (
     <div className="flex flex-col h-full animate-fade-in bg-slate-50 dark:bg-slate-950 p-6 overflow-hidden">
@@ -108,31 +112,25 @@ export const CleaningSchedule: React.FC<CleaningScheduleProps> = ({ employees, c
             </div>
 
             <div className="grid grid-cols-7 gap-2">
-              {calendarCells.map((cell, idx) => (
-                <div 
-                  key={idx} 
-                  className={`min-h-[110px] p-3 flex flex-col gap-2 ${
-                    !cell 
-                    ? 'border-transparent' 
-                    : 'bg-white border-2 border-black'
-                  }`}
+              {calendarCells.map(({ slot, assignment }) => (
+                <div
+                  key={slot.dateStr}
+                  data-adjacent-month={slot.isAdjacentMonth || undefined}
+                  title={slot.isAdjacentMonth ? 'Dia do mês vizinho (semana Seg–Dom) — sem responsável presumido' : undefined}
+                  className={`min-h-[110px] p-3 flex flex-col gap-2 bg-white border-2 ${slot.isAdjacentMonth ? 'border-dashed border-gray-400 opacity-60' : 'border-black'}`}
                 >
-                  {cell && (
-                    <>
-                      <div className="flex justify-between items-center border-b border-gray-300 pb-1">
-                        <span className="text-sm font-black">
-                          {cell.day}
-                        </span>
-                        {cell.isSunday && <span className="text-[11px] font-black uppercase">DOM</span>}
-                        {cell.isHoliday && <span className="text-[11px] font-black uppercase border border-black px-1">FER</span>}
-                      </div>
-                      <div className="flex-1 flex flex-col justify-center items-center text-center">
-                        <p className="text-[12px] font-black uppercase leading-tight">
-                          {cell.empName}
-                        </p>
-                      </div>
-                    </>
-                  )}
+                  <div className="flex justify-between items-center border-b border-gray-300 pb-1">
+                    <span className="text-sm font-black">
+                      {slot.isAdjacentMonth ? formatDayMonth(slot.num, slot.month) : slot.num}
+                    </span>
+                    {slot.isSunday && <span className="text-[11px] font-black uppercase">DOM</span>}
+                    {slot.isHoliday && <span className="text-[11px] font-black uppercase border border-black px-1">FER</span>}
+                  </div>
+                  <div className="flex-1 flex flex-col justify-center items-center text-center">
+                    <p className="text-[12px] font-black uppercase leading-tight">
+                      {assignment ? assignment.empName : 'Mês vizinho'}
+                    </p>
+                  </div>
                 </div>
               ))}
             </div>

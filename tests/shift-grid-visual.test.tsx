@@ -254,15 +254,15 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
     // 1 coluna de Colaborador + 7 colunas para os próximos 7 dias = 8 cabeçalhos
     const initialHeaders = container.querySelectorAll('thead th');
     expect(initialHeaders.length).toBe(8);
-    expect(container.textContent).toContain('Dia 01 a Dia 07');
+    expect(container.textContent).toContain('31/08 a 06/09'); // semana Seg–Dom com 31/08 do mês vizinho
 
-    // Avançar 7 dias
-    const next7Btn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Próximos 7 Dias'));
+    // Avançar para a próxima semana Seg–Dom
+    const next7Btn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Próxima Semana'));
     expect(next7Btn).toBeDefined();
     await act(async () => {
       next7Btn?.click();
     });
-    expect(container.textContent).toContain('Dia 08 a Dia 14');
+    expect(container.textContent).toContain('07/09 a 13/09');
 
     // Alternar para a Visão Tradicional (mês completo: 1 coluna Colaborador + 30 dias = 31 cabeçalhos)
     const traditionalBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Tradicional'));

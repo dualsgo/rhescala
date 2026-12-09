@@ -120,6 +120,14 @@ export interface ShiftCellStyle {
 }
 
 export const SHIFT_CELL_STYLES: Record<string, ShiftCellStyle> = {
+  // Dia do mês vizinho sem escala gerada: nunca presumir trabalho/folga.
+  '—': {
+    bg: 'bg-zinc-50/70 dark:bg-zinc-900/40',
+    text: 'text-zinc-400 dark:text-zinc-500 font-black',
+    border: 'border-dashed border-zinc-300 dark:border-zinc-700',
+    label: 'Sem dados do mês vizinho',
+    dotColor: 'bg-zinc-300',
+  },
   T: {
     bg: 'bg-emerald-50/90 hover:bg-emerald-100/90 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60',
     text: 'text-emerald-800 dark:text-emerald-200 font-black',
