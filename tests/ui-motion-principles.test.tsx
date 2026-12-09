@@ -91,7 +91,7 @@ describe('Princípios Visuais, Física de Movimento e Microinterações UX', () 
     const scrollBox = container.querySelector('[data-scrolled-x]') as HTMLElement;
     expect(scrollBox.getAttribute('data-scrolled-x')).toBe('false');
     act(() => {
-      Object.defineProperty(scrollBox, 'scrollLeft', { value: 48, configurable: true });
+      scrollBox.scrollLeft = 48;
       scrollBox.dispatchEvent(new Event('scroll', { bubbles: true }));
     });
     expect(scrollBox.getAttribute('data-scrolled-x')).toBe('true');
