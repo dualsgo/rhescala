@@ -20,6 +20,7 @@ import {
 } from '../src/engine/config/schedule-constants';
 import { getShiftClassification } from '../src/engine/shifts/shift-predicates';
 import { resolveTacticalDay } from '../src/engine/tactical/tactical-positions';
+import { resolveDecisionReason } from '../src/engine/shifts/effective-shift';
 
 export interface PendingAuditAction {
   impacts: AuditImpactPreview[];
@@ -120,7 +121,16 @@ export function useScheduleCommands(params: UseScheduleCommandsParams): Schedule
           if (emp.id !== empId) return emp;
           const sfs = [...(emp.shifts[monthKey] || [])];
           sfs[dayIdx] = newShift;
-          return { ...emp, shifts: { ...emp.shifts, [monthKey]: sfs } };
+          // O motivo acompanha o novo status: sem isso, editar T -> F
+          // deixava o motivo antigo ("Trabalho regular escalado") na
+          // célula de folga — e vice-versa.
+          const monthReasons = { ...(emp.decisionReasons?.[monthKey] || {}) };
+          monthReasons[dayIdx] = resolveDecisionReason(newShift, monthReasons[dayIdx]);
+          return {
+            ...emp,
+            shifts: { ...emp.shifts, [monthKey]: sfs },
+            decisionReasons: { ...(emp.decisionReasons || {}), [monthKey]: monthReasons },
+          };
         });
 
         const dateStrIso = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
@@ -204,8 +214,17 @@ export function useScheduleCommands(params: UseScheduleCommandsParams): Schedule
           const empU = effectiveUpdates.filter(u => u.empId === emp.id);
           if (empU.length === 0) return emp;
           const sfs = [...(emp.shifts[monthKey] || [])];
-          empU.forEach(u => { sfs[u.dayIdx] = u.newShift; });
-          return { ...emp, shifts: { ...emp.shifts, [monthKey]: sfs } };
+          const monthReasons = { ...(emp.decisionReasons?.[monthKey] || {}) };
+          empU.forEach(u => {
+            sfs[u.dayIdx] = u.newShift;
+            // Motivo acompanha o novo status de cada célula alterada.
+            monthReasons[u.dayIdx] = resolveDecisionReason(u.newShift, monthReasons[u.dayIdx]);
+          });
+          return {
+            ...emp,
+            shifts: { ...emp.shifts, [monthKey]: sfs },
+            decisionReasons: { ...(emp.decisionReasons || {}), [monthKey]: monthReasons },
+          };
         });
 
         const affectedDays = Array.from(new Set(effectiveUpdates.map(u => u.dayIdx)));

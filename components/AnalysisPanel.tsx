@@ -8,7 +8,7 @@ import {
   SchedulePublishConfig,
   SchedulePublishPeriodType,
 } from '../types';
-import { isWorkingShift } from '../hooks/useScheduleEngine';
+import { isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
 import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { Icon } from './Icon';
 import {
@@ -18,7 +18,6 @@ import {
   isEmployeeActiveInMonth,
 } from '../constants';
 import { toPng } from 'html-to-image';
-import { addDaysToISODate } from '../src/utils/date';
 import { getShiftCellStyle, ROLE_VISUAL_MAP, normalizeEmployeeRole } from '../src/utils/design-system';
 import {
   getFiveByTwoWeeksForMonth,
@@ -201,30 +200,18 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     }
   }, [activeEmployees, selectedEmpId]);
 
+  // Turno efetivo (única fonte de verdade, igual à grade): vigência,
+  // atestado, férias e aniversário aplicados; dia ausente na matriz = 'T'.
+  // A versão anterior retornava 'F' quando o mês não tinha escala, o que
+  // fazia a Detalhada mostrar "0d trab / 31 folgas" para um colaborador
+  // novo cuja grade exibia 'T' em todos os dias.
   const getEffectiveShiftForDate = (
     emp: Employee,
     targetMonthKey: string,
     dayIdx: number,
     dateStr: string
   ): ShiftType => {
-    if (emp.hiredAt && dateStr < emp.hiredAt) return 'N/A';
-    if (emp.firedAt && dateStr > emp.firedAt) return 'N/A';
-
-    if (emp.vacationStart) {
-      const start = emp.vacationStart;
-      const end = emp.vacationEnd || addDaysToISODate(start, 29);
-      if (dateStr >= start && dateStr <= end) return 'FE';
-    }
-
-    if (emp.birthday) {
-      const empMD = emp.birthday.length > 5 ? emp.birthday.substring(5) : emp.birthday;
-      const dateMD = dateStr.substring(5);
-      if (empMD === dateMD) return 'DO';
-    }
-
-    const monthShifts = emp.shifts[targetMonthKey];
-    if (!monthShifts) return 'F';
-    return monthShifts[dayIdx] || 'F';
+    return resolveEffectiveShift(emp, dateStr, targetMonthKey, dayIdx) as ShiftType;
   };
 
   const getEffectiveShift = (emp: Employee, dayIdx: number): ShiftType => {

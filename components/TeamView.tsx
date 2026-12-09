@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useDialog } from '../contexts/DialogContext';
 import { Employee, EmployeeCargo, EMPLOYEE_ROLES, ROLE_METADATA_MAP, normalizeEmployeeRole, InactiveReason } from '../types';
 import { Icon } from './Icon';
-import { SHIFT_HOURS, APPRENTICE_WORK_PERIOD } from '../constants';
+import { SHIFT_HOURS, APPRENTICE_WORK_PERIOD, PLACEHOLDER_EMPLOYEE_ID } from '../constants';
 import { isStoreClosedDate } from '../src/engine/config/schedule-constants';
 import { addDaysToISODate } from '../src/utils/date';
 import {
@@ -163,16 +163,18 @@ function handleAtestadoClear(emp: Employee, onUpdate: (id: string, data: Partial
 interface AddEmployeeModalProps {
   onClose: () => void;
   onAddEmployee: (
-    name: string, 
-    isYoung: boolean, 
-    courseDay: string, 
-    cargo: EmployeeCargo, 
-    birthday: string, 
-    contractType?: 'CLT' | 'Sazonal', 
+    name: string,
+    isYoung: boolean,
+    courseDay: string,
+    cargo: EmployeeCargo,
+    birthday: string,
+    contractType?: 'CLT' | 'Sazonal',
     jornada?: '6x1' | '5x2',
     hiredAt?: string,
     firedAt?: string,
-    secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio'
+    secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio',
+    workPeriod?: string,
+    preferredDayOff?: string
   ) => void;
 }
 
@@ -187,6 +189,8 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
   const [newFiredAt, setNewFiredAt] = useState('');
   const [newContractType, setNewContractType] = useState<'CLT' | 'Sazonal'>('CLT');
   const [newJornada, setNewJornada] = useState<'6x1' | '5x2'>('6x1');
+  const [newWorkPeriod, setNewWorkPeriod] = useState('10h às 18h20');
+  const [newPreferredDayOff, setNewPreferredDayOff] = useState('Segunda-feira');
   const { showDialog } = useDialog();
 
   useEffect(() => {
@@ -206,16 +210,18 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
       });
       if (confirmed) {
         onAddEmployee(
-          newName.trim(), 
-          isYoung, 
-          courseDay, 
-          newCargo, 
-          newBirthday, 
-          newContractType, 
+          newName.trim(),
+          isYoung,
+          courseDay,
+          newCargo,
+          newBirthday,
+          newContractType,
           newJornada,
           newHiredAt || undefined,
           newFiredAt || undefined,
-          newSecondaryRole
+          newSecondaryRole,
+          newWorkPeriod,
+          newPreferredDayOff
         );
         onClose();
       }
@@ -332,6 +338,32 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
               >
                 <option value="6x1">6x1</option>
                 <option value="5x2">5x2</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Horário base e folga fixa: usados para gerar a escala inicial do
+              colaborador já no cadastro (jornada aplicada, sem depender de
+              "Aplicar pré-definições" depois). */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Horário Base</label>
+              <select
+                value={newWorkPeriod}
+                onChange={(e) => setNewWorkPeriod(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                {SHIFT_HOURS.WEEKDAY.map(h => <option key={h} value={h}>{h}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Fixa Semanal</label>
+              <select
+                value={newPreferredDayOff}
+                onChange={(e) => setNewPreferredDayOff(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+              >
+                {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo', 'Nenhum'].map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </div>
           </div>
@@ -1477,6 +1509,10 @@ export const TeamView: React.FC<TeamViewProps> = ({
     let inactive = 0;
 
     for (const emp of employees) {
+      // O colaborador placeholder ('Colaborador', __placeholder__) não é um
+      // colaborador real: contá-lo aqui inflava o "Ativos" (22) em relação
+      // aos cartões exibidos (21).
+      if (emp.id === PLACEHOLDER_EMPLOYEE_ID) continue;
       if (emp.status === 'active') {
         active++;
         if (emp.isYoungApprentice) apprentice++;
@@ -1491,7 +1527,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
     }
 
     return {
-      total: employees.length,
+      total: employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID).length,
       active,
       inactive,
       clt,
@@ -1504,6 +1540,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
 
   const filteredEmployees = useMemo(() => {
     const filtered = employees.filter(emp => {
+      if (emp.id === PLACEHOLDER_EMPLOYEE_ID) return false;
       const normalizedRole = normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
       const matchesSearch =
         emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||

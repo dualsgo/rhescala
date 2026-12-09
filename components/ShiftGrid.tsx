@@ -10,13 +10,14 @@ import {
   EmployeeFiveByTwoEvaluation,
 } from '../src/engine/config/five-by-two-weeks';
 import { getShiftClassification, isWorkingShift, resolveEffectiveShift, getPrevMonthWorkStreak, getPrevMonthConsecutive, calculateLunches, calculateDetailedLunches, DetailedLunchAssignment } from '../hooks/useScheduleEngine';
+import { countWorkingOnDay, resolveDecisionReason } from '../src/engine/shifts/effective-shift';
 import { OperationalGuideModal } from './OperationalGuideModal';
 import { MobileDayScheduleView } from './MobileDayScheduleView';
 import { MobileFilterDrawer } from './MobileFilterDrawer';
 
 import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { toLocalISODate } from '../src/utils/date';
-import { getAtestadoOnDate, isEmployeeOnAtestado } from '../src/utils/atestado';
+import { getAtestadoOnDate } from '../src/utils/atestado';
 import { ROLE_VISUAL_MAP, SHIFT_CELL_STYLES, getShiftCellStyle } from '../src/utils/design-system';
 
 interface ShiftGridProps {
@@ -521,19 +522,12 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       for (let i = 0; i < timelineDays.length; i++) {
         const d = timelineDays[i];
         const checkDate = d.dateStr;
-        let s = emp.shifts[d.monthKey]?.[d.dayIdx];
+        // Turno efetivo (única fonte de verdade, igual à grade/auditoria):
+        // vigência, atestado, férias e aniversário aplicados; dia ausente = 'T'.
+        // AT, C e demais ausências NÃO contam como dia trabalhado.
+        const s = resolveEffectiveShift(emp, checkDate, d.monthKey, d.dayIdx);
 
-        if (emp.hiredAt && checkDate < emp.hiredAt) {
-          s = 'N/A';
-        } else if (emp.firedAt && checkDate > emp.firedAt) {
-          s = 'N/A';
-        } else if (isEmployeeOnAtestado(emp, checkDate)) {
-          s = 'AT';
-        } else if (emp.vacationStart && emp.vacationEnd && checkDate >= emp.vacationStart && checkDate <= emp.vacationEnd) {
-          s = 'FE';
-        }
-
-        const isWorking = isWorkingShift(s) || s === 'C';
+        const isWorking = isWorkingShift(s);
         if (isWorking) {
           runningStreak++;
         } else {
@@ -678,8 +672,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       const isSun = d.isSunday;
       const isHol = d.isHoliday;
       const workingInDay = activeMonthEmployees.filter(emp => {
-        const s = (emp.shifts[dMonthKey] || [])[dayIdx] || 'T';
-        return isWorkingShift(s) || s === 'C';
+        // Turno efetivo (única fonte de verdade): atestado/férias/vigência
+        // aplicados; C (curso) não é presença na loja, logo não recebe
+        // horário de almoço da loja.
+        const s = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
+        return isWorkingShift(s);
       });
       const detailedLunches = calculateDetailedLunches(workingInDay, isHol, isSun, undefined, jornadaSettings, {
         monthKey: dMonthKey,
@@ -1873,14 +1870,14 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 {visibleDays.map(d => {
                   const dayIdx = d.dayIdx;
                   const dMonthKey = d.monthKey;
-                  const stats = employees.reduce((acc, emp) => {
-                    if (!isEmployeeActiveInMonth(emp, currentMY.year, currentMY.month)) return acc;
-                    const effShift = resolveEffectiveShift(emp, d.dateStr, dMonthKey, dayIdx);
-                    if (isWorkingShift(effShift)) {
-                      acc.total++;
-                    }
-                    return acc;
-                  }, { total: 0 });
+                  // Total do dia contado a partir da MESMA população das linhas
+                  // exibidas (`displayedEmployees`) e do MESMO turno efetivo das
+                  // células (`countWorkingOnDay`): antes o cabeçalho contava todos
+                  // os `employees` (incluindo quem a grade nem exibe no dia
+                  // selecionado, ex.: admitido depois do dia selecionado) e o
+                  // rodapé contava só os exibidos — por isso T:1 no dia 25/12
+                  // sem nenhuma célula T visível, e totais divergentes.
+                  const stats = { total: countWorkingOnDay(displayedEmployees, currentMY.year, currentMY.month, dayIdx) };
 
                   const isSelected = !d.isAdjacentMonth && safeSelectedDayIdx === dayIdx;
                   const todayStr = toLocalISODate();
@@ -2363,7 +2360,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                               const currentSunCount = metrics?.currentSunCount || 0;
 
                               // 6x1 / 5x2 Cycle Badge (Canto Superior Esquerdo) — Contagem contínua com regra híbrida a partir de 16/12
-                              const isWorkingDay = isWorkingShift(shift) || shift === 'C';
+                              const isWorkingDay = isWorkingShift(shift); // AT/C não contam como trabalho
                               const effectiveJornada = getEffectiveJornadaOnDate(emp, fullDate);
                               const maxStreak = effectiveJornada === '5x2' ? 5 : 6;
                               let sixByOneBadge: { text: string; className: string; title: string; isHoverOnly?: boolean } | null = null;
@@ -2412,7 +2409,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                               if (!isReadOnly && isSunday && shift !== 'N/A') {
                                 if (emp.isYoungApprentice) {
-                                  const isApprenticeWorking = isWorkingShift(shift) || shift === 'C';
+                                  const isApprenticeWorking = isWorkingShift(shift); // curso (C) não é trabalho no domingo
                                   if (isApprenticeWorking) {
                                     sundayBadge = {
                                       text: 'D!',
@@ -2428,7 +2425,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                     };
                                   }
                                 } else {
-                                  const isCurrentSundayWorking = isWorkingShift(shift) || shift === 'C';
+                                  const isCurrentSundayWorking = isWorkingShift(shift); // curso (C) não é presença na loja
                                   
                                   if (isCurrentSundayWorking) {
                                     if (finalSundayStreak >= 3) {
@@ -2538,7 +2535,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                 const dayLunch = dailyLunchesMap.get(`${emp.id}_${fullDate}`);
                                 const buttonTitle = (() => {
                                   const decisionReason = emp.decisionReasons?.[cellMonthKey]?.[dayIdx];
-                                  const reasonLabel = decisionReason ? DECISION_REASON_LABELS[decisionReason] : undefined;
+                                  // Motivo sempre derivado do status efetivo da célula:
+                                  // um motivo de folga gravado nunca aparece numa célula
+                                  // de trabalho (e vice-versa).
+                                  const reasonLabel = decisionReason ? DECISION_REASON_LABELS[resolveDecisionReason(shift, decisionReason)] : undefined;
                                   let baseTitle: string | undefined = undefined;
 
                                   if (shift === 'N/A') {
@@ -2672,7 +2672,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           <button
                                             type="button"
                                             onClick={(e) => { e.stopPropagation(); onSelectDay(d.num - 1); }}
-                                            aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[emp.decisionReasons[monthKey][d.num - 1]] : ''}`}
+                                            aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])] : ''}`}
                                             title={buttonTitle}
                                             className={`flex items-center justify-center font-black transition-all leading-none ${cellStyle.text}`}
                                           >
@@ -2918,7 +2918,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => onSelectDay(d.num - 1)}
-                                          aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[emp.decisionReasons[monthKey][d.num - 1]] : ''}`}
+                                          aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])] : ''}`}
                                           title={buttonTitle}
                                           className={`${isCompactMode ? 'w-8 h-8 rounded-lg' : 'w-10 h-10 rounded-xl'} flex items-center justify-center font-bold transition-all shadow-xs relative border ${cellStyle.bg} ${cellStyle.text} ${cellStyle.border} ${
                                             dayRequest ? (
@@ -3132,7 +3132,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                             <div className="pt-1.5 border-t border-zinc-700/60 mt-1">
                                               <span className="text-[11px] uppercase font-bold text-zinc-400 block mb-0.5">Motivo da Alocação:</span>
                                               <span className="text-zinc-200 font-medium leading-tight block">
-                                                {DECISION_REASON_LABELS[emp.decisionReasons[monthKey][d.num - 1]]}
+                                                {DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])]}
                                               </span>
                                             </div>
                                           )}

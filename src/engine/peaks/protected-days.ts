@@ -69,7 +69,7 @@ export function isValidSwap(
     let curStreak = prevStreak;
     for (let i = 0; i < daysInMonth; i++) {
         const s = simulated[i];
-        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+        if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
             curStreak = 0;
         } else {
             curStreak++;
@@ -306,7 +306,7 @@ export function optimizeProtectedDays(
                     let backStreak = 0;
                     for (let b = preRestIdx - 1; b >= 0; b--) {
                         const s = shifts[b];
-                        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+                        if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                             backStreak = 0;
                         } else {
                             backStreak++;
@@ -324,7 +324,7 @@ export function optimizeProtectedDays(
                 let workStreakAtPeakEnd = clusterLength;
                 for (let k = startIdx - 1; k >= 0; k--) {
                     const s = shifts[k];
-                    if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) break;
+                    if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) break;
                     workStreakAtPeakEnd++;
                 }
 
@@ -345,7 +345,7 @@ export function optimizeProtectedDays(
                     let fwdStreak = 0;
                     for (let f = postRestIdx + 1; f < daysInMonth; f++) {
                         const s = shifts[f];
-                        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+                        if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                             fwdStreak = 0;
                         } else {
                             fwdStreak++;
@@ -367,7 +367,7 @@ export function optimizeProtectedDays(
 
         for (let i = 0; i < daysInMonth; i++) {
             const s = shifts[i];
-            if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+            if (['F', 'LF', 'FE', 'AT', 'C', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                 streak = 0;
             } else {
                 streak++;

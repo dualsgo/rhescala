@@ -8,6 +8,8 @@ import {
   applyHoursOnly,
   applyFolgasOnly,
   generateCleanMonthSchedule,
+  generateMonthForEmployee,
+  getShiftClassification,
   detectScheduleDiffs,
   resolveTacticalDay, 
   findSundayViolations, 
@@ -21,7 +23,7 @@ import { DaySummaryCard } from './components/DaySummaryCard';
 import { Icon } from './components/Icon';
 import { Login } from './components/Login';
 import { useHolidayCredits } from './hooks/useHolidayCredits';
-import { PLACEHOLDER_EMPLOYEE, PLACEHOLDER_EMPLOYEE_ID, buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getDefaultProtectedDays, isEmployeeHiddenInMonth } from './constants';
+import { PLACEHOLDER_EMPLOYEE, PLACEHOLDER_EMPLOYEE_ID, buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getDefaultProtectedDays, isEmployeeHiddenInMonth, APPRENTICE_WORK_PERIOD } from './constants';
 import { Employee, MonthYear, Holiday, JornadaSettings, OfficialScheduleSnapshot, TacticalDisplayMode, ProtectedDaysConfig, ProtectedDaysMap, AuditLogEntry, MonthGuidelines, AllocationReport, SchedulePublishConfig } from './types';
 import { EmployeeScheduleCard } from './components/EmployeeScheduleCard';
 import { InconsistencyModal } from './components/InconsistencyModal';
@@ -59,6 +61,7 @@ const HelpCenter = lazy(() => import('./components/HelpCenter').then(m => ({ def
 const JornadaManager = lazy(() => import('./components/JornadaManager').then(m => ({ default: m.JornadaManager })));
 const RequestManager = lazy(() => import('./components/RequestManager').then(m => ({ default: m.RequestManager })));
 import { migrateLegacyEmployeeData } from './src/services/scheduleMigrationService';
+import { resolveDecisionReason } from './src/engine/shifts/effective-shift';
 import { useScheduleExport } from './hooks/useScheduleExport';
 import { useHolidayHandlers } from './hooks/useHolidayHandlers';
 import { useScheduleCommands } from './hooks/useScheduleCommands';
@@ -582,10 +585,17 @@ const App: React.FC = () => {
     setEmployees(prev => prev.filter(emp => emp.id !== empId));
   }, [setEmployees]);
 
-  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio') => {
-    let preferredDayOff = '';
+  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string) => {
+    let preferredDayOff = preferredDayOffParam || '';
     if (cargo === 'Estoquista' || cargo === 'Estoque') preferredDayOff = 'Domingo';
     if (cargo === 'Aprendiz') preferredDayOff = 'Sábado';
+
+    // Horário base explícito (escolhido no cadastro; aprendiz tem jornada fixa).
+    const baseWorkPeriod = isYoung
+      ? APPRENTICE_WORK_PERIOD
+      : (workPeriod || '10h às 18h20');
+    const classification = getShiftClassification(baseWorkPeriod, false, migratedJornadaSettings);
+    const shiftName = classification === 'N/A' ? 'Abertura' : classification;
 
     const newEmp: Employee = {
       ...PLACEHOLDER_EMPLOYEE,
@@ -603,14 +613,46 @@ const App: React.FC = () => {
       hiredAt: hiredAt || undefined,
       firedAt: firedAt || undefined,
       preferredDayOff,
+      workPeriod: baseWorkPeriod,
+      shiftName,
       status: 'active',
       shifts: {},
       dailyHours: {},
       dailyAssignedRoles: {},
       tacticalPositions: {},
     };
+
+    // Gera a grade inicial do mês em exibição aplicando a jornada escolhida
+    // (6x1/5x2, folga fixa, rotação de domingos, feriados e loja fechada)
+    // com o mesmo motor usado em "Aplicar pré-definições" — só para o novo
+    // colaborador, sem tocar na escala dos demais. Antes o cadastro deixava
+    // `shifts: {}` e a grade exibia 'T' em todos os dias por fallback,
+    // enquanto auditoria e detalhada liam "sem escala": o colaborador
+    // nascia trabalhando 31 dias seguidos, inclusive no Natal, sem nenhum
+    // alerta. A partir daqui a escala nasce materializada e auditável.
+    try {
+      const resolvedGuidelines = resolveMonthGuidelines(currentMY.month, migratedJornadaSettings, monthGuidelines[monthKey]);
+      const candidates = [...employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID), newEmp];
+      const { data } = applyMonthUpdateWithReport(candidates, currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', newEmp.id, pendingCreditsByEmp, resolvedGuidelines);
+      const generated = data[newEmp.id];
+      if (generated) {
+        newEmp.shifts = { [monthKey]: generated.shifts };
+        newEmp.dailyHours = { [monthKey]: generated.hours };
+        newEmp.decisionReasons = { [monthKey]: generated.decisionReasons || {} };
+        newEmp.dailyAssignedRoles = { [monthKey]: generated.dailyAssignedRoles || {} };
+      } else {
+        throw new Error('Geração individual sem resultado');
+      }
+    } catch {
+      // Fallback: materializa ao menos a grade básica da jornada (folga
+      // fixa, feriados, loja fechada, vigência) para o mês não ficar vazio.
+      const { shifts, hours } = generateMonthForEmployee(newEmp, currentMY.year, currentMY.month, new Set(), customHolidays, deletedNationalHolidays, migratedJornadaSettings);
+      newEmp.shifts = { [monthKey]: shifts };
+      newEmp.dailyHours = { [monthKey]: hours };
+    }
+
     setEmployees(prev => [...prev.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID), newEmp]);
-  }, [setEmployees]);
+  }, [setEmployees, employees, currentMY, monthKey, customHolidays, deletedNationalHolidays, migratedJornadaSettings, monthGuidelines, protectedDaysMap, pendingCreditsByEmp]);
 
   const { onAddHoliday, onRemoveHoliday, onEditHoliday } = useHolidayHandlers({
     setCustomHolidays,
@@ -688,9 +730,12 @@ const App: React.FC = () => {
       const existing = emp.shifts[targetMonthKey] || Array(daysInTargetMonth).fill('T');
       const next = [...existing];
       next[dayIdx] = newShift;
+      const monthReasons = { ...(emp.decisionReasons?.[targetMonthKey] || {}) };
+      monthReasons[dayIdx] = resolveDecisionReason(newShift, monthReasons[dayIdx]);
       return {
         ...emp,
-        shifts: { ...emp.shifts, [targetMonthKey]: next }
+        shifts: { ...emp.shifts, [targetMonthKey]: next },
+        decisionReasons: { ...(emp.decisionReasons || {}), [targetMonthKey]: monthReasons },
       };
     }), `Alteração de turno (${targetMonthKey})`);
   }, [isReadOnly, monthKey, handleUpdateShift, setEmployees]);
