@@ -377,8 +377,8 @@ export function applyMonthUpdateWithReport(
     const estoqueFixedSunday = effectiveGuidelines
         ? (effectiveGuidelines.estoqueFixedOffEnabled && effectiveGuidelines.estoqueFixedOffWeekday === 0)
         : true;
-    // No motor V2, domingos seguem exclusivamente as regras específicas de domingo (minSundayWorkers e máx 2 seguidos),
-    // evitando que presets sazonais de maxFolgas=0 bloqueiem a rotação dominical e descarreguem folgas na véspera (ex: dia 19/12).
+    // No motor V2, domingos seguem exclusivamente as regras específicas de domingo (minSundayWorkers e revezamento 1x1),
+    // evitando que presets sazonais de maxFolgas=0 bloqueiem a rotação dominical 1x1 e descarreguem folgas na véspera (ex: dia 19/12).
     const sundayProtectedDays = useV2 && protectedDays
         ? (() => {
             const details = normalizeProtectedDaysDetails(protectedDays);
@@ -587,8 +587,14 @@ export function applyMonthUpdateWithReport(
                 });
                 if (!has5x2InWeek) continue;
 
+                // LF (loja fechada) só conta como folga do 5x2 se a
+                // configuração mandar; no padrão, a semana precisa das
+                // 2 folgas reais além do LF.
+                const lfCountsAsRest = Boolean(settings.rulesConfig?.lfCountsAsRest);
                 const weekRests = weekIndices.filter(
-                    k => ['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(shifts[k]) || shifts[k]?.startsWith('FF')
+                    k => ['F', 'FE', 'AT', 'DO', 'N/A'].includes(shifts[k]) ||
+                        (lfCountsAsRest && shifts[k] === 'LF') ||
+                        shifts[k]?.startsWith('FF')
                 );
 
                 let neededRests = 2 - weekRests.length;
@@ -753,8 +759,16 @@ export function applyMonthUpdateWithReport(
         }
 
         // Helpers compartilhados de cobertura e validação CLT / 5x2 (usados em 3.9A-bis, 3.9B e 3.9C)
+        // LF interrompe a sequência física de trabalho, mas NÃO conta
+        // como folga do 5x2 no padrão (lfCountsAsRest=false): semana
+        // com LF continua devendo as 2 folgas reais.
+        const lfCountsAsRest = Boolean(settings.rulesConfig?.lfCountsAsRest);
         const isRestOrOff = (s: ShiftType | undefined) =>
             ['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s as string) || Boolean(s?.startsWith('FF'));
+        const isJornadaRestOrOff = (s: ShiftType | undefined) =>
+            ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s as string) ||
+            (lfCountsAsRest && s === 'LF') ||
+            Boolean(s?.startsWith('FF'));
 
         const protectedSet = new Set(Object.keys(normalizeProtectedDaysDetails(protectedDays)).map(Number));
 
@@ -872,7 +886,7 @@ export function applyMonthUpdateWithReport(
                 });
                 if (!has5x2InWeek) continue;
 
-                let restCount = weekIndices.filter(k => isRestOrOff(empData.shifts[k])).length;
+                let restCount = weekIndices.filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
                 while (restCount < 2) {
                     const best = pickBest5x2VariableDay(emp, weekIndices);
                     if (best === -1) break;
@@ -895,7 +909,7 @@ export function applyMonthUpdateWithReport(
                 });
                 if (!all5x2) continue;
 
-                const restCount = windowIndices.filter(k => isRestOrOff(empData.shifts[k])).length;
+                const restCount = windowIndices.filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
                 if (restCount < 2) {
                     const best = pickBest5x2VariableDay(emp, windowIndices);
                     if (best !== -1) {
@@ -926,8 +940,8 @@ export function applyMonthUpdateWithReport(
                     return getEffectiveJornadaOnDate(emp, ds) === '5x2';
                 });
                 if (!all5x2) continue;
-                const origRests = win.filter(k => isRestOrOff(origShifts[k])).length;
-                const simRests = win.filter(k => isRestOrOff(simShifts[k])).length;
+                const origRests = win.filter(k => isJornadaRestOrOff(origShifts[k])).length;
+                const simRests = win.filter(k => isJornadaRestOrOff(simShifts[k])).length;
                 if (origRests >= 2 && simRests < 2) return false;
             }
             return true;
@@ -1345,7 +1359,7 @@ export function applyFolgasOnly(
  * 4. Aniversário (aplica folga 'DO' no dia exato).
  * 5. Jovens Aprendizes (folga fim de semana + curso teórico 'C').
  * 6. Estoquistas (folga fixa domingo).
- * 7. CLT 6x1 e 5x2 (folgas fixas e rotação equitativa de domingos com limite inegociável de 2 domingos).
+ * 7. CLT 6x1 e 5x2 (folgas fixas e rotação equitativa de domingos 1x1 na nova jornada (2x1 antes dela)).
  * 8. Horários Diários (dailyHours baseados na jornada e workPeriod).
  * 9. Posições Táticas automáticas (P1 a P4 e ESTQ para quem trabalha).
  * 10. Otimização Peak-Centric para dias protegidos/sazonais configurados.

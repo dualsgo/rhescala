@@ -37,6 +37,18 @@ export function getEffectiveJornadaOnDate(
  * de 14/12/2026 (segunda-feira); o corte de FF/jornada é 16/12/2026.
  */
 export const HOLIDAY_CREDIT_CUTOFF_DATE = '2026-12-16';
+
+/**
+ * Revezamento de domingos 1x1 (trabalha um domingo, folga o próximo),
+ * vigente junto com a nova jornada Seg–Dom/5x2. Antes dela vale o
+ * teto configurado (padrão 2x1: no máximo 2 domingos seguidos).
+ */
+export const SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE = FIVE_BY_TWO_EFFECTIVE_DATE;
+
+export function maxConsecutiveSundaysOnDate(dateStr: string, configuredMax: number = 2): number {
+  if (dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) return 1;
+  return Math.max(1, configuredMax || 2);
+}
 export const NEW_JORNADA_EFFECTIVE_DATE = '2026-12-16';
 
 export const WEEKDAY_SHIFT_7H20 = {
