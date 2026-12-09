@@ -10,6 +10,15 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <style>
+        :root {
+            --dur-instant: 75ms;
+            --dur-fast: 150ms;
+            --dur-ui: 210ms;
+            --dur-enter: 250ms;
+            --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+            --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+            --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+        }
         body {
             font-family: 'Plus Jakarta Sans', sans-serif;
             background-color: #fafafa;
@@ -72,14 +81,83 @@
         .dark .highlight-day {
             background-color: #431407 !important;
         }
+        /* Protege capturas PNG (html-to-image) contra estados intermediários de animação */
+        #individual-calendar-capture,
+        #individual-calendar-capture * {
+            animation: none !important;
+            transition: none !important;
+        }
         .animate-fade-in {
-            animation: fadeIn 0.3s ease-out;
+            animation: fadeIn var(--dur-ui) var(--ease-out-quint) both;
         }
         .animate-fade-out {
-            animation: fadeOut 0.5s ease-in forwards;
+            animation: fadeOut var(--dur-fast) var(--ease-out-quint) forwards;
         }
-        .animate-scale-in {
-            animation: scaleIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        .animate-scale-in,
+        .animate-slide-up {
+            animation: scaleIn var(--dur-enter) var(--ease-out-quint) both;
+        }
+        .animate-modal-out {
+            animation: modalOut var(--dur-fast) var(--ease-out-quint) forwards;
+        }
+        .animate-backdrop-out {
+            animation: backdropOut var(--dur-fast) ease-out forwards;
+        }
+        .animate-popover-origin {
+            transform-origin: var(--popover-origin, top right);
+            animation: popoverIn 190ms var(--ease-spring) both;
+        }
+        .animate-badge-pop {
+            animation: badgePop 340ms var(--ease-spring) both;
+        }
+        .animate-shake-deny {
+            animation: shakeDeny 220ms var(--ease-out-quint) both;
+        }
+        .tactile-press {
+            transition: transform var(--dur-instant) var(--ease-out-quint),
+                        background-color 120ms ease,
+                        border-color 120ms ease,
+                        box-shadow 120ms ease,
+                        opacity 120ms ease;
+        }
+        .tactile-press:active:not(:disabled) {
+            transform: scale3d(1.025, 0.96, 1);
+        }
+        .sliding-pill {
+            transition: transform var(--dur-ui) var(--ease-spring),
+                        width var(--dur-ui) var(--ease-ios);
+            will-change: transform;
+        }
+        .sliding-pill[data-stretching="true"] {
+            transform: translateX(var(--pill-x, 0%)) scaleX(1.06) scaleY(0.95);
+        }
+        .stagger-item {
+            animation: staggerFadeUp 220ms var(--ease-out-quint) both;
+            animation-delay: min(calc(var(--stagger-idx, 0) * 28ms), 180ms);
+        }
+        .official-sheen {
+            position: relative;
+            overflow: hidden;
+        }
+        .official-sheen::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(110deg, transparent 20%, rgba(255,255,255,0.45) 50%, transparent 80%);
+            animation: sheenSweep 650ms var(--ease-out-quint) 1 forwards;
+            pointer-events: none;
+        }
+        .sticky-scroll-shadow {
+            transition: box-shadow 180ms var(--ease-out-quint), background-color 150ms ease;
+        }
+        [data-scrolled-x="true"] .sticky-scroll-shadow {
+            box-shadow: 6px 0 16px -3px rgba(15, 23, 42, 0.14);
+        }
+        .dark [data-scrolled-x="true"] .sticky-scroll-shadow {
+            box-shadow: 6px 0 18px -3px rgba(0, 0, 0, 0.58);
+        }
+        [data-scrolled-x="false"] .sticky-scroll-shadow {
+            box-shadow: 1px 0 0 0 rgba(0, 0, 0, 0.03);
         }
         .animate-pulse-glow {
             animation: pulseGlow 2s ease-in-out infinite;
@@ -105,16 +183,47 @@
             border: 1px solid rgba(255, 255, 255, 0.1);
         }
         @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(5px); }
-            to { opacity: 1; transform: translateY(0); }
+            from { opacity: 0; transform: translate3d(0, 4px, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
         }
         @keyframes fadeOut {
-            from { opacity: 1; transform: translateY(0); }
-            to { opacity: 0; transform: translateY(-5px); }
+            from { opacity: 1; transform: translate3d(0, 0, 0); }
+            to { opacity: 0; transform: translate3d(0, -4px, 0); }
+        }
+        @keyframes backdropOut {
+            from { opacity: 1; }
+            to { opacity: 0; }
         }
         @keyframes scaleIn {
-            from { opacity: 0; transform: scale(0.94) translateY(10px); }
-            to { opacity: 1; transform: scale(1) translateY(0); }
+            from { opacity: 0; transform: scale3d(0.95, 0.95, 1) translate3d(0, 8px, 0); }
+            to { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+        }
+        @keyframes modalOut {
+            from { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+            to { opacity: 0; transform: scale3d(0.96, 0.96, 1) translate3d(0, 6px, 0); }
+        }
+        @keyframes popoverIn {
+            from { opacity: 0; transform: scale3d(0.92, 0.92, 1) translate3d(0, -4px, 0); }
+            to { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+        }
+        @keyframes badgePop {
+            0% { transform: scale3d(0.88, 0.88, 1); }
+            60% { transform: scale3d(1.06, 0.97, 1); }
+            100% { transform: scale3d(1, 1, 1); }
+        }
+        @keyframes shakeDeny {
+            0%, 100% { transform: translate3d(0, 0, 0); }
+            22% { transform: translate3d(-4px, 0, 0); }
+            48% { transform: translate3d(4px, 0, 0); }
+            74% { transform: translate3d(-2px, 0, 0); }
+        }
+        @keyframes staggerFadeUp {
+            from { opacity: 0; transform: translate3d(0, 6px, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes sheenSweep {
+            from { transform: translateX(-120%); }
+            to { transform: translateX(120%); }
         }
         @keyframes pulseGlow {
             0%, 100% { opacity: 0.4; transform: scale(1); }
