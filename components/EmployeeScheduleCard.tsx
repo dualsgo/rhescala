@@ -3,7 +3,9 @@ import React from 'react';
 import { Employee, MonthYear, Holiday, ShiftType, AuditLogEntry } from '../types';
 import { Icon } from './Icon';
 import { HolidayCredit } from '../hooks/useHolidayCredits';
-import { isWorkingShift } from '../src/engine/shifts/shift-predicates';
+import { isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
+import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
+import { getEmployeeCycleMetrics } from '../src/engine/audit/schedule-intelligence';
 import { buildHolidaySet, getShortName, isEmployeeActiveInMonth } from '../constants';
 import { addDaysToISODate, getDaysInMonthKey } from '../src/utils/date';
 import {
@@ -273,17 +275,23 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
               </h4>
               
               <div className="grid grid-cols-7 gap-1">
-                {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (
+                {['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map((d, i) => (
                   <div key={i} className="text-center text-[11px] font-black text-slate-300 py-1 uppercase">{d}</div>
                 ))}
                 {(() => {
-                  const firstDay = new Date(currentMY.year, currentMY.month, 1).getDay();
+                  // Semana Seg–Dom completa, com dias do mês vizinho
+                  // esmaecidos e folga visível (conferência do 5x2).
                   const grid = [];
-                  for (let i = 0; i < firstDay; i++) grid.push(<div key={`pad-${i}`} />);
-                  for (let d = 1; d <= daysInMonth; d++) {
-                    const shift = shifts[d - 1] || 'T';
+                  const cycleMetrics = getEmployeeCycleMetrics(employee, currentMY.year, currentMY.month, customHolidays);
+                  for (const slot of getMondayWeekSlotsForMonth(currentMY.year, currentMY.month, customHolidays)) {
+                    const cycleMetric = cycleMetrics.get(slot.dateStr);
+                    const d = slot.num;
+                    const hasData = !slot.isAdjacentMonth || Boolean(employee.shifts?.[slot.monthKey]);
+                    const shift = hasData
+                      ? resolveEffectiveShift(employee, slot.dateStr, slot.monthKey, slot.dayIdx)
+                      : '—';
                     const isWorking = isWorkingShift(shift);
-                    const isToday = new Date().getDate() === d && new Date().getMonth() === currentMY.month && new Date().getFullYear() === currentMY.year;
+                    const isToday = !slot.isAdjacentMonth && new Date().getDate() === d && new Date().getMonth() === currentMY.month && new Date().getFullYear() === currentMY.year;
                     
                     let bgClass = 'bg-slate-50 dark:bg-zinc-900/50 text-slate-400';
                     let borderClass = 'border-transparent';
@@ -291,7 +299,7 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                     if (shift === 'F') bgClass = 'bg-rose-100 text-rose-600 dark:bg-rose-900/40';
                     else if (shift === 'LF') bgClass = 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-200';
                     else if (shift === 'AT') bgClass = 'bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300';
-                    else if (shift.startsWith('FF')) bgClass = 'bg-amber-100 text-amber-600 dark:bg-amber-900/40';
+                    else if (typeof shift === 'string' && shift.startsWith('FF')) bgClass = 'bg-amber-100 text-amber-600 dark:bg-amber-900/40';
                     else if (shift === 'FE') bgClass = 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40';
                     else if (shift === 'DO') bgClass = 'bg-fuchsia-600 text-white shadow-md';
                     else if (isWorking) bgClass = 'bg-indigo-600 text-white shadow-md';
@@ -299,14 +307,46 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                     if (isToday) borderClass = 'border-orange-500 ring-2 ring-orange-500/20';
 
                     grid.push(
-                      <div 
-                        key={d} 
-                        className={`aspect-square rounded-xl flex flex-col items-center justify-center text-[11px] font-black transition-all border-2 ${bgClass} ${borderClass}`}
+                      <div
+                        key={slot.dateStr}
+                        data-adjacent-month={slot.isAdjacentMonth || undefined}
+                        data-mandatory-rest={cycleMetric?.mandatoryRest || undefined}
+                        data-week-impossible={cycleMetric?.weekImpossible || undefined}
+                        data-rest-ordinal={cycleMetric?.restOrdinal || undefined}
+                        title={[
+                          slot.isAdjacentMonth ? (hasData ? 'Dia do mês vizinho (semana Seg–Dom) — não entra nos totais deste mês' : 'Dia do mês vizinho sem escala gerada — sem folga/trabalho presumido') : null,
+                          cycleMetric?.restLabel ? `${cycleMetric.restLabel} da semana Seg–Dom` : null,
+                          cycleMetric?.mandatoryRest ? '⚠ Folga obrigatória para fechar o 5x2' : null,
+                          cycleMetric?.weekImpossible ? '⚠ Semana sem fecho 5x2' : null,
+                          cycleMetric?.sunday?.tooltip,
+                        ].filter(Boolean).join(' • ') || undefined}
+                        className={`relative aspect-square rounded-xl flex flex-col items-center justify-center text-[11px] font-black transition-all border-2 ${bgClass} ${borderClass} ${cycleMetric?.mandatoryRest ? 'mandatory-rest-cell' : ''} ${cycleMetric?.weekImpossible ? 'week-impossible-cell' : ''} ${slot.isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''}`}
                       >
-                        <span>{d}</span>
+                        <span>{slot.isAdjacentMonth ? formatDayMonth(slot.num, slot.month) : d}</span>
+                        {cycleMetric?.restOrdinal ? (
+                          <span className="text-[10px] opacity-90 leading-none mt-0.5">{cycleMetric.restOrdinal}ª FOLGA</span>
+                        ) : shift === 'F' ? (
+                          <span className="text-[11px] opacity-80 leading-none mt-0.5">FOLGA</span>
+                        ) : null}
+                        {isWorking && cycleMetric && cycleMetric.cycleLimit === 5 && (
+                          <span className="text-[9px] opacity-80 leading-none mt-0.5">{cycleMetric.cycleCounter}/{cycleMetric.cycleLimit}</span>
+                        )}
+                        {(cycleMetric?.mandatoryRest || cycleMetric?.weekImpossible) && (
+                          <span
+                            className={`absolute -top-1 -right-1 px-1 rounded-full text-[9px] font-black text-white ${cycleMetric.mandatoryRest ? 'bg-amber-500 animate-pulse' : 'bg-rose-600'}`}
+                            role="status"
+                            aria-label={cycleMetric.mandatoryRest ? 'Folga obrigatória para fechar o 5x2' : 'Semana sem fecho 5x2'}
+                          >
+                            ⚠
+                          </span>
+                        )}
+                        {slot.isSunday && cycleMetric?.sunday && (
+                          <span className="text-[9px] opacity-90 leading-none mt-0.5">{cycleMetric.sunday.badgeText}</span>
+                        )}
+                        {shift === '—' && <span className="text-[11px] opacity-80 leading-none mt-0.5">SEM DADOS</span>}
                         {shift !== 'T' && shift !== 'F' && <span className="text-[11px] opacity-70 leading-none mt-0.5">{
                           (shift === 'FE' && employee.vacationStart && employee.vacationEnd) ? (() => {
-                            const fullDate = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                            const fullDate = slot.dateStr;
                             if (fullDate >= employee.vacationStart && fullDate <= employee.vacationEnd) {
                                const s = new Date(employee.vacationStart + 'T00:00:00').getTime();
                                const e = new Date(employee.vacationEnd + 'T00:00:00').getTime();
@@ -317,7 +357,7 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                             }
                             return 'FE';
                           })() : (shift === 'AT') ? (() => {
-                            const fullDate = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                            const fullDate = slot.dateStr;
                             const atRec = getAtestadoOnDate(employee, fullDate);
                             if (atRec) {
                               const s = new Date(atRec.start + 'T00:00:00').getTime();
@@ -328,7 +368,7 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                               return `AT ${cur}/${total}`;
                             }
                             return 'AT';
-                          })() : (shift.startsWith('FF') ? 'FF' : shift)
+                          })() : (typeof shift === 'string' && shift.startsWith('FF') ? 'FF' : shift)
                         }</span>}
                       </div>
                     );

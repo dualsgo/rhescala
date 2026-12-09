@@ -488,7 +488,7 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Máx. Dom. Seguidos</label>
+                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1" title="Vale antes de 14/12/2026. Na nova jornada Seg–Dom/5x2 o revezamento é 1x1 (máx. 1 domingo seguido).">Máx. Dom. Seguidos (antes do 1x1)</label>
                   <input
                     type="number"
                     min={1}

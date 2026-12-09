@@ -211,8 +211,8 @@ export const MobileFilterDrawer: React.FC<MobileFilterDrawerProps> = ({
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { id: 'all', label: 'Todos (1/6 e 1D)', icon: 'visibility' },
-                  { id: 'alerts', label: 'Alertas (6/6 e 3D)', icon: 'warning' },
+                  { id: 'all', label: 'Todos (x/5, 1ª/2ª e 1x1)', icon: 'visibility' },
+                  { id: 'alerts', label: 'Alertas (⚠ e 1x1!)', icon: 'warning' },
                   { id: 'off', label: 'Mínimo (Apenas violações)', icon: 'visibility_off' },
                 ].map(b => (
                   <button

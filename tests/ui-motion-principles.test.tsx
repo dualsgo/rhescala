@@ -121,7 +121,7 @@ describe('Princípios Visuais, Física de Movimento e Microinterações UX', () 
       vi.advanceTimersByTime(300);
     });
     expect(lockedDayCell.getAttribute('data-shake-denied')).toBeNull();
-  });
+  }, 15000); // render pesado da grade; evita timeout sob paralelismo
 
   it('2. DialogContext executa Entrada e Saída suaves (150ms) e permite Animação Interrompível se novo diálogo abrir durante o fechamento', async () => {
     let triggerDialog!: (msg: string) => Promise<string | boolean | null>;

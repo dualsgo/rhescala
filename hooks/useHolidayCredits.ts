@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Employee, Holiday } from '../types';
 import { getNationalHolidays, isEmployeeHiddenInMonth } from '../constants';
+import { holidayWorkGeneratesCredit } from '../src/engine/config/schedule-constants';
 import { isWorkingShift } from './useScheduleEngine';
 import { isEmployeeOnAtestado } from '../src/utils/atestado';
 
@@ -97,7 +98,10 @@ export function useHolidayCredits(
 
           // REGRA PRINCIPAL: Só gera crédito de feriado se o mês estiver oficializado
           // e o colaborador NÃO tiver nenhum tipo de folga no feriado (estiver escalado para trabalhar).
-          if (isMonthOfficialized && holiday && isWorkingShift(shift)) {
+          // Corte 16/12/2026: feriado trabalhado a partir dessa data NÃO gera
+          // crédito FF novo; créditos anteriores continuam compensáveis
+          // (inclusive com FF depois do corte).
+          if (isMonthOfficialized && holiday && isWorkingShift(shift) && holidayWorkGeneratesCredit(dateStr)) {
             if (dateStr.endsWith('-05-01')) {
               // 1º de Maio: CLT concede 2 folgas compensatórias
               workedHolidays.push({ id: dateStr, date: dateStr, name: `${holiday.name} (Folga 1)` });

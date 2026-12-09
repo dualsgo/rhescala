@@ -22,8 +22,84 @@ export function getEffectiveJornadaOnDate(
   return emp?.jornada === '5x2' ? '5x2' : '6x1';
 }
 
+/**
+ * Novas regras informadas pelo Maycon, vigentes a partir de 16/12/2026:
+ * 1) feriado trabalhado NÃO gera mais crédito de folga (FF) — créditos de
+ *    feriados trabalhados antes do corte continuam existindo/compensáveis;
+ * 2) jornada de dia útil passa de 7h20 + 1h de almoço para 8h24 + 1h.
+ *    Âncoras confirmadas pelo Maycon: almoço de 1h, abertura entrando
+ *    às 10h00 e fechamento saindo às 22h00 (8h24 + 1h = 9h24):
+ *      Abertura:   10h00 às 19h24
+ *      Fechamento: 12h36 às 22h00
+ * Domingo mantém a jornada atual (sem resposta separada do Maycon);
+ * feriado e aprendiz também mantêm as regras atuais.
+ * Observação: a jornada 5x2 (FIVE_BY_TWO_EFFECTIVE_DATE) continua valendo
+ * de 14/12/2026 (segunda-feira); o corte de FF/jornada é 16/12/2026.
+ */
+export const HOLIDAY_CREDIT_CUTOFF_DATE = '2026-12-16';
+
+/**
+ * Revezamento de domingos 1x1 (trabalha um domingo, folga o próximo),
+ * vigente junto com a nova jornada Seg–Dom/5x2. Antes dela vale o
+ * teto configurado (padrão 2x1: no máximo 2 domingos seguidos).
+ */
+export const SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE = FIVE_BY_TWO_EFFECTIVE_DATE;
+
+export function maxConsecutiveSundaysOnDate(dateStr: string, configuredMax: number = 2): number {
+  if (dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) return 1;
+  return Math.max(1, configuredMax || 2);
+}
+export const NEW_JORNADA_EFFECTIVE_DATE = '2026-12-16';
+
+export const WEEKDAY_SHIFT_7H20 = {
+  ABERTURA: '10h às 18h20',
+  INTERMEDIARIO: '12h às 20h20',
+  FECHAMENTO: '13h40 às 22h',
+} as const;
+
+export const WEEKDAY_SHIFT_8H24 = {
+  ABERTURA: '10h às 19h24',
+  FECHAMENTO: '12h36 às 22h',
+} as const;
+
+/** Feriado trabalhado só gera crédito FF se for anterior a 16/12/2026. */
+export function holidayWorkGeneratesCredit(dateStr: string): boolean {
+  return dateStr < HOLIDAY_CREDIT_CUTOFF_DATE;
+}
+
+/**
+ * Converte o horário base (workPeriod) de dia útil para o regime da data:
+ * antes de 16/12/2026 abertura/fechamento 7h20; a partir dela, 8h24.
+ * O workPeriod identifica o turno (abertura/fechamento) nos dois regimes.
+ * Horários fora do padrão abertura/fechamento (ex.: intermediário
+ * 12h às 20h20) são mantidos como estão — decisão a confirmar.
+ */
+export function mapWorkPeriodForDate(workPeriod: string, dateStr?: string): string {
+  if (!dateStr || !workPeriod) return workPeriod;
+  // Aceita variantes legadas com ':' e minutos zerados (13:40 às 22:00).
+  const canon = workPeriod.replace(/(\d):(\d)/g, '$1h$2').replace(/h00\b/g, 'h');
+  const isAbertura = canon === WEEKDAY_SHIFT_7H20.ABERTURA || canon === WEEKDAY_SHIFT_8H24.ABERTURA;
+  const isFechamento = canon === WEEKDAY_SHIFT_7H20.FECHAMENTO || canon === WEEKDAY_SHIFT_8H24.FECHAMENTO;
+  if (dateStr >= NEW_JORNADA_EFFECTIVE_DATE) {
+    if (isAbertura) return WEEKDAY_SHIFT_8H24.ABERTURA;
+    if (isFechamento) return WEEKDAY_SHIFT_8H24.FECHAMENTO;
+    return workPeriod;
+  }
+  if (isAbertura) return WEEKDAY_SHIFT_7H20.ABERTURA;
+  if (isFechamento) return WEEKDAY_SHIFT_7H20.FECHAMENTO;
+  return workPeriod;
+}
+
+/** Horários de dia útil ofertados para uma data (regime 7h20 ou 8h24). */
+export function getWeekdayShiftOptionsForDate(dateStr?: string): string[] {
+  if (dateStr && dateStr >= NEW_JORNADA_EFFECTIVE_DATE) {
+    return [WEEKDAY_SHIFT_8H24.ABERTURA, WEEKDAY_SHIFT_7H20.INTERMEDIARIO, WEEKDAY_SHIFT_8H24.FECHAMENTO];
+  }
+  return [WEEKDAY_SHIFT_7H20.ABERTURA, WEEKDAY_SHIFT_7H20.INTERMEDIARIO, WEEKDAY_SHIFT_7H20.FECHAMENTO];
+}
+
 export const SHIFT_HOURS = {
-  WEEKDAY: ['10h às 18h20', '12h às 20h20', '13h40 às 22h'],
+  WEEKDAY: ['10h às 18h20', '12h às 20h20', '13h40 às 22h', '10h às 19h24', '12h36 às 22h'],
   SUNDAY:  ['12h às 20h', '13h às 21h'],
   HOLIDAY: ['12h às 18h', '13h às 19h', '14h às 20h', '15h às 21h'],
   APPRENTICE: ['10h às 16h15'],
@@ -59,6 +135,9 @@ export const SMART_ALLOCATOR_WEIGHTS = {
   CAIXA_MISSING_PENALTY: 400,
   EQUITY_PENALTY: 50,
   TARGET_GAP_PENALTY: 120,
+  // Dobradinha (2 folgas consecutivas): preferência abaixo de piso de
+  // cobertura, pico, caixa e preferência de folga — nunca fura cobertura.
+  DOBRADINHA_BONUS: 240,
 } as const;
 
 export const DEFAULT_JORNADA_SETTINGS: JornadaSettings = {
@@ -158,7 +237,7 @@ export function normalizeProtectedDaysConfig(val: unknown): Record<number, numbe
 /**
  * Mapeia o horário padrão do colaborador para o horário equivalente de domingo ou feriado.
  */
-export function getDefaultHourForDay(emp: Employee, isHoliday: boolean, isSunday: boolean): string {
+export function getDefaultHourForDay(emp: Employee, isHoliday: boolean, isSunday: boolean, dateStr?: string): string {
   if (!emp) return SHIFT_HOURS.WEEKDAY[0];
   if (emp.isYoungApprentice) return SHIFT_HOURS.APPRENTICE[0];
   
@@ -166,17 +245,20 @@ export function getDefaultHourForDay(emp: Employee, isHoliday: boolean, isSunday
   
   if (isHoliday) {
     if (wp.startsWith('10h')) return '12h às 18h';
+    // Fechamento 8h24 (12h36) equivale ao fechamento antigo no feriado.
+    if (wp === WEEKDAY_SHIFT_8H24.FECHAMENTO || wp.startsWith('13h')) return '15h às 21h';
     if (wp.startsWith('12h')) return '13h às 19h';
-    if (wp.startsWith('13h')) return '15h às 21h';
     return SHIFT_HOURS.HOLIDAY[0];
   }
-  
+
   if (isSunday) {
+    // Domingo mantém a jornada atual; só o turno base identifica o lado.
+    if (wp === WEEKDAY_SHIFT_8H24.FECHAMENTO) return '13h às 21h';
     if (wp.startsWith('10h') || wp.startsWith('12h')) return '12h às 20h';
     return '13h às 21h';
   }
-  
-  return wp || SHIFT_HOURS.WEEKDAY[0];
+
+  return mapWorkPeriodForDate(wp || SHIFT_HOURS.WEEKDAY[0], dateStr);
 }
 
 /**

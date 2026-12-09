@@ -1,0 +1,693 @@
+import { Employee, Holiday, ShiftType } from '../../../types';
+import {
+  FIVE_BY_TWO_EFFECTIVE_DATE,
+  getEffectiveJornadaOnDate,
+  isEmployeeActiveInMonth,
+  maxConsecutiveSundaysOnDate,
+  SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE,
+} from '../config/schedule-constants';
+import { getMondayWeekSlotsForMonth } from '../config/monday-weeks';
+import { isWorkingShift, resolveEffectiveShift } from '../shifts/shift-predicates';
+
+/**
+ * Inteligência de leitura/sugestão da escala (PR #2, itens A/B/C).
+ *
+ * Fonte única para três perguntas que antes cada tela respondia de um
+ * jeito — ou não respondia:
+ *
+ * A) Em que ponto do ciclo 5x2 o colaborador está? A folga é a 1ª ou
+ *    a 2ª da semana Seg–Dom? O contador x/5 NÃO reinicia na 1ª folga
+ *    (pausa e continua no próximo dia trabalhado) e atravessa a
+ *    virada de semana quando o ciclo anterior não completou — é o
+ *    que faz 14/12/2026 mostrar 6/5 na transição 6x1 -> 5x2 em vez
+ *    de zerar escondendo o excesso. Quando os dias que restam na
+ *    semana são exatamente os necessários para completar as folgas
+ *    que faltam, o dia ainda escalado como trabalho é folga
+ *    OBRIGATÓRIA (alerta piscando na célula, só sinalização).
+ * B) Que correção concreta vale sugerir ao gestor? Folga a mais
+ *    (ex.: Barbosa com 3 folgas onde o 5x2 pede 2 -> retirar uma),
+ *    folga faltando, domingo quebrando o revezamento e dia abaixo
+ *    do mínimo resolvível com uma folga removível. Sugestão nunca
+ *    é aplicada sozinha: o gestor aprova/descarta.
+ * C) O domingo respeita o revezamento 1x1 (trabalha um, folga o
+ *    próximo), vigente junto com a nova jornada Seg–Dom/5x2?
+ *
+ * Status que contam como folga da jornada (marcadas 1ª/2ª):
+ * F, FF* e DO — e LF somente quando a configuração da loja
+ * `lfCountsAsRest` estiver ligada (padrão: NÃO conta; LF é loja
+ * fechada, não substitui a folga semanal). FE/AT/C/N/A são
+ * ausências legais: não recebem marcador de folga, não contam
+ * como trabalho e zeram a sequência consecutiva (regra anterior),
+ * mas também não completam as 2 folgas do 5x2 por si sós na
+ * leitura do marcador — quem avalia conformidade com afastamento
+ * continua sendo `evaluateEmployeeFiveByTwoWindow`.
+ */
+
+export { SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE, maxConsecutiveSundaysOnDate };
+
+export function isJornadaRestShift(
+  shift: string | undefined | null,
+  lfCountsAsRest: boolean = false
+): boolean {
+  if (!shift) return false;
+  if (shift === 'F' || shift === 'DO') return true;
+  if (shift.startsWith('FF')) return true;
+  if (shift === 'LF') return lfCountsAsRest;
+  return false;
+}
+
+export function isLegalAwayShift(shift: string | undefined | null): boolean {
+  return shift === 'FE' || shift === 'AT' || shift === 'C' || shift === 'N/A';
+}
+
+export interface CycleDayInput {
+  dateStr: string;
+  shift: string;
+  /** false = dia do mês vizinho sem escala gerada (não presumir nada). */
+  hasData?: boolean;
+  jornada?: '6x1' | '5x2';
+}
+
+export interface CycleDayMetric {
+  dateStr: string;
+  /** Dias consecutivos de trabalho (sequência legal; zera em qualquer descanso/ausência). */
+  consecutiveStreak: number;
+  /**
+   * Contador do ciclo exibido como x/5 (5x2) ou x/6 (6x1). No 5x2
+   * pausa na 1ª folga e continua depois dela; atravessa a virada de
+   * semana se o ciclo anterior não completou as 2 folgas.
+   */
+  cycleCounter: number;
+  cycleLimit: number;
+  /** 1 = 1ª folga da semana, 2 = 2ª, 3+ = folga excedente; null se não é folga da jornada. */
+  restOrdinal: number | null;
+  restLabel: string | null;
+  restsInWeek: number;
+  requiredRests: number;
+  /** Este dia, ainda como trabalho, precisa virar folga para fechar o 5x2 (ainda corrigível). */
+  mandatoryRest: boolean;
+  /** A semana já não fecha mais o 5x2 mesmo convertendo todos os dias restantes. */
+  weekImpossible: boolean;
+  missingRestsInWeek: number;
+  sunday: SundayMetric | null;
+}
+
+export interface SundayMetric {
+  /** '1x1' na nova jornada, '2x1' antes dela. */
+  regime: '1x1' | '2x1';
+  worked: boolean;
+  /** null = domingo anterior sem dados (estado neutro, sem inventar quebra). */
+  prevSundayWorked: boolean | null;
+  /** O que este domingo deveria ser pelo revezamento; null se indeterminado. */
+  expected: 'work' | 'rest' | null;
+  /** Quebra o revezamento vigente (ex.: 2º domingo seguido trabalhado no 1x1). */
+  breaksRotation: boolean;
+  consecutiveSundaysWorked: number;
+  badgeText: string;
+  tooltip: string;
+}
+
+function mondayOf(dateStr: string): string {
+  const d = new Date(`${dateStr}T12:00:00`);
+  const offset = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - offset);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function requiredRestsFor(jornada: '6x1' | '5x2'): number {
+  return jornada === '5x2' ? 2 : 1;
+}
+
+/**
+ * Calcula as métricas de ciclo/folga/domingo de uma linha do tempo
+ * contínua de dias (idealmente começando num mês anterior completo,
+ * para o carryover da virada ser exato). Dias sem dados
+ * (`hasData: false`) são neutros: não contam trabalho nem folga e
+ * não zeram contadores.
+ */
+export function computeCycleMetrics(
+  days: readonly CycleDayInput[],
+  options: {
+    lfCountsAsRest?: boolean;
+    initialConsecutiveStreak?: number;
+    initialCycleCounter?: number;
+    /** Domingo imediatamente anterior ao primeiro dia da linha, se conhecido. */
+    prevSundayWorked?: boolean | null;
+    configuredMaxConsecutiveSundays?: number;
+  } = {}
+): CycleDayMetric[] {
+  const lfCountsAsRest = Boolean(options.lfCountsAsRest);
+
+  // Pré-passe por semana Seg–Dom: folgas da jornada já escaladas e
+  // dias de trabalho ainda convertíveis, para o alerta obrigatório.
+  interface WeekInfo {
+    rests: number;
+    workDays: number;
+    required: number;
+    jornada: '6x1' | '5x2';
+  }
+  const weeks = new Map<string, WeekInfo>();
+  for (const day of days) {
+    const key = mondayOf(day.dateStr);
+    const jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
+    let info = weeks.get(key);
+    if (!info) {
+      info = { rests: 0, workDays: 0, required: requiredRestsFor(jornada), jornada };
+      weeks.set(key, info);
+    }
+    // A semana da transição (14/12) é 5x2 mesmo contendo dias 6x1 na
+    // leitura de quem veio do regime anterior? Não: cada semana usa a
+    // jornada do seu domingo (fechamento da semana). Corrigido abaixo.
+    if (day.hasData === false) continue;
+    if (isJornadaRestShift(day.shift, lfCountsAsRest)) info.rests++;
+    else if (isWorkingShift(day.shift)) info.workDays++;
+  }
+  // Jornada da semana = jornada do domingo que a fecha (semana da
+  // transição 07–13/12 fecha em 6x1; 14–20/12 fecha em 5x2).
+  for (const day of days) {
+    const key = mondayOf(day.dateStr);
+    const info = weeks.get(key)!;
+    const dow = new Date(`${day.dateStr}T12:00:00`).getDay();
+    if (dow === 0) {
+      info.jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
+      info.required = requiredRestsFor(info.jornada);
+    }
+  }
+
+  const metrics: CycleDayMetric[] = [];
+  let consecutive = Math.max(0, options.initialConsecutiveStreak ?? 0);
+  let cycle = Math.max(0, options.initialCycleCounter ?? consecutive);
+  let currentWeekKey: string | null = null;
+  let restsSeenInWeek = 0;
+  let prevSundayWorked: boolean | null = options.prevSundayWorked ?? null;
+  let consecutiveSundays = prevSundayWorked ? 1 : 0;
+
+  for (let i = 0; i < days.length; i++) {
+    const day = days[i];
+    const weekKey = mondayOf(day.dateStr);
+    const week = weeks.get(weekKey)!;
+    const jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
+    const cycleLimit = jornada === '5x2' ? 5 : 6;
+
+    if (weekKey !== currentWeekKey) {
+      if (currentWeekKey !== null) {
+        const prevWeek = weeks.get(currentWeekKey)!;
+        // Virada de semana: só zera o contador do ciclo se a semana
+        // anterior completou as folgas da jornada dela. Se não
+        // completou (ou veio do 6x1 para o 5x2), o contador atravessa
+        // a virada — 14/12/2026 mostra 6/5, não 1/5.
+        if (prevWeek.jornada === '5x2' && prevWeek.rests >= prevWeek.required) {
+          cycle = 0;
+        } else if (prevWeek.jornada === '6x1' && week.jornada === '6x1' && prevWeek.rests >= 1) {
+          cycle = 0;
+        }
+      }
+      currentWeekKey = weekKey;
+      restsSeenInWeek = 0;
+    }
+
+    const hasData = day.hasData !== false;
+    const working = hasData && isWorkingShift(day.shift);
+    const jornadaRest = hasData && isJornadaRestShift(day.shift, lfCountsAsRest);
+    const legalAway = hasData && isLegalAwayShift(day.shift);
+    const storeClosed = hasData && day.shift === 'LF' && !lfCountsAsRest;
+
+    let restOrdinal: number | null = null;
+    if (jornadaRest) {
+      restsSeenInWeek++;
+      restOrdinal = restsSeenInWeek;
+    }
+
+    if (working) {
+      consecutive++;
+      cycle++;
+    } else if (hasData) {
+      consecutive = 0;
+      if (legalAway) {
+        // Ausência legal zera a sequência e o ciclo (regra anterior:
+        // AT/C não contam como trabalho nem como folga do 5x2).
+        cycle = 0;
+      }
+      // Folga da jornada e LF apenas PAUSAM o contador do ciclo:
+      // na 1ª folga ele não reinicia (pedido do Maycon); o reset
+      // acontece na virada de semana com a jornada completa.
+    }
+
+    // Alerta de folga obrigatória / semana impossível (só 5x2).
+    let mandatoryRest = false;
+    let weekImpossible = false;
+    const missingRestsInWeek = Math.max(0, week.required - week.rests);
+    if (week.jornada === '5x2' && missingRestsInWeek > 0) {
+      // Dias de trabalho convertíveis de hoje até domingo.
+      let remainingConvertible = 0;
+      for (let j = i; j < days.length && mondayOf(days[j].dateStr) === weekKey; j++) {
+        if (days[j].hasData !== false && isWorkingShift(days[j].shift)) remainingConvertible++;
+      }
+      if (missingRestsInWeek > remainingConvertible) {
+        weekImpossible = working;
+      } else if (working && missingRestsInWeek === remainingConvertible) {
+        mandatoryRest = true;
+      }
+    }
+
+    // Domingo / revezamento.
+    let sunday: SundayMetric | null = null;
+    const dow = new Date(`${day.dateStr}T12:00:00`).getDay();
+    if (dow === 0 && hasData && day.shift !== 'N/A') {
+      const regime: '1x1' | '2x1' =
+        day.dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE ? '1x1' : '2x1';
+      const maxSundays = maxConsecutiveSundaysOnDate(
+        day.dateStr,
+        options.configuredMaxConsecutiveSundays ?? 2
+      );
+      if (working) consecutiveSundays++;
+      else consecutiveSundays = 0;
+
+      const expected: SundayMetric['expected'] =
+        prevSundayWorked === null
+          ? null
+          : regime === '1x1'
+            ? prevSundayWorked
+              ? 'rest'
+              : 'work'
+            : consecutiveSundays > maxSundays
+              ? 'rest'
+              : null;
+      const breaksRotation = working && consecutiveSundays > maxSundays;
+
+      const prevLabel =
+        prevSundayWorked === null
+          ? 'domingo anterior sem dados'
+          : prevSundayWorked
+            ? 'trabalhou o domingo anterior'
+            : 'folgou o domingo anterior';
+      let badgeText: string;
+      let tooltip: string;
+      if (regime === '1x1') {
+        if (breaksRotation) {
+          badgeText = '1x1!';
+          tooltip = `Quebra o revezamento 1x1: ${prevLabel} e está escalado de novo neste domingo — este deveria ser de folga.`;
+        } else if (working && prevSundayWorked === null) {
+          badgeText = '1x1?';
+          tooltip = 'Domingo de trabalho; sem dados do domingo anterior para conferir o revezamento 1x1. O próximo domingo deve ser folga.';
+        } else if (working) {
+          badgeText = '1x1';
+          tooltip = `Domingo de trabalho no revezamento 1x1 (${prevLabel}); o próximo domingo deve ser folga.`;
+        } else if (prevSundayWorked) {
+          badgeText = '1x1✓';
+          tooltip = `Folga de domingo cumprida no revezamento 1x1 (${prevLabel}).`;
+        } else if (prevSundayWorked === false) {
+          badgeText = '1x1○';
+          tooltip = `Folga de domingo fora da alternância 1x1 (${prevLabel}) — disponível para troca/cobertura se a loja precisar.`;
+        } else {
+          badgeText = '1x1?';
+          tooltip = 'Domingo de folga; sem dados do domingo anterior para conferir o revezamento 1x1.';
+        }
+      } else {
+        if (breaksRotation) {
+          badgeText = `${consecutiveSundays}D`;
+          tooltip = `${consecutiveSundays}º domingo seguido trabalhado: acima do limite de ${maxSundays} do regime 2x1.`;
+        } else if (working) {
+          badgeText = `${consecutiveSundays}D`;
+          tooltip = `${consecutiveSundays}º domingo seguido trabalhado (limite ${maxSundays} no regime 2x1; ${prevLabel}).`;
+        } else {
+          badgeText = `${Math.max(1, (prevSundayWorked ? 1 : 0) + 1)}D✓`;
+          tooltip = `Folga de domingo (${prevLabel}).`;
+        }
+      }
+
+      sunday = {
+        regime,
+        worked: working,
+        prevSundayWorked,
+        expected,
+        breaksRotation,
+        consecutiveSundaysWorked: consecutiveSundays,
+        badgeText,
+        tooltip,
+      };
+      prevSundayWorked = working;
+    } else if (dow === 0 && !hasData) {
+      // Domingo do mês vizinho sem escala: alternância indeterminada.
+      prevSundayWorked = null;
+      consecutiveSundays = 0;
+    }
+
+    metrics.push({
+      dateStr: day.dateStr,
+      consecutiveStreak: consecutive,
+      cycleCounter: cycle,
+      cycleLimit,
+      restOrdinal,
+      restLabel:
+        restOrdinal === null
+          ? null
+          : restOrdinal === 1
+            ? '1ª folga'
+            : restOrdinal === 2
+              ? '2ª folga'
+              : `${restOrdinal}ª folga (extra)`,
+      restsInWeek: week.rests,
+      requiredRests: week.required,
+      mandatoryRest,
+      weekImpossible,
+      missingRestsInWeek,
+      sunday,
+    });
+    void storeClosed;
+  }
+
+  return metrics;
+}
+
+/**
+ * Linha do tempo de um colaborador cobrindo o mês anterior inteiro +
+ * semanas Seg–Dom do mês exibido (com mês vizinho), para métricas de
+ * ciclo/domingo exatas na virada. Retorna mapa dateStr -> métrica.
+ */
+export function getEmployeeCycleMetrics(
+  emp: Employee,
+  year: number,
+  month: number,
+  customHolidays: Holiday[] = [],
+  lfCountsAsRest: boolean = false
+): Map<string, CycleDayMetric> {
+  const prev = new Date(year, month - 1, 1);
+  const prevYear = prev.getFullYear();
+  const prevMonth = prev.getMonth();
+  const prevDays = new Date(prevYear, prevMonth + 1, 0).getDate();
+  const prevKey = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
+
+  const inputs: CycleDayInput[] = [];
+  const seen = new Set<string>();
+  const push = (dateStr: string, monthKey: string, dayIdx: number, hasData: boolean) => {
+    if (seen.has(dateStr)) return;
+    seen.add(dateStr);
+    inputs.push({
+      dateStr,
+      shift: hasData ? resolveEffectiveShift(emp, dateStr, monthKey, dayIdx) : '—',
+      hasData,
+      jornada: getEffectiveJornadaOnDate(emp, dateStr),
+    });
+  };
+
+  for (let d = 0; d < prevDays; d++) {
+    const dateStr = `${prevKey}-${String(d + 1).padStart(2, '0')}`;
+    push(dateStr, prevKey, d, Boolean(emp.shifts?.[prevKey]));
+  }
+  for (const slot of getMondayWeekSlotsForMonth(year, month, customHolidays)) {
+    push(slot.dateStr, slot.monthKey, slot.dayIdx, !slot.isAdjacentMonth || Boolean(emp.shifts?.[slot.monthKey]));
+  }
+
+  const metrics = computeCycleMetrics(inputs, { lfCountsAsRest });
+  return new Map(metrics.map(m => [m.dateStr, m]));
+}
+
+// ─── Motor de sugestões ───────────────────────────────────────────────────────
+
+export type SuggestionKind =
+  | 'remove_extra_rest'
+  | 'add_missing_rest'
+  | 'fix_sunday_rotation'
+  | 'cover_understaffed_day';
+
+export interface ScheduleSuggestion {
+  id: string;
+  kind: SuggestionKind;
+  empId: string;
+  empName: string;
+  dateStr: string;
+  dayIdx: number;
+  monthKey: string;
+  fromShift: string;
+  toShift: ShiftType;
+  title: string;
+  reason: string;
+  /** Maior = mais importante. */
+  priority: number;
+  beforeLabel: string;
+  afterLabel: string;
+}
+
+export interface SuggestionOptions {
+  lfCountsAsRest?: boolean;
+  customHolidays?: Holiday[];
+  /** Mínimo de pessoas trabalhando por dia para não deixar a equipe pequena. */
+  minWorkersPerDay?: number;
+  /** Mínimo de domingos (padrão das configurações: 5; auditoria usa 6). */
+  minSundayWorkers?: number;
+}
+
+function shiftLabel(shift: string): string {
+  if (isWorkingShift(shift)) return 'Trabalho';
+  if (shift === 'F') return 'Folga';
+  if (shift.startsWith('FF')) return 'Folga feriado';
+  if (shift === 'LF') return 'Loja fechada';
+  if (shift === 'DO') return 'Day off';
+  return shift;
+}
+
+function isCaixa(emp: Employee): boolean {
+  return emp.primaryRole === 'Caixa' || emp.secondaryRole === 'Caixa' || emp.cargo === 'Caixa' || emp.role === 'Caixa';
+}
+
+/**
+ * Gera sugestões concretas para o mês exibido. Nunca aplica nada:
+ * cada sugestão é uma troca de um dia (folga <-> trabalho) que o
+ * gestor aprova ou descarta. Nenhuma sugestão pode quebrar CLT
+ * (sequência > 6, domingo acima do teto do regime), furar o piso
+ * de cobertura do dia nem deixar a semana 5x2 abaixo de 2 folgas.
+ */
+export function buildScheduleSuggestions(
+  employees: readonly Employee[],
+  year: number,
+  month: number,
+  options: SuggestionOptions = {}
+): ScheduleSuggestion[] {
+  const lfCountsAsRest = Boolean(options.lfCountsAsRest);
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const active = employees.filter(
+    e => e.status === 'active' && !e.isYoungApprentice && isEmployeeActiveInMonth(e, year, month)
+  );
+  if (active.length === 0) return [];
+
+  const minWorkers = options.minWorkersPerDay ?? Math.max(1, Math.ceil(active.length * 0.7));
+  const minSundayWorkers = options.minSundayWorkers ?? 5;
+
+  const dateOf = (dayIdx: number) => `${monthKey}-${String(dayIdx + 1).padStart(2, '0')}`;
+  const shiftOf = (emp: Employee, dayIdx: number) =>
+    resolveEffectiveShift(emp, dateOf(dayIdx), monthKey, dayIdx);
+  const workersOn = (dayIdx: number, override?: { empId: string; shift: string }) =>
+    active.filter(e => {
+      const s = override && e.id === override.empId ? override.shift : shiftOf(e, dayIdx);
+      return isWorkingShift(s);
+    }).length;
+  const caixaWorkingOn = (dayIdx: number, override?: { empId: string; shift: string }) =>
+    active.filter(e => {
+      if (!isCaixa(e)) return false;
+      const s = override && e.id === override.empId ? override.shift : shiftOf(e, dayIdx);
+      return isWorkingShift(s);
+    }).length;
+
+  // Semanas Seg–Dom do mês (com vizinhos) para agrupar folgas.
+  const slots = getMondayWeekSlotsForMonth(year, month, options.customHolidays ?? []);
+  const weeks: (typeof slots)[] = [];
+  for (let i = 0; i < slots.length; i += 7) weeks.push(slots.slice(i, i + 7));
+
+  const suggestions: ScheduleSuggestion[] = [];
+  const suggestedCell = new Set<string>();
+
+  const pushSuggestion = (s: ScheduleSuggestion) => {
+    const key = `${s.empId}_${s.dateStr}`;
+    if (suggestedCell.has(key)) return;
+    suggestedCell.add(key);
+    suggestions.push(s);
+  };
+
+  for (const emp of active) {
+    const metrics = getEmployeeCycleMetrics(emp, year, month, options.customHolidays ?? [], lfCountsAsRest);
+
+    for (const week of weeks) {
+      const sundaySlot = week[6];
+      const weekJornada = getEffectiveJornadaOnDate(emp, sundaySlot.dateStr);
+      if (weekJornada !== '5x2') continue;
+
+      const inMonth = week.filter(s => !s.isAdjacentMonth);
+      if (inMonth.length === 0) continue;
+      // Semana só é avaliável se todos os dias têm dados (vizinhos inclusos).
+      const weekShifts = week.map(slot => ({
+        slot,
+        hasData: !slot.isAdjacentMonth || Boolean(emp.shifts?.[slot.monthKey]),
+        shift: resolveEffectiveShift(emp, slot.dateStr, slot.monthKey, slot.dayIdx),
+      }));
+      if (weekShifts.some(d => !d.hasData)) continue;
+      if (weekShifts.some(d => isLegalAwayShift(d.shift))) continue;
+
+      const rests = weekShifts.filter(d => isJornadaRestShift(d.shift, lfCountsAsRest));
+      const workDays = weekShifts.filter(d => isWorkingShift(d.shift));
+
+      // B1) Folga a mais: retirar uma (caso Barbosa, 3 folgas).
+      if (rests.length > 2) {
+        const candidates = rests
+          .filter(d => !d.slot.isAdjacentMonth && d.shift === 'F')
+          .map(d => {
+            const dayIdx = d.slot.dayIdx;
+            const workersAfter = workersOn(dayIdx, { empId: emp.id, shift: 'T' });
+            // Domingo retirado da folga não pode quebrar o 1x1.
+            const sundayMetric = metrics.get(d.slot.dateStr)?.sunday;
+            const breaksSunday =
+              d.slot.isSunday && sundayMetric?.prevSundayWorked === true &&
+              d.slot.dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE;
+            // Dobradinha: folga vizinha de outra folga vale preservar.
+            const idxInWeek = week.findIndex(s => s.dateStr === d.slot.dateStr);
+            const neighborRest =
+              (idxInWeek > 0 && isJornadaRestShift(weekShifts[idxInWeek - 1].shift, lfCountsAsRest)) ||
+              (idxInWeek < 6 && isJornadaRestShift(weekShifts[idxInWeek + 1].shift, lfCountsAsRest));
+            const isPreferred = Boolean(
+              emp.preferredDayOff &&
+              ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'][d.slot.dow] ===
+                emp.preferredDayOff
+            );
+            // Dia com equipe menor ganha mais com a retirada da folga.
+            const score =
+              (breaksSunday ? -1000 : 0) +
+              (neighborRest ? -120 : 0) +
+              (isPreferred ? -80 : 0) +
+              (d.slot.isSunday ? -40 : 0) -
+              workersAfter * 10;
+            return { d, score, workersAfter, neighborRest, breaksSunday };
+          })
+          .filter(c => !c.breaksSunday)
+          .sort((a, b) => b.score - a.score);
+
+        const best = candidates[0];
+        if (best) {
+          pushSuggestion({
+            id: `extra-rest-${emp.id}-${best.d.slot.dateStr}`,
+            kind: 'remove_extra_rest',
+            empId: emp.id,
+            empName: emp.name,
+            dateStr: best.d.slot.dateStr,
+            dayIdx: best.d.slot.dayIdx,
+            monthKey,
+            fromShift: best.d.shift,
+            toShift: 'T',
+            title: `Retirar a folga de ${best.d.slot.num}/${String(best.d.slot.month + 1).padStart(2, '0')} (${best.d.slot.weekday})`,
+            reason:
+              `${emp.name} tem ${rests.length} folgas na semana ${week[0].dateStr.slice(8)}/${week[0].dateStr.slice(5, 7)}–${week[6].dateStr.slice(8)}/${week[6].dateStr.slice(5, 7)} e o 5x2 pede 2. ` +
+              `Retirar esta mantém as 2 folgas da jornada${best.neighborRest ? ', mesmo desfazendo uma dobradinha por falta de alternativa melhor' : ' e preserva a dobradinha'}, ` +
+              `não quebra o revezamento de domingo e reforça um dia com ${best.workersAfter - 1} pessoa(s) trabalhando.`,
+            priority: 80,
+            beforeLabel: `${rests.length} folgas na semana`,
+            afterLabel: '2 folgas na semana (5x2)',
+          });
+        }
+        continue;
+      }
+
+      // B2) Folga faltando: sugerir o melhor dia para virar folga.
+      if (rests.length < 2) {
+        const missing = 2 - rests.length;
+        const candidates = workDays
+          .filter(d => !d.slot.isAdjacentMonth)
+          .map(d => {
+            const dayIdx = d.slot.dayIdx;
+            const workersAfter = workersOn(dayIdx, { empId: emp.id, shift: 'F' });
+            const floor = d.slot.isSunday ? minSundayWorkers : minWorkers;
+            const caixaAfter = caixaWorkingOn(dayIdx, { empId: emp.id, shift: 'F' });
+            const idxInWeek = week.findIndex(s => s.dateStr === d.slot.dateStr);
+            const neighborRest =
+              (idxInWeek > 0 && isJornadaRestShift(weekShifts[idxInWeek - 1].shift, lfCountsAsRest)) ||
+              (idxInWeek < 6 && isJornadaRestShift(weekShifts[idxInWeek + 1].shift, lfCountsAsRest));
+            const mandatory = metrics.get(d.slot.dateStr)?.mandatoryRest;
+            const score =
+              (mandatory ? 500 : 0) +
+              (neighborRest ? 120 : 0) + // dobradinha
+              workersAfter * 10;
+            return { d, score, workersAfter, floor, caixaAfter, neighborRest, mandatory };
+          })
+          .filter(c => c.workersAfter >= c.floor && (!isCaixa(emp) || c.caixaAfter >= 1 || caixaWorkingOn(c.d.slot.dayIdx) === 0))
+          .sort((a, b) => b.score - a.score);
+
+        for (const cand of candidates.slice(0, missing)) {
+          pushSuggestion({
+            id: `missing-rest-${emp.id}-${cand.d.slot.dateStr}`,
+            kind: 'add_missing_rest',
+            empId: emp.id,
+            empName: emp.name,
+            dateStr: cand.d.slot.dateStr,
+            dayIdx: cand.d.slot.dayIdx,
+            monthKey,
+            fromShift: cand.d.shift,
+            toShift: 'F',
+            title: `Dar folga em ${cand.d.slot.num}/${String(cand.d.slot.month + 1).padStart(2, '0')} (${cand.d.slot.weekday})`,
+            reason:
+              `${emp.name} tem só ${rests.length} folga(s) na semana e o 5x2 pede 2.` +
+              `${cand.mandatory ? ' Este dia é folga obrigatória para ainda fechar a jornada.' : ''}` +
+              `${cand.neighborRest ? ' Forma dobradinha com a folga vizinha.' : ''} ` +
+              `A equipe do dia fica com ${cand.workersAfter} pessoa(s), acima do mínimo de ${cand.floor}.`,
+            priority: cand.mandatory ? 100 : 90,
+            beforeLabel: `${rests.length} folga(s) na semana`,
+            afterLabel: `${rests.length + 1} folga(s) na semana`,
+          });
+        }
+      }
+    }
+
+    // B3) Domingo quebrando o revezamento 1x1 (ou teto 2x1 antigo).
+    for (let dayIdx = 0; dayIdx < daysInMonth; dayIdx++) {
+      const dateStr = dateOf(dayIdx);
+      if (new Date(`${dateStr}T12:00:00`).getDay() !== 0) continue;
+      const metric = metrics.get(dateStr)?.sunday;
+      if (!metric?.breaksRotation) continue;
+      const workersAfter = workersOn(dayIdx, { empId: emp.id, shift: 'F' });
+      if (workersAfter < minSundayWorkers) continue; // não furar cobertura do domingo
+      if (isCaixa(emp) && caixaWorkingOn(dayIdx, { empId: emp.id, shift: 'F' }) < 1) continue;
+      pushSuggestion({
+        id: `sunday-${emp.id}-${dateStr}`,
+        kind: 'fix_sunday_rotation',
+        empId: emp.id,
+        empName: emp.name,
+        dateStr,
+        dayIdx,
+        monthKey,
+        fromShift: shiftOf(emp, dayIdx),
+        toShift: 'F',
+        title: `Folga no domingo ${dayIdx + 1}/${String(month + 1).padStart(2, '0')}`,
+        reason:
+          `${metric.tooltip} Dar folga neste domingo restaura a alternância e a equipe do domingo fica com ${workersAfter} pessoa(s) (mínimo ${minSundayWorkers}).`,
+        priority: 95,
+        beforeLabel: 'Domingo trabalhado fora do revezamento',
+        afterLabel: 'Domingo de folga no revezamento',
+      });
+    }
+  }
+
+  // B4) Dia abaixo do mínimo que uma folga removível resolve.
+  for (let dayIdx = 0; dayIdx < daysInMonth; dayIdx++) {
+    const dateStr = dateOf(dayIdx);
+    const isSunday = new Date(`${dateStr}T12:00:00`).getDay() === 0;
+    const floor = isSunday ? minSundayWorkers : minWorkers;
+    const workers = workersOn(dayIdx);
+    if (workers >= floor) continue;
+    // Quem está de folga 'F' neste dia mas tem folga sobrando na semana?
+    for (const emp of active) {
+      if (shiftOf(emp, dayIdx) !== 'F') continue;
+      const existing = suggestions.find(s => s.empId === emp.id && s.dateStr === dateStr);
+      if (existing) {
+        existing.kind = 'cover_understaffed_day';
+        existing.priority = Math.max(existing.priority, 85);
+        existing.reason += ` Também resolve o dia ${dayIdx + 1}, que está abaixo do mínimo (${workers}/${floor}).`;
+        break;
+      }
+    }
+  }
+
+  return suggestions.sort((a, b) => b.priority - a.priority || a.dateStr.localeCompare(b.dateStr));
+}
+
+export { shiftLabel as suggestionShiftLabel };

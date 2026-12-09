@@ -1,11 +1,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Employee, MonthYear, ShiftType } from '../types';
+import { Employee, Holiday, MonthYear, ShiftType } from '../types';
 import { Icon } from './Icon';
 import { getPrevMonthConsecutive, getPrevMonthWorkStreak, isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
 import { getShortName, isEmployeeActiveInMonth } from '../constants';
 import { computeWorkStreaks, getEffectiveShiftsForMonth } from '../src/engine/shifts/effective-shift';
-import { getEffectiveJornadaOnDate } from '../src/engine/config/schedule-constants';
+import { getEffectiveJornadaOnDate, maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
+import { buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
+import { ScheduleSuggestionsList } from './ScheduleSuggestionsList';
 
 
 interface InconsistencyPanelProps {
@@ -15,6 +17,9 @@ interface InconsistencyPanelProps {
   onSelectDay:    (idx: number) => void;
   onApplyFix:     (empId: string, dayIdx: number, shift: ShiftType) => void;
   onApplyBulkFixes: (updates: { empId: string, dayIdx: number, newShift: ShiftType }[]) => void;
+  customHolidays?: Holiday[];
+  lfCountsAsRest?: boolean;
+  minSundayWorkers?: number;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -115,7 +120,8 @@ export function detectInconsistencies(
       });
     }
 
-    // ── Rule 2: 3+ consecutive Sundays (considering retro) ────────────────
+    // ── Rule 2: revezamento de domingos — 1x1 desde 14/12/2026 (2º
+    // domingo seguido já quebra); antes, teto configurado/padrão 2x1.
     const initialStreak = prevMonthConsecs.get(emp.id) || 0;
     let currentStreak = initialStreak;
     let streakIndices: number[] = []; 
@@ -132,11 +138,15 @@ export function detectInconsistencies(
         streakIndices = [];
       }
 
-      if (currentStreak >= 3) {
+      const maxSundays = maxConsecutiveSundaysOnDate(dateStr);
+      if (currentStreak > maxSundays) {
         const domDays = streakIndices.map(d => d + 1).join(', ');
-        const detailPrefix = initialStreak > 0 && streakIndices.length < currentStreak 
-          ? `Iniciou no mês anterior (${initialStreak} dom. anterior${initialStreak > 1 ? 'es' : ''}), totalizando ${currentStreak} domingos seguidos: ` 
+        const detailPrefix = initialStreak > 0 && streakIndices.length < currentStreak
+          ? `Iniciou no mês anterior (${initialStreak} dom. anterior${initialStreak > 1 ? 'es' : ''}), totalizando ${currentStreak} domingos seguidos: `
           : '';
+        const regimeLabel = dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE
+          ? 'quebra o revezamento 1x1 (trabalha um domingo, folga o próximo)'
+          : `acima do limite de ${maxSundays} domingos seguidos do regime 2x1`;
 
         results.push({
           id:       `${emp.id}-sun-${sunIdx}`,
@@ -144,7 +154,7 @@ export function detectInconsistencies(
           empName:  emp.name,
           type:     'consecutive_sunday',
           severity: 'error',
-          detail:   `${detailPrefix}${currentStreak} domingos seguidos trabalhados (mês atual: ${domDays || 'nenhum'})`,
+          detail:   `${detailPrefix}${currentStreak} domingos seguidos trabalhados (mês atual: ${domDays || 'nenhum'}) — ${regimeLabel}`, 
           dayIdx:   sunIdx,
           fix: {
             label:    `Dar folga no domingo dia ${sunIdx + 1}`,
@@ -194,6 +204,9 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   onSelectDay,
   onApplyFix,
   onApplyBulkFixes,
+  customHolidays = [],
+  lfCountsAsRest = false,
+  minSundayWorkers = 6,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -207,10 +220,19 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   const errors   = issues.filter(i => i.severity === 'error');
   const warnings = issues.filter(i => i.severity === 'warning');
 
-  // Auto-close panel when all issues are resolved
+  const suggestionCount = useMemo(
+    () => buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
+      customHolidays,
+      lfCountsAsRest,
+      minSundayWorkers,
+    }).length,
+    [employees, currentMY.year, currentMY.month, customHolidays, lfCountsAsRest, minSundayWorkers]
+  );
+
+  // Auto-close panel when all issues and suggestions are resolved
   useEffect(() => {
-    if (issues.length === 0 && open) setOpen(false);
-  }, [issues.length, open]);
+    if (issues.length === 0 && suggestionCount === 0 && open) setOpen(false);
+  }, [issues.length, suggestionCount, open]);
 
   const handleApplyFix = (issue: Inconsistency) => {
     if (!issue.fix) return;
@@ -272,7 +294,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   };
 
   // ── "All good" state ────────────────────────────────────────────────────
-  if (issues.length === 0) {
+  if (issues.length === 0 && suggestionCount === 0) {
     return (
       <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-extrabold">
         <Icon name="verified" className="text-sm text-emerald-500" fill />
@@ -289,7 +311,9 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
         className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-extrabold transition-all border ${
           errors.length > 0
             ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
-            : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+            : issues.length > 0
+              ? 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+              : 'bg-violet-50 border-violet-200 text-violet-700 hover:bg-violet-100'
         }`}
       >
         <Icon name="warning" className="text-sm" />
@@ -303,7 +327,12 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
             {warnings.length}
           </span>
         )}
-        <span>Inconsistências</span>
+        {suggestionCount > 0 && (
+          <span className="bg-violet-500 text-white text-[11px] font-black rounded-full min-w-[16px] h-4 px-0.5 flex items-center justify-center">
+            {suggestionCount}
+          </span>
+        )}
+        <span>{issues.length > 0 ? 'Inconsistências' : 'Sugestões'}</span>
         <Icon name={open ? 'expand_less' : 'expand_more'} className="text-sm" />
       </button>
 
@@ -329,7 +358,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                 <div>
                   <h4 className="font-extrabold text-sm text-slate-900 ">Inconsistências da Escala</h4>
                   <p className="text-[11px] text-slate-400  font-medium">
-                    Apenas o mês atual · {issues.length} problema{issues.length > 1 ? 's' : ''} encontrado{issues.length > 1 ? 's' : ''}
+                    Apenas o mês atual · {issues.length} problema{issues.length !== 1 ? 's' : ''}{suggestionCount > 0 ? ` · ${suggestionCount} ${suggestionCount > 1 ? 'sugestões' : 'sugestão'}` : ''}
                   </p>
                 </div>
               </div>
@@ -364,7 +393,16 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
               </span>
             </div>
 
-            {/* Issues list */}
+            <ScheduleSuggestionsList
+              employees={employees}
+              currentMY={currentMY}
+              customHolidays={customHolidays}
+              lfCountsAsRest={lfCountsAsRest}
+              minSundayWorkers={minSundayWorkers}
+              onApplyFix={onApplyFix}
+              onSelectDay={(idx) => { onSelectDay(idx); setOpen(false); }}
+            />
+
             {/* Issues list — purely driven by live issues array, no stale state */}
             <div className="divide-y divide-slate-100  max-h-80 overflow-y-auto custom-scrollbar">
               {issues.map((issue, idx) => {
@@ -399,7 +437,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                           </span>
                           <span className={`text-[11px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700`}>
                             {issue.type === 'consecutive_work' ? 'Quebra 6×1' :
-                             issue.type === 'consecutive_sunday' ? '3+ Dom. Seguidos' :
+                             issue.type === 'consecutive_sunday' ? 'Domingo 1x1' :
                              'Dom. Insuficiente'}
                           </span>
                         </div>
@@ -443,7 +481,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
             {/* Footer */}
             <div className="px-5 py-3 border-t border-slate-100  bg-slate-50  transition-colors">
               <p className="text-[11px] text-slate-400  font-medium">
-                * As correções aplicam folgas nos dias críticos. Revise manualmente se necessário.
+                * “Corrigir Todos” aplica só as inconsistências (respeitando o mínimo de domingo). Sugestões inteligentes são aplicadas uma a uma, com sua aprovação.
               </p>
             </div>
           </div>

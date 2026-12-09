@@ -88,7 +88,8 @@ export function resolveEffectiveShift(
  * Classifica a faixa horária informada no turno correspondente de loja:
  * - 'Abertura': entrada pela manhã (ex: 10h às 18h20, ou entrada <= 12h aos domingos)
  * - 'Intermediário': entrada no meio do dia (ex: 12h às 20h20)
- * - 'Fechamento': entrada para encerramento (ex: 13h40 às 22h, ou entrada > 12h aos domingos)
+ * - 'Fechamento': encerramento (13h40 às 22h até 15/12/2026; 12h36 às 22h
+ *   na jornada 8h24 de 16/12/2026 — identificado pela saída às 22h)
  * - 'N/A': folga ou ausência de horário
  */
 export function getShiftClassification(
@@ -112,5 +113,9 @@ export function getShiftClassification(
 
   if (startHour <= 10) return 'Abertura';
   if (startHour >= 13) return 'Fechamento';
+  // Jornada 8h24: fechamento entra 12h36 e sai 22h — sem isto cairia
+  // em Intermediário e quebraria cobertura/modulador de almoço.
+  const endMatch = hourRange.match(/às\s*(\d{1,2})[h:]/);
+  if (endMatch && parseInt(endMatch[1], 10) >= 22) return 'Fechamento';
   return 'Intermediário';
 }

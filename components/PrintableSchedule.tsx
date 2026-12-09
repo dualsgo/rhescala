@@ -7,7 +7,7 @@ import {
   isEmployeeActiveInMonth, 
   isEmployeeActiveOnDay 
 } from '../constants';
-import { FIVE_BY_TWO_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
+import { FIVE_BY_TWO_EFFECTIVE_DATE, maxConsecutiveSundaysOnDate } from '../src/engine/config/schedule-constants';
 import { getShiftClassification, isWorkingShift } from '../hooks/useScheduleEngine';
 
 interface PrintableScheduleProps {
@@ -999,7 +999,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                 let workedSundaysCount = 0;
                 let offSundaysCount = 0;
                 let consecutiveSundayStreak = 0;
-                let maxSundayStreak = 0;
+                let hasSundayViolation = false;
 
                 const sundayStatuses = sundays.map(d => {
                   const isOut = !isEmployeeActiveOnDay(emp, d.dateStr, monthKey, d.num - 1);
@@ -1009,8 +1009,9 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   if (isWorking) {
                     workedSundaysCount++;
                     consecutiveSundayStreak++;
-                    if (consecutiveSundayStreak > maxSundayStreak) {
-                      maxSundayStreak = consecutiveSundayStreak;
+                    // 1x1 na nova jornada: 2º domingo seguido já quebra.
+                    if (consecutiveSundayStreak > maxConsecutiveSundaysOnDate(d.dateStr)) {
+                      hasSundayViolation = true;
                     }
                   } else {
                     consecutiveSundayStreak = 0;
@@ -1025,7 +1026,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   };
                 });
 
-                const hasSundayViolation = maxSundayStreak >= 3;
 
                 return (
                   <tr key={emp.id} className="hover:bg-gray-50">
@@ -1115,7 +1115,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     <td className={`border border-black px-1 py-1 text-center font-black text-[8.5px] uppercase ${
                       hasSundayViolation ? 'bg-black text-white' : 'text-black'
                     }`}>
-                      {hasSundayViolation ? '3D SEGUIDOS' : '✓ CONFORME'}
+                      {hasSundayViolation ? 'QUEBRA 1x1' : '✓ CONFORME'}
                     </td>
                   </tr>
                 );
@@ -1156,10 +1156,10 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   Regras Legais de Revezamento de Domingo (CLT)
                 </h4>
                 <p className="font-bold leading-tight text-gray-800">
-                  1. Nenhum colaborador poderá trabalhar 3 domingos consecutivos sob qualquer circunstância (Art. 67 da CLT).
+                  1. Na nova jornada Seg–Dom/5x2, o revezamento de domingos é 1x1: trabalha um domingo e folga o próximo (antes de 14/12/2026 valia o teto de 2 domingos seguidos).
                 </p>
                 <p className="font-bold leading-tight text-gray-800 mt-1">
-                  2. O descanso semanal remunerado (DSR) deve coincidir com o domingo no máximo a cada 3 semanas.
+                  2. As 2 folgas da semana 5x2 são marcadas como 1ª e 2ª folga; o contador x/5 pausa na 1ª folga e continua depois dela.
                 </p>
                 <p className="font-bold leading-tight text-gray-800 mt-1">
                   3. A presença mínima de loja aos domingos foi distribuída de forma equitativa entre toda a equipe.

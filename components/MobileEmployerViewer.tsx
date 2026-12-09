@@ -12,6 +12,8 @@ import {
 import { buildHolidaySet, getShortName, isEmployeeActiveInMonth, isEmployeeActiveOnDay } from '../constants';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
 import { ScheduleSkeleton } from './ScheduleSkeleton';
+import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
+import { resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
 
 interface MobileEmployerViewerProps {
   employees: Employee[];
@@ -1135,31 +1137,28 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
             )}
           </div>
 
-          {/* MINI-GRID COMPACTO (7 COLUNAS: DOM..SÁB) */}
+          {/* MINI-GRID COMPACTO (7 COLUNAS: SEG..DOM, mês vizinho esmaecido) */}
           <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-3 shadow-sm">
             <div className="grid grid-cols-7 gap-1 text-center mb-1">
-              {WEEKDAY_SHORT_PT.map((w, idx) => (
-                <span key={w} className={`text-[11px] font-bold ${idx === 0 ? 'text-rose-500' : 'text-zinc-400'}`}>
+              {['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'].map((w, idx) => (
+                <span key={w} className={`text-[11px] font-bold ${idx === 6 ? 'text-rose-500' : 'text-zinc-400'}`}>
                   {w}
                 </span>
               ))}
             </div>
 
             <div className="grid grid-cols-7 gap-1">
-              {/* Espaços vazios no início do mês */}
-              {Array.from({ length: new Date(currentMY.year, currentMY.month, 1).getDay() }, (_, i) => (
-                <div key={`empty-${i}`} className="min-h-[44px] rounded-xl" />
-              ))}
-
-              {/* Dias do mês */}
-              {Array.from({ length: daysInMonth }, (_, i) => {
-                const date = new Date(currentMY.year, currentMY.month, i + 1);
-                const isSunday = date.getDay() === 0;
-                const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
-                const isOut = !isEmployeeActiveOnDay(currentEmp, dateStr, monthKey, i);
-                const shift = isOut ? 'N/A' : ((currentEmp.shifts[monthKey] || [])[i] || 'T');
-                const isToday = isCurrentMonth && i === todayDayIdx;
-                const isSelected = i === currentDayIdx;
+              {/* Semana Seg–Dom completa: dias do mês vizinho reais,
+                  esmaecidos, com folga visível (sem células em branco) */}
+              {getMondayWeekSlotsForMonth(currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays).map(slot => {
+                const i = slot.dayIdx;
+                const isSunday = slot.isSunday;
+                const dateStr = slot.dateStr;
+                const hasData = !slot.isAdjacentMonth || Boolean(currentEmp.shifts?.[slot.monthKey]);
+                const isOut = !hasData || !isEmployeeActiveOnDay(currentEmp, dateStr, slot.monthKey, i);
+                const shift = !hasData ? '—' : isOut ? 'N/A' : resolveEffectiveShift(currentEmp, dateStr, slot.monthKey, i);
+                const isToday = !slot.isAdjacentMonth && isCurrentMonth && i === todayDayIdx;
+                const isSelected = !slot.isAdjacentMonth && i === currentDayIdx;
                 const isWorking = isWorkingShift(shift);
                 const isVacation = shift === 'FE';
                 const isCertificate = shift === 'AT';
@@ -1177,10 +1176,12 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
 
                 return (
                   <button
-                    key={i}
+                    key={slot.dateStr}
                     type="button"
-                    onClick={() => setSelectedDayOffset(i)}
-                    className={`min-h-[44px] p-1 rounded-xl flex flex-col items-center justify-center transition-all active:scale-95 ${
+                    data-adjacent-month={slot.isAdjacentMonth || undefined}
+                    title={slot.isAdjacentMonth ? (hasData ? 'Dia do mês vizinho (semana Seg–Dom) — não entra nos totais deste mês' : 'Dia do mês vizinho sem escala gerada — sem folga/trabalho presumido') : undefined}
+                    onClick={() => { if (!slot.isAdjacentMonth) setSelectedDayOffset(i); }}
+                    className={`min-h-[44px] p-1 rounded-xl flex flex-col items-center justify-center transition-all active:scale-95 ${slot.isAdjacentMonth ? 'opacity-65 saturate-50 border border-dashed border-zinc-300 dark:border-zinc-700' : ''} ${
                       isSelected
                         ? 'bg-orange-500 text-white font-bold shadow-md ring-2 ring-orange-500'
                         : isToday
@@ -1190,8 +1191,11 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                         : 'bg-zinc-50 dark:bg-zinc-800/60 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
                     }`}
                   >
-                    <span className="text-xs font-black tabular-nums leading-none">{i + 1}</span>
-                    <span className={`w-2 h-2 rounded-full mt-1 ${isSelected ? 'bg-white' : dotColor}`} />
+                    <span className="text-xs font-black tabular-nums leading-none">{slot.isAdjacentMonth ? formatDayMonth(slot.num, slot.month) : i + 1}</span>
+                    {shift === '—'
+                      ? <span className="text-[9px] font-black uppercase mt-1">sem dados</span>
+                      : <span className={`w-2 h-2 rounded-full mt-1 ${isSelected ? 'bg-white' : dotColor}`} />}
+                    {(shift === 'F' || (typeof shift === 'string' && shift.startsWith('FF'))) && <span className="text-[9px] font-black uppercase leading-none mt-0.5">folga</span>}
                   </button>
                 );
               })}

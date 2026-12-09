@@ -237,7 +237,7 @@ export const ActionsOptionsModal: React.FC<ActionsOptionsModalProps> = ({
                     Sortear Domingos CLT
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    Revezamento com limite de 2 domingos consecutivos
+                    Revezamento 1x1: trabalha um domingo, folga o próximo
                   </span>
                 </div>
                 <Icon name="chevron_right" className="text-slate-400 group-hover:translate-x-0.5 transition-transform shrink-0 text-base" />

@@ -1,6 +1,7 @@
 import { Holiday } from '../../../types';
 import { FIVE_BY_TWO_EFFECTIVE_DATE, buildHolidaySet } from './schedule-constants';
 import { getFiveByTwoWeeksForMonth, FiveByTwoDaySlot, FiveByTwoWeekWindow } from './five-by-two-weeks';
+import { getMondayWeeksForMonth } from './monday-weeks';
 
 export type TeamPublishPeriodMode = 'full_month' | 'first_half' | 'second_half' | 'custom';
 
@@ -13,7 +14,7 @@ export interface PublishPeriodSelection {
   mode: IndividualPublishPeriodMode;
   customStartDay?: number; // 1..31
   customEndDay?: number;   // 1..31
-  weekCycleIndex?: number; // índice da semana 5x2 (ou índice de semana Dom-Sáb antes de 16/12)
+  weekCycleIndex?: number; // índice da semana 5x2 (ou da semana Seg–Dom fora do 5x2)
 }
 
 export interface ResolvedMonthRange {
@@ -95,89 +96,31 @@ export function resolveTeamPublishRange(
 }
 
 /**
- * Para meses anteriores a 16/12/2026 (onde ainda não há ciclos 5x2), gera semanas regulares Dom-Sáb
- * caso o gestor queira exportar o PNG individual de uma única semana.
+ * Fora dos ciclos 5x2, semanas de calendário Segunda -> Domingo,
+ * completas com dias do mês vizinho nas pontas (esmaecidos na UI,
+ * folgas visíveis para conferir a jornada na virada do mês).
  */
 export function getFallbackCalendarWeeksForMonth(
   year: number,
   month: number,
   customHolidays: Holiday[] = []
 ): FiveByTwoWeekWindow[] {
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const mKey = `${year}-${String(month + 1).padStart(2, '0')}`;
-  const holSet = buildHolidaySet(year, customHolidays);
-  const holNameMap = new Map<string, string>();
-  customHolidays.forEach(h => {
-    if (h.date && h.name) holNameMap.set(h.date, h.name);
-  });
-
-  const windows: FiveByTwoWeekWindow[] = [];
-  let bucket: FiveByTwoDaySlot[] = [];
-  let weekIdx = 0;
-
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dt = new Date(year, month, d);
-    const dow = dt.getDay();
-    const dStr = `${mKey}-${String(d).padStart(2, '0')}`;
-    if (dow === 0 && bucket.length > 0) {
-      const first = bucket[0];
-      const last = bucket[bucket.length - 1];
-      const mStr = String(month + 1).padStart(2, '0');
-      windows.push({
-        cycleIndex: weekIdx,
-        label: `${String(first.num).padStart(2, '0')}/${mStr}–${String(last.num).padStart(2, '0')}/${mStr}`,
-        shortLabel: `${String(first.num).padStart(2, '0')}–${String(last.num).padStart(2, '0')}/${mStr}`,
-        startDate: first.dateStr,
-        endDate: last.dateStr,
-        hasPrevMonthDays: false,
-        hasNextMonthDays: false,
-        days: bucket,
-      });
-      weekIdx++;
-      bucket = [];
-    }
-    bucket.push({
-      dateStr: dStr,
-      year,
-      month,
-      monthKey: mKey,
-      num: d,
-      dayIdx: d - 1,
-      dow,
-      weekday: WEEKDAYS_PT[dow],
-      shortMonthLabel: MONTHS_SHORT_PT[month],
-      isSunday: dow === 0,
-      isHoliday: holSet.has(dStr),
-      holidayName: holNameMap.get(dStr),
-      isFromPrevMonth: false,
-      isFromNextMonth: false,
-      isAdjacentMonth: false,
-    });
-  }
-
-  if (bucket.length > 0) {
-    const first = bucket[0];
-    const last = bucket[bucket.length - 1];
-    const mStr = String(month + 1).padStart(2, '0');
-    windows.push({
-      cycleIndex: weekIdx,
-      label: `${String(first.num).padStart(2, '0')}/${mStr}–${String(last.num).padStart(2, '0')}/${mStr}`,
-      shortLabel: `${String(first.num).padStart(2, '0')}–${String(last.num).padStart(2, '0')}/${mStr}`,
-      startDate: first.dateStr,
-      endDate: last.dateStr,
-      hasPrevMonthDays: false,
-      hasNextMonthDays: false,
-      days: bucket,
-    });
-  }
-
-  return windows;
+  return getMondayWeeksForMonth(year, month, customHolidays).map(week => ({
+    cycleIndex: week.index,
+    label: week.label,
+    shortLabel: week.shortLabel,
+    startDate: week.startDate,
+    endDate: week.endDate,
+    hasPrevMonthDays: week.hasPrevMonthDays,
+    hasNextMonthDays: week.hasNextMonthDays,
+    days: week.days,
+  }));
 }
 
 /**
  * Retorna as semanas disponíveis para o PNG individual:
- * - Se o mês tiver semanas 5x2 vigentes (a partir de 16/12/2026, Quarta a Terça), retorna-as!
- * - Caso contrário (meses anteriores a Dez/2026), retorna as semanas Dom-Sáb do mês.
+ * - Se o mês tiver semanas 5x2 vigentes (de 14/12/2026, Segunda a Domingo), retorna-as.
+ * - Caso contrário, retorna as semanas de calendário Seg–Dom do mês.
  */
 export function getIndividualPublishWeeks(
   year: number,

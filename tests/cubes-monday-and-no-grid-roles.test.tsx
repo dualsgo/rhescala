@@ -76,7 +76,7 @@ describe('Cubos (7d) sempre iniciando na Segunda-feira e Grade/Rodapé sem Funç
     expect(thsWeek1[2].textContent).toContain('1');
     expect(thsWeek1[7].textContent).toContain('DOM');
     expect(thsWeek1[7].textContent).toContain('6');
-    expect(container.textContent).toContain('Seg 30/11 a Dom 06/12');
+    expect(container.textContent).toContain('30/11 a 06/12 (Seg–Dom)');
 
     // Selecionando Quarta-feira 09/12 (selectedDayIdx = 8) -> continua começando na Segunda 07/12 até Domingo 13/12!
     act(() => {
@@ -108,7 +108,7 @@ describe('Cubos (7d) sempre iniciando na Segunda-feira e Grade/Rodapé sem Funç
     expect(thsWeek2[1].textContent).toContain('7');
     expect(thsWeek2[7].textContent).toContain('DOM');
     expect(thsWeek2[7].textContent).toContain('13');
-    expect(container.textContent).toContain('Seg 07/12 a Dom 13/12');
+    expect(container.textContent).toContain('07/12 a 13/12 (Seg–Dom)');
 
     // Selecionando Quinta-feira 31/12 (selectedDayIdx = 30) -> última semana Seg 28/12 a Dom 03/01!
     act(() => {
