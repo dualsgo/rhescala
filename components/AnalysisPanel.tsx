@@ -25,6 +25,10 @@ import {
   FiveByTwoWeekWindow,
   FiveByTwoDaySlot,
 } from '../src/engine/config/five-by-two-weeks';
+import {
+  getMondayWeeksForMonth,
+  formatDayMonth,
+} from '../src/engine/config/monday-weeks';
 
 interface AnalysisPanelProps {
   employees: Employee[];
@@ -41,13 +45,8 @@ interface AnalysisPanelProps {
   onPublishConfigChange?: (config: SchedulePublishConfig) => void;
 }
 
-const WEEKDAY_NAMES = [
-  'Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira',
-  'Quinta-feira', 'Sexta-feira', 'Sábado',
-];
-
-const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-
+// Semana de calendário Segunda -> Domingo (nova jornada): os
+// cabeçalhos de Análise usam sempre esta ordem.
 const FIVE_BY_TWO_WEEKDAY_NAMES = [
   'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira',
   'Sexta-feira', 'Sábado', 'Domingo',
@@ -126,29 +125,22 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     return getFiveByTwoWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
   }, [currentMY.year, currentMY.month, customHolidays]);
 
-  // Semanas padrão Dom-Sáb do mês (fallback para meses anteriores ao início do 5x2)
+  // Semanas de calendário Segunda -> Domingo do mês (fallback para
+  // meses anteriores ao início do 5x2 e modo Semana PNG). As pontas
+  // incluem dias do mês vizinho no rótulo (ex.: 30/11–06/12); o
+  // intervalo de dias do mês corrente segue recortado para as
+  // estatísticas não contarem dias de outro mês.
   const standardMonthWeeks = useMemo<StandardWeekOption[]>(() => {
-    const firstDow = new Date(currentMY.year, currentMY.month, 1).getDay();
-    const list: StandardWeekOption[] = [];
-    let dayCursor = 1;
-    let firstRowCapacity = 7 - firstDow;
-    let wIdx = 0;
-    while (dayCursor <= daysInMonth) {
-      const span = wIdx === 0 ? firstRowCapacity : 7;
-      const startD = dayCursor;
-      const endD = Math.min(daysInMonth, dayCursor + span - 1);
-      const mm = String(currentMY.month + 1).padStart(2, '0');
-      list.push({
-        index: wIdx,
-        startDay: startD,
-        endDay: endD,
-        label: `${String(startD).padStart(2, '0')}/${mm}–${String(endD).padStart(2, '0')}/${mm}`,
-      });
-      dayCursor = endD + 1;
-      wIdx++;
-    }
-    return list;
-  }, [currentMY.year, currentMY.month, daysInMonth]);
+    return getMondayWeeksForMonth(currentMY.year, currentMY.month, customHolidays).map(week => {
+      const inMonth = week.days.filter(d => !d.isAdjacentMonth);
+      return {
+        index: week.index,
+        startDay: inMonth[0].num,
+        endDay: inMonth[inMonth.length - 1].num,
+        label: week.label,
+      };
+    });
+  }, [currentMY.year, currentMY.month, customHolidays]);
 
   // Na visão de equipe, modos exclusivos de PNG individual caem graciosamente para Mês Completo
   const effectivePeriodType: SchedulePublishPeriodType =
@@ -466,7 +458,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
                   {effectivePeriodType === 'week_5x2' || effectivePeriodType === 'monthly_5x2'
                     ? 'Calendário Didático 5x2 (Seg–Dom)'
-                    : 'Calendário Semanal (Dom–Sáb)'}
+                    : 'Calendário Semanal (Seg–Dom)'}
                 </h2>
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
                   {MONTH_NAMES[currentMY.month]} {currentMY.year}
@@ -1165,7 +1157,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
             </main>
           </>
         ) : (
-          /* ── Team Calendar (Dom-Sáb) ── */
+          /* ── Team Calendar (Seg–Dom) ── */
           <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-zinc-100/60 dark:bg-zinc-950 custom-scrollbar">
             <div
               id="printable-team-calendar"
@@ -1177,7 +1169,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     Escala Geral de Equipe — {periodBannerTitle}
                   </h3>
                   <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                    Exibição dos colaboradores presentes por semana (Domingo a Sábado)
+                    Exibição dos colaboradores presentes por semana (Segunda a Domingo) — dias do mês vizinho aparecem esmaecidos para conferir as folgas na virada do mês
                   </p>
                 </div>
                 <button
@@ -1193,6 +1185,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 currentMY={currentMY}
                 customHolidays={customHolidays}
                 getEffectiveShift={getEffectiveShift}
+                getEffectiveShiftForDate={getEffectiveShiftForDate}
                 periodStartDay={periodStartDay}
                 periodEndDay={periodEndDay}
               />
@@ -1260,7 +1253,6 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   onFallbackToFullMonth,
 }) => {
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
-  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
   const monthKey = `${currentMY.year}-${(currentMY.month + 1).toString().padStart(2, '0')}`;
   const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
   const canEdit = calendarMode === 'edit' && !!onShiftMutation;
@@ -1304,7 +1296,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     return { holidayCompMap: map, eligiblePendingCredits: pendingList };
   }, [employee.isYoungApprentice, employee.status, employeeHolidayCredits]);
 
-  // Renderizador compartilhado de um card diário (usado nos modos Dom-Sáb e Qua-Ter 5x2)
+  // Renderizador compartilhado de um card diário (modos Seg-Dom e 5x2)
   const renderDayCard = (params: {
     key: string;
     displayLabel: string;
@@ -1319,6 +1311,10 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     isHoliday: boolean;
     hours: string;
     hasMonthData?: boolean;
+    /** Dia do mês vizinho completando a semana Seg–Dom: esmaecido, status visível. */
+    isAdjacentMonth?: boolean;
+    /** Não permite editar (dias de outro mês são só conferência visual). */
+    readOnly?: boolean;
   }) => {
     const {
       key,
@@ -1334,13 +1330,18 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
       isHoliday,
       hours,
       hasMonthData = true,
+      isAdjacentMonth = false,
+      readOnly = false,
     } = params;
+    const cardCanEdit = canEdit && !readOnly;
 
     if (!hasMonthData) {
       return (
         <div
           key={key}
-          className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 p-2 sm:p-2.5 flex flex-col justify-between opacity-75"
+          data-adjacent-month={isAdjacentMonth || undefined}
+          title={isAdjacentMonth ? 'Dia do mês vizinho sem escala gerada — sem folga/trabalho presumido' : undefined}
+          className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 p-2 sm:p-2.5 flex flex-col justify-between opacity-60"
         >
           <div className="flex items-center justify-between w-full">
             <span className="text-xs sm:text-sm font-black tabular-nums text-zinc-400 dark:text-zinc-500">
@@ -1354,7 +1355,9 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
           </div>
           <div className="flex flex-col items-center justify-center my-auto text-center">
             <span className="text-xs font-black text-zinc-400 uppercase">—</span>
-            <span className="text-[9px] font-bold text-zinc-400 uppercase mt-0.5">Mês em breve</span>
+            <span className="text-[9px] font-bold text-zinc-400 uppercase mt-0.5">
+              {targetMonthKey < monthKey ? 'Sem dados' : 'Mês em breve'}
+            </span>
           </div>
           <div className="h-1" />
         </div>
@@ -1401,9 +1404,11 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     return (
       <div
         key={key}
+        data-adjacent-month={isAdjacentMonth || undefined}
+        title={isAdjacentMonth ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês' : undefined}
         className={`group relative aspect-square sm:aspect-[4/3] rounded-2xl border transition-all p-2 sm:p-2.5 flex flex-col justify-between ${cellStyle.bg} ${cellStyle.border} ${
-          canEdit ? 'hover:shadow-md cursor-pointer' : ''
-        }`}
+          isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''
+        } ${cardCanEdit ? 'hover:shadow-md cursor-pointer' : ''}`}
       >
         {/* Day Header */}
         <div className="flex items-center justify-between w-full gap-1">
@@ -1474,7 +1479,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         )}
 
         {/* Direct Shift Selector overlay */}
-        {canEdit && onShiftMutation && (
+        {cardCanEdit && onShiftMutation && (
           <select
             value={shift}
             onChange={e => onShiftMutation(employee.id, targetMonthKey, dayIdx, e.target.value as ShiftType)}
@@ -1536,6 +1541,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         isHoliday: slot.isHoliday,
         hours,
         hasMonthData: hasData,
+        isAdjacentMonth: slot.isAdjacentMonth,
       });
     });
   };
@@ -1622,7 +1628,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             A Escala 5x2 inicia em 14/12/2026 (Segunda-feira)
           </h4>
           <p className="text-xs font-medium text-amber-800/90 dark:text-amber-200/80 max-w-md mx-auto">
-            Este mês antecede o início do regime 5x2. Utilize o modo Mês Completo ou Quinzenal (Dom–Sáb) para visualizar e divulgar este período.
+            Este mês antecede o início do regime 5x2. Utilize o modo Mês Completo ou Quinzenal (Seg–Dom) para visualizar e divulgar este período.
           </p>
           <button
             type="button"
@@ -1630,7 +1636,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             onClick={onFallbackToFullMonth}
             className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black uppercase tracking-wider transition-colors"
           >
-            Ver Mês Completo (Dom–Sáb)
+            Ver Mês Completo (Seg–Dom)
           </button>
         </div>
       );
@@ -1712,9 +1718,17 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     );
   }
 
-  // ── MODO PADRÃO / QUINZENAL / PERÍODO ESPECÍFICO (Dom – Sáb) ──
+  // ── MODO PADRÃO / QUINZENAL / PERÍODO ESPECÍFICO (Seg – Dom) ──
+  // Semana de calendário Segunda -> Domingo. A primeira e a última
+  // semana são completadas com os dias reais do mês vizinho (nunca
+  // células em branco), exibidos esmaecidos com o status/folga
+  // visível, para conferir as 2 folgas do 5x2 na virada do mês.
+  // Esses dias são só conferência visual: não entram nas
+  // estatísticas do mês (que usam periodStartDay..periodEndDay) e
+  // não são editáveis a partir daqui.
+  const mondayWeeks = getMondayWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
+
   type StandardCell =
-    | { type: 'empty' }
     | { type: 'out_of_period'; day: number }
     | {
         type: 'day';
@@ -1725,66 +1739,78 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         isSunday: boolean;
         isHoliday: boolean;
         hours: string;
+        isAdjacentMonth: boolean;
+        targetMonthKey: string;
+        year: number;
+        month: number;
+        displayLabel: string;
+        monthBadge?: string;
+        hasMonthData: boolean;
       };
 
   const rawCells: StandardCell[] = [];
-  for (let i = 0; i < firstDayOfMonth; i++) {
-    rawCells.push({ type: 'empty' });
-  }
-
-  for (let i = 1; i <= daysInMonth; i++) {
-    if (i < periodStartDay || i > periodEndDay) {
-      rawCells.push({ type: 'out_of_period', day: i });
-      continue;
+  for (const week of mondayWeeks) {
+    for (const slot of week.days) {
+      if (!slot.isAdjacentMonth && (slot.num < periodStartDay || slot.num > periodEndDay)) {
+        rawCells.push({ type: 'out_of_period', day: slot.num });
+        continue;
+      }
+      const hasMonthData = !slot.isAdjacentMonth || Boolean(employee.shifts[slot.monthKey]);
+      rawCells.push({
+        type: 'day',
+        day: slot.num,
+        dayIdx: slot.dayIdx,
+        dateStr: slot.dateStr,
+        shift: hasMonthData
+          ? getEffectiveShiftForDate(employee, slot.monthKey, slot.dayIdx, slot.dateStr)
+          : 'F',
+        isSunday: slot.isSunday,
+        isHoliday: slot.isHoliday,
+        hours: (employee.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || employee.workPeriod || '',
+        isAdjacentMonth: slot.isAdjacentMonth,
+        targetMonthKey: slot.monthKey,
+        year: slot.year,
+        month: slot.month,
+        displayLabel: slot.isAdjacentMonth
+          ? formatDayMonth(slot.num, slot.month)
+          : String(slot.num),
+        monthBadge: slot.isAdjacentMonth ? slot.shortMonthLabel : undefined,
+        hasMonthData,
+      });
     }
-    const dayIdx = i - 1;
-    const shift = getEffectiveShift(employee, dayIdx);
-    const date = new Date(currentMY.year, currentMY.month, i);
-    const ds = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
-    const hours = (employee.dailyHours?.[monthKey] || [])[dayIdx] || employee.workPeriod || '';
-
-    rawCells.push({
-      type: 'day',
-      day: i,
-      dayIdx,
-      dateStr: ds,
-      shift,
-      isSunday: date.getDay() === 0,
-      isHoliday: holidaySet.has(ds),
-      hours,
-    });
   }
 
-  while (rawCells.length % 7 !== 0) {
-    rawCells.push({ type: 'empty' });
-  }
-
-  // Remove semanas inteiras fora do período selecionado (ex.: ao divulgar 1ª ou 2ª quinzena)
+  // Remove semanas inteiras fora do período selecionado (ex.: ao divulgar 1ª ou 2ª quinzena).
+  // Uma semana só aparece se tiver dia do mês dentro do período; os
+  // dias vizinhos dela acompanham para a semana Seg–Dom ficar completa.
   const visibleCells: StandardCell[] = [];
   for (let rowStart = 0; rowStart < rawCells.length; rowStart += 7) {
     const weekSlice = rawCells.slice(rowStart, rowStart + 7);
-    if (weekSlice.some(c => c.type === 'day')) {
+    if (weekSlice.some(c => c.type === 'day' && !c.isAdjacentMonth)) {
       visibleCells.push(...weekSlice);
     }
   }
 
   return (
     <div className="w-full">
-      {/* Weekday Column Headers (Dom - Sáb) */}
+      {/* Weekday Column Headers (Seg - Dom) */}
       <div className="grid grid-cols-7 gap-2 sm:gap-3 mb-2.5">
-        {WEEKDAY_NAMES.map((wd, idx) => {
-          const isSun = idx === 0;
+        {FIVE_BY_TWO_WEEKDAY_NAMES.map((wd, idx) => {
+          const isSun = idx === 6;
+          const isStartMon = idx === 0;
           return (
             <div
               key={wd}
               className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
                 isSun
                   ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-900/40'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                  : isStartMon
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
               }`}
             >
               <span className="hidden sm:inline">{wd.split('-')[0]}</span>
-              <span className="sm:hidden">{WEEKDAY_SHORT[idx]}</span>
+              <span className="sm:hidden">{FIVE_BY_TWO_WEEKDAY_SHORT[idx]}</span>
             </div>
           );
         })}
@@ -1792,16 +1818,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
 
       {/* Grid of Days */}
       <div className="grid grid-cols-7 gap-2 sm:gap-3">
-        {visibleCells.map((cell, idx) => {
-          if (cell.type === 'empty') {
-            return (
-              <div
-                key={`empty-${idx}`}
-                className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-zinc-200/60 dark:border-zinc-800/40 bg-zinc-50/30 dark:bg-zinc-900/20"
-              />
-            );
-          }
-
+        {visibleCells.map(cell => {
           if (cell.type === 'out_of_period') {
             return (
               <div
@@ -1820,17 +1837,21 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
           }
 
           return renderDayCard({
-            key: `day-${cell.day}`,
-            displayLabel: String(cell.day),
+            key: `day-${cell.dateStr}`,
+            displayLabel: cell.displayLabel,
+            monthBadge: cell.monthBadge,
             dayIdx: cell.dayIdx,
-            targetMonthKey: monthKey,
-            year: currentMY.year,
-            month: currentMY.month,
+            targetMonthKey: cell.targetMonthKey,
+            year: cell.year,
+            month: cell.month,
             dateStr: cell.dateStr,
             shift: cell.shift,
             isSunday: cell.isSunday,
             isHoliday: cell.isHoliday,
             hours: cell.hours,
+            hasMonthData: cell.hasMonthData,
+            isAdjacentMonth: cell.isAdjacentMonth,
+            readOnly: cell.isAdjacentMonth,
           });
         })}
       </div>
@@ -1838,21 +1859,17 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   );
 };
 
-// ─── Team Monthly Calendar View (Dom-Sáb) ─────────────────────────────────────
+// ─── Team Monthly Calendar View (Seg-Dom) ─────────────────────────────────────
 
 const TeamMonthlyCalendar: React.FC<{
   employees: Employee[];
   currentMY: MonthYear;
   customHolidays: Holiday[];
   getEffectiveShift: (emp: Employee, dayIdx: number) => ShiftType;
+  getEffectiveShiftForDate: (emp: Employee, targetMonthKey: string, dayIdx: number, dateStr: string) => ShiftType;
   periodStartDay: number;
   periodEndDay: number;
-}> = ({ employees, currentMY, customHolidays, getEffectiveShift, periodStartDay, periodEndDay }) => {
-  const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
-  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
-  const monthKey = `${currentMY.year}-${(currentMY.month + 1).toString().padStart(2, '0')}`;
-  const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
-
+}> = ({ employees, currentMY, customHolidays, getEffectiveShiftForDate, periodStartDay, periodEndDay }) => {
   const activeEmployees = useMemo(() => {
     return employees
       .filter(e => !e.isHidden && isEmployeeActiveInMonth(e, currentMY.year, currentMY.month))
@@ -1869,10 +1886,14 @@ const TeamMonthlyCalendar: React.FC<{
   }, [employees, currentMY.year, currentMY.month]);
 
   type TeamCell =
-    | { type: 'empty' }
+    | { type: 'out_of_period'; day: number }
     | {
         type: 'day';
         day: number;
+        dateStr: string;
+        displayLabel: string;
+        monthBadge?: string;
+        isAdjacentMonth: boolean;
         isHoliday: boolean;
         isSunday: boolean;
         workingEmps: {
@@ -1883,74 +1904,80 @@ const TeamMonthlyCalendar: React.FC<{
           isWorking: boolean;
           isCourse: boolean;
         }[];
+        /** Colaboradores de folga/ausência no dia (folga visível, não só ausência da lista). */
+        restingCount: number;
+        /** Sem escala gerada do mês vizinho: não presumir presença/folga. */
+        hasMonthData: boolean;
       };
 
+  // Semanas Seg–Dom completas: pontas com dias reais do mês vizinho
+  // (esmaecidos), nunca células em branco. Dias vizinhos são só
+  // conferência visual da virada do mês e não entram em totais.
+  const mondayWeeks = getMondayWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
   const rawCells: TeamCell[] = [];
-  for (let i = 0; i < firstDayOfMonth; i++) {
-    rawCells.push({ type: 'empty' });
-  }
 
-  for (let i = 1; i <= daysInMonth; i++) {
-    if (i < periodStartDay || i > periodEndDay) {
-      rawCells.push({ type: 'empty' });
-      continue;
-    }
+  for (const week of mondayWeeks) {
+    for (const slot of week.days) {
+      if (!slot.isAdjacentMonth && (slot.num < periodStartDay || slot.num > periodEndDay)) {
+        rawCells.push({ type: 'out_of_period', day: slot.num });
+        continue;
+      }
 
-    const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
-    const date = new Date(currentMY.year, currentMY.month, i);
-    const isHoliday = holidaySet.has(dateStr);
-    const isSunday = date.getDay() === 0;
-
-    const workingEmps = activeEmployees
-      .map(emp => {
-        const shift = getEffectiveShift(emp, i - 1);
-        const hours = (emp.dailyHours?.[monthKey] || [])[i - 1] || emp.workPeriod || '';
-        const isWorking = isWorkingShift(shift);
-        const isCourse = shift === 'C';
-
+      const withShift = activeEmployees.map(emp => {
+        const hasData = !slot.isAdjacentMonth || Boolean(emp.shifts[slot.monthKey]);
+        const shift = hasData
+          ? getEffectiveShiftForDate(emp, slot.monthKey, slot.dayIdx, slot.dateStr)
+          : 'N/A';
         return {
           emp,
           name: getShortName(emp.name, employees),
           shift,
-          hours,
-          isWorking,
-          isCourse,
+          hours: (emp.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || emp.workPeriod || '',
+          isWorking: hasData && isWorkingShift(shift),
+          isCourse: hasData && shift === 'C',
+          hasData,
         };
-      })
-      .filter(d => d.isWorking || d.isCourse);
+      });
 
-    rawCells.push({
-      type: 'day',
-      day: i,
-      isHoliday,
-      isSunday,
-      workingEmps,
-    });
-  }
-
-  while (rawCells.length % 7 !== 0) {
-    rawCells.push({ type: 'empty' });
+      rawCells.push({
+        type: 'day',
+        day: slot.num,
+        dateStr: slot.dateStr,
+        displayLabel: slot.isAdjacentMonth
+          ? formatDayMonth(slot.num, slot.month)
+          : String(slot.num),
+        monthBadge: slot.isAdjacentMonth ? slot.shortMonthLabel : undefined,
+        isAdjacentMonth: slot.isAdjacentMonth,
+        isHoliday: slot.isHoliday,
+        isSunday: slot.isSunday,
+        workingEmps: withShift.filter(d => d.isWorking || d.isCourse),
+        restingCount: withShift.filter(d => d.hasData && !d.isWorking && !d.isCourse && d.shift !== 'N/A').length,
+        hasMonthData: withShift.some(d => d.hasData),
+      });
+    }
   }
 
   const cells: TeamCell[] = [];
   for (let rowStart = 0; rowStart < rawCells.length; rowStart += 7) {
     const slice = rawCells.slice(rowStart, rowStart + 7);
-    if (slice.some(c => c.type === 'day')) {
+    if (slice.some(c => c.type === 'day' && !c.isAdjacentMonth)) {
       cells.push(...slice);
     }
   }
 
   return (
     <div className="w-full">
-      {/* Weekday Headers */}
+      {/* Weekday Headers (Seg - Dom) */}
       <div className="grid grid-cols-7 gap-2.5 mb-3 print:gap-1">
-        {WEEKDAY_NAMES.map((wd, idx) => (
+        {FIVE_BY_TWO_WEEKDAY_NAMES.map((wd, idx) => (
           <div
             key={wd}
             className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
-              idx === 0
+              idx === 6
                 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
-                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                : idx === 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
             }`}
           >
             {wd.split('-')[0]}
@@ -1960,62 +1987,88 @@ const TeamMonthlyCalendar: React.FC<{
 
       {/* Grid of Weeks */}
       <div className="grid grid-cols-7 gap-2.5 print:gap-1">
-        {cells.map((cell, idx) => {
-          if (cell.type === 'empty') {
+        {cells.map(cell => {
+          if (cell.type === 'out_of_period') {
             return (
               <div
-                key={`empty-${idx}`}
-                className="min-h-[140px] rounded-2xl border border-dashed border-zinc-200/50 dark:border-zinc-800/40 bg-zinc-50/20"
-              />
+                key={`out-${cell.day}`}
+                className="min-h-[140px] rounded-2xl border border-dashed border-zinc-200/50 dark:border-zinc-800/40 bg-zinc-50/20 p-3 opacity-60"
+              >
+                <span className="text-xs font-bold tabular-nums text-zinc-400">{cell.day}</span>
+                <div className="text-xs font-mono font-black text-zinc-400 text-center py-4">///</div>
+              </div>
             );
           }
 
           return (
             <div
-              key={`day-${cell.day}`}
+              key={`day-${cell.dateStr}`}
+              data-adjacent-month={cell.isAdjacentMonth || undefined}
+              title={cell.isAdjacentMonth ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês' : undefined}
               className={`min-h-[140px] rounded-2xl border p-3 flex flex-col justify-between transition-all ${
+                cell.isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''
+              } ${
                 cell.isSunday
                   ? 'bg-rose-50/30 dark:bg-rose-950/20 border-rose-200/60 dark:border-rose-900/40'
                   : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800'
               }`}
             >
               {/* Day Header */}
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center justify-between mb-2 gap-1">
                 <span
                   className={`text-xs font-black tabular-nums ${
                     cell.isSunday ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-700 dark:text-zinc-300'
                   }`}
                 >
-                  {cell.day}
+                  {cell.displayLabel}
+                  {cell.monthBadge && (
+                    <span className="ml-1 px-1 py-0.2 rounded text-[8.5px] font-black uppercase bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                      {cell.monthBadge}
+                    </span>
+                  )}
                 </span>
                 <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-500">
-                  {cell.workingEmps.length} CLT
+                  {cell.hasMonthData ? `${cell.workingEmps.length} CLT` : 'sem dados'}
                 </span>
               </div>
 
               {/* Working Employees List */}
               <div className="space-y-1 flex-1 overflow-y-auto max-h-[130px] custom-scrollbar pr-0.5">
-                {cell.workingEmps.map((w, wIdx) => (
-                  <div
-                    key={wIdx}
-                    className={`flex items-center justify-between text-[11px] font-bold px-1.5 py-0.5 rounded-md border ${
-                      w.isCourse
-                        ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200'
-                        : 'bg-zinc-50 dark:bg-zinc-800/60 text-zinc-800 dark:text-zinc-200 border-zinc-200/60 dark:border-zinc-700/60'
-                    }`}
-                  >
-                    <span className="truncate">{w.name}</span>
-                    <span className="text-[10px] text-zinc-400 shrink-0 ml-1">
-                      {w.hours ? w.hours.split('-')[0].trim() : ''}
-                    </span>
-                  </div>
-                ))}
-                {cell.workingEmps.length === 0 && (
+                {!cell.hasMonthData ? (
                   <div className="text-[11px] text-zinc-400 italic text-center py-4">
-                    Nenhum colaborador
+                    Escala do mês vizinho ainda não gerada
                   </div>
+                ) : (
+                  <>
+                    {cell.workingEmps.map((w, wIdx) => (
+                      <div
+                        key={wIdx}
+                        className={`flex items-center justify-between text-[11px] font-bold px-1.5 py-0.5 rounded-md border ${
+                          w.isCourse
+                            ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200'
+                            : 'bg-zinc-50 dark:bg-zinc-800/60 text-zinc-800 dark:text-zinc-200 border-zinc-200/60 dark:border-zinc-700/60'
+                        }`}
+                      >
+                        <span className="truncate">{w.name}</span>
+                        <span className="text-[10px] text-zinc-400 shrink-0 ml-1">
+                          {w.hours ? w.hours.split('-')[0].trim() : ''}
+                        </span>
+                      </div>
+                    ))}
+                    {cell.workingEmps.length === 0 && (
+                      <div className="text-[11px] text-zinc-400 italic text-center py-4">
+                        Nenhum colaborador
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
+
+              {cell.hasMonthData && (
+                <div className="pt-1.5 mt-1.5 border-t border-zinc-100 dark:border-zinc-800 text-[10px] font-bold text-rose-500 dark:text-rose-400">
+                  {cell.restingCount} de folga/ausência
+                </div>
+              )}
             </div>
           );
         })}

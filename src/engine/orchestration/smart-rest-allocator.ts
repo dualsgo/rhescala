@@ -16,6 +16,7 @@ import {
   getEffectiveJornadaOnDate,
   getEffectiveStoreClosedDates,
   normalizeProtectedDaysDetails,
+  holidayWorkGeneratesCredit,
 } from '../config/schedule-constants';
 import { isEmployeeAffectedByEstoqueRule, resolveRulesConfig } from '../config/guidelines';
 import { getDailyAvailability, DailyAvailability } from '../availability/daily-availability';
@@ -335,6 +336,27 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
    * - Segunda a Sábado (inclusive vésperas de pico, feriados e picos):
    *   piso inegociável de 70% (`FLOOR_BREACH_PENALTY` domina `PEAK_REST_PENALTY`) e nivelamento em 80%.
    */
+  // Dobradinha: bônus quando o dia vizinho já é folga (F/FF), formando
+  // 2 folgas consecutivas (ex.: sáb+dom, dom+seg). É só preferência:
+  // o bônus (240) fica abaixo de piso de cobertura, pico, caixa e
+  // preferência, então nunca deixa a equipe pequena no dia.
+  const dobradinhaBonus = (emp: Employee, dayIdx: number): number => {
+    const isFolga = (s: ShiftType | undefined) => s === 'F' || (typeof s === 'string' && s.startsWith('FF'));
+    const shifts = shiftsByEmp[emp.id] || [];
+    let prev = dayIdx > 0 ? shifts[dayIdx - 1] : undefined;
+    if (dayIdx === 0) {
+      const prevDate = new Date(year, month - 1, 1);
+      const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+      const prevShifts = emp.shifts?.[prevKey];
+      prev = prevShifts?.[prevShifts.length - 1];
+    }
+    const next = dayIdx + 1 < daysInMonth ? shifts[dayIdx + 1] : undefined;
+    const prevFolga = isFolga(prev);
+    const nextFolga = isFolga(next);
+    if (prevFolga && nextFolga) return 0; // evita incentivar trinca
+    return prevFolga || nextFolga ? SMART_ALLOCATOR_WEIGHTS.DOBRADINHA_BONUS : 0;
+  };
+
   const scoreRestPlacement = (emp: Employee, dayIdx: number, isPreferredDay: boolean = false): number => {
     if (dayIdx < cutoffDayIdx || dayIdx >= daysInMonth) return -Infinity;
     if (isImmutable(emp, dayIdx) || shiftsByEmp[emp.id][dayIdx] !== 'T') return -Infinity;
@@ -365,7 +387,7 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
           avail.caixaEligibleByTurno.Fechamento.filter(c => c.id !== emp.id && shiftsByEmp[c.id]?.[dayIdx] === 'T').length;
         if (totalCaixasAfter === 0) sunScore -= SMART_ALLOCATOR_WEIGHTS.CAIXA_MISSING_PENALTY;
       }
-      return sunScore;
+      return sunScore + dobradinhaBonus(emp, dayIdx);
     }
 
     // Regra Segunda a Sábado: PISO de 70% e META de 80% em TODOS os dias abertos
@@ -432,6 +454,8 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
     if (isPreferredDay) {
       score += SMART_ALLOCATOR_WEIGHTS.PREFERENCE_BONUS;
     }
+
+    score += dobradinhaBonus(emp, dayIdx);
 
     return score;
   };
@@ -1027,8 +1051,10 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
   // 4. Créditos de Feriado Pendentes (FF) quando habilitado (respeitando piso de 70%)
   if (guidelines.allocatePendingHolidayCredits && pendingHolidayCredits) {
     for (const emp of activeRegular) {
-      const credits = pendingHolidayCredits[emp.id];
-      if (!credits || credits.length === 0) continue;
+      // Corte 16/12/2026: crédito cuja origem é feriado trabalhado a
+      // partir do corte não existe; créditos anteriores seguem válidos.
+      const credits = (pendingHolidayCredits[emp.id] || []).filter(c => holidayWorkGeneratesCredit(c.holidayDate));
+      if (credits.length === 0) continue;
       const empTurno = getShiftClassification(emp.workPeriod, false, settings) === 'Fechamento' ? 'Fechamento' : 'Abertura';
 
       for (const credit of credits) {

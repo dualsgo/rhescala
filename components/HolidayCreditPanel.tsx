@@ -5,6 +5,7 @@ import { Icon } from './Icon';
 import { buildHolidaySet, isEmployeeActiveInMonth } from '../constants';
 import { isWorkingShift } from '../src/engine/shifts/shift-predicates';
 import { isEmployeeOnAtestado } from '../src/utils/atestado';
+import { holidayWorkGeneratesCredit } from '../src/engine/config/schedule-constants';
 
 
 interface HolidayCreditPanelProps {
@@ -78,8 +79,9 @@ export const HolidayCreditPanel: React.FC<HolidayCreditPanelProps> = ({
           }
         }
 
-        // Apenas quem efetivamente trabalhou no feriado gera crédito
-        if (isWorkingShift(currentShift)) {
+        // Apenas quem trabalhou no feriado gera crédito — e só antes
+        // do corte de 16/12/2026 (depois, feriado trabalhado não gera FF).
+        if (isWorkingShift(currentShift) && holidayWorkGeneratesCredit(hDateStr)) {
 
           // Suggest a day off
           let bestDayIdx = -1;
@@ -166,7 +168,7 @@ export const HolidayCreditPanel: React.FC<HolidayCreditPanelProps> = ({
                       Gestão de Folgas de Feriado
                     </h3>
                     <p className="text-[11px] font-extrabold text-slate-400 dark:text-zinc-500 uppercase tracking-widest">
-                      Compensação Mensal de Créditos de Feriados
+                      Compensação Mensal de Créditos de Feriados — feriado trabalhado a partir de 16/12/2026 não gera crédito novo; créditos anteriores seguem válidos
                     </p>
                 </div>
             </div>

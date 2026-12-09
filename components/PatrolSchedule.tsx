@@ -3,6 +3,7 @@ import { Employee, MonthYear, Holiday, JornadaSettings } from '../types';
 import { isWorkingShift, getShiftClassification } from '../src/engine/shifts/shift-predicates';
 import { buildHolidaySet, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS, getShortName, isEmployeeActiveInMonth, isEmployeeActiveOnDay } from '../constants';
 import { Icon } from './Icon';
+import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
 import { toPng } from 'html-to-image';
 
 interface PatrolScheduleProps {
@@ -10,13 +11,14 @@ interface PatrolScheduleProps {
   currentMY: MonthYear;
   customHolidays: Holiday[];
   jornadaSettings?: JornadaSettings;
+  deletedNationalHolidays?: string[];
   onClose: () => void;
 }
 
-const WEEKDAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const WEEKDAY_NAMES = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-export const PatrolSchedule: React.FC<PatrolScheduleProps> = ({ employees, currentMY, customHolidays, jornadaSettings = DEFAULT_JORNADA_SETTINGS, onClose }) => {
+export const PatrolSchedule: React.FC<PatrolScheduleProps> = ({ employees, currentMY, customHolidays, jornadaSettings = DEFAULT_JORNADA_SETTINGS, deletedNationalHolidays = [], onClose }) => {
   const monthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
   const holidaySet = buildHolidaySet(currentMY.year, customHolidays);
@@ -61,7 +63,7 @@ export const PatrolSchedule: React.FC<PatrolScheduleProps> = ({ employees, curre
       const fechamentoPool: Employee[] = [];
 
       workingToday.forEach(emp => {
-          const hour = emp.dailyHours[monthKey]?.[d] || getDefaultHourForDay(emp, isHoliday, isSunday);
+          const hour = emp.dailyHours[monthKey]?.[d] || getDefaultHourForDay(emp, isHoliday, isSunday, dateStr);
           const classification = getShiftClassification(hour, isSunday, jornadaSettings);
           if (classification === 'Abertura') {
               aberturaPool.push(emp);
@@ -119,10 +121,13 @@ export const PatrolSchedule: React.FC<PatrolScheduleProps> = ({ employees, curre
     }
   };
 
-  const firstDayOfMonth = new Date(currentMY.year, currentMY.month, 1).getDay();
-  const calendarCells: Array<typeof assignments[number] | null> = [];
-  for (let i = 0; i < firstDayOfMonth; i++) calendarCells.push(null);
-  assignments.forEach(a => calendarCells.push(a));
+  // Semana Seg–Dom completa: pontas com dias reais do mês vizinho
+  // (esmaecidos, sem responsável presumido), nunca células em branco.
+  const mondaySlots = getMondayWeekSlotsForMonth(currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays);
+  const calendarCells = mondaySlots.map(slot => ({
+    slot,
+    assignment: slot.isAdjacentMonth ? null : assignments[slot.dayIdx] ?? null,
+  }));
 
   return (
     <div className="flex flex-col h-full animate-fade-in bg-slate-50 dark:bg-slate-950 p-6 overflow-hidden">
@@ -171,36 +176,32 @@ export const PatrolSchedule: React.FC<PatrolScheduleProps> = ({ employees, curre
             </div>
 
             <div className="grid grid-cols-7 gap-2">
-              {calendarCells.map((cell, idx) => (
-                <div 
-                  key={idx} 
-                  className={`min-h-[110px] p-2 flex flex-col gap-1 ${
-                    !cell 
-                    ? 'border-transparent' 
-                    : 'bg-white border-2 border-black'
-                  }`}
+              {calendarCells.map(({ slot, assignment: cell }) => (
+                <div
+                  key={slot.dateStr}
+                  data-adjacent-month={slot.isAdjacentMonth || undefined}
+                  title={slot.isAdjacentMonth ? 'Dia do mês vizinho (semana Seg–Dom) — sem responsável presumido' : undefined}
+                  className={`min-h-[110px] p-2 flex flex-col gap-1 bg-white border-2 ${slot.isAdjacentMonth ? 'border-dashed border-gray-400 opacity-60' : 'border-black'}`}
                 >
-                  {cell && (
                     <>
                       <div className="flex justify-between items-center border-b border-gray-300 pb-1 mb-1">
                         <span className="text-sm font-black">
-                          {cell.day}
+                          {slot.isAdjacentMonth ? formatDayMonth(slot.num, slot.month) : slot.num}
                         </span>
-                        {cell.isSunday && <span className="text-[11px] font-black uppercase">DOM</span>}
-                        {cell.isHoliday && <span className="text-[11px] font-black uppercase border border-black px-1">FER</span>}
+                        {slot.isSunday && <span className="text-[11px] font-black uppercase">DOM</span>}
+                        {slot.isHoliday && <span className="text-[11px] font-black uppercase border border-black px-1">FER</span>}
                       </div>
                       <div className="flex-1 flex flex-col justify-center gap-1.5">
                         <div className="flex items-center justify-between border border-black rounded-sm px-1 py-1">
                           <span className="text-[11px] font-black uppercase">ABERT.</span>
-                          <span className="text-[11px] font-black uppercase truncate max-w-[60px]">{cell.aberturaName}</span>
+                          <span className="text-[11px] font-black uppercase truncate max-w-[60px]">{cell ? cell.aberturaName : '—'}</span>
                         </div>
                         <div className="flex items-center justify-between border border-black rounded-sm px-1 py-1">
                           <span className="text-[11px] font-black uppercase">FECH.</span>
-                          <span className="text-[11px] font-black uppercase truncate max-w-[60px]">{cell.fechamentoName}</span>
+                          <span className="text-[11px] font-black uppercase truncate max-w-[60px]">{cell ? cell.fechamentoName : '—'}</span>
                         </div>
                       </div>
                     </>
-                  )}
                 </div>
               ))}
             </div>

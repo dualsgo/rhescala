@@ -3,6 +3,7 @@ import React, { useMemo } from 'react';
 import { Icon } from './Icon';
 import { Employee, MonthYear, Holiday, JornadaSettings } from '../types';
 import { buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getShortName, isEmployeeActiveInMonth, isEmployeeActiveOnDay } from '../constants';
+import { NEW_JORNADA_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
 import { isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
 import { calculateLunches } from '../hooks/useScheduleEngine';
 
@@ -88,9 +89,10 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
             else if (hForDay.includes('14h')) { counts.interm2++; names.interm2.push(getShortName(e.name, employees)); }
             else if (hForDay.includes('15h')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
           } else {
-            if (hForDay.includes('10h')) { counts.abertura++; names.abertura.push(getShortName(e.name, employees)); }
+            // Fechamento antes do intermediário: 12h36 (8h24) contém '12h'.
+            if (hForDay.includes('13h40') || hForDay.includes('12h36')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
+            else if (hForDay.includes('10h')) { counts.abertura++; names.abertura.push(getShortName(e.name, employees)); }
             else if (hForDay.includes('12h')) { counts.intermediario++; names.intermediario.push(getShortName(e.name, employees)); }
-            else if (hForDay.includes('13h40')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
           }
         }
       } else if (shift === 'F' || (shift && (shift.startsWith('FF') || shift === 'DO' || shift === 'AT'))) {
@@ -174,9 +176,9 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
       if (names.interm2.length > 0) b[`INTERM. 2 (${HOLIDAY_LUNCH_CONFIG.interm2.range})`] = names.interm2;
       if (names.fechamento.length > 0) b[`FECHAMENTO (${HOLIDAY_LUNCH_CONFIG.fechamento.range})`] = names.fechamento;
     } else {
-      if (names.abertura.length > 0) b[`ABERTURA (${LUNCH_CONFIG.abertura.range})`] = names.abertura;
+      if (names.abertura.length > 0) b[`ABERTURA (${dateStr >= NEW_JORNADA_EFFECTIVE_DATE ? '10h–19h24' : LUNCH_CONFIG.abertura.range})`] = names.abertura;
       if (names.intermediario.length > 0) b[`INTERMEDIÁRIO (${LUNCH_CONFIG.intermediario.range})`] = names.intermediario;
-      if (names.fechamento.length > 0) b[`FECHAMENTO (${LUNCH_CONFIG.fechamento.range})`] = names.fechamento;
+      if (names.fechamento.length > 0) b[`FECHAMENTO (${dateStr >= NEW_JORNADA_EFFECTIVE_DATE ? '12h36–22h' : LUNCH_CONFIG.fechamento.range})`] = names.fechamento;
     }
     return b;
   }, [isHoliday, names]);
