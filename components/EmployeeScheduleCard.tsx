@@ -5,6 +5,7 @@ import { Icon } from './Icon';
 import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
 import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
+import { getEmployeeCycleMetrics } from '../src/engine/audit/schedule-intelligence';
 import { buildHolidaySet, getShortName, isEmployeeActiveInMonth } from '../constants';
 import { addDaysToISODate, getDaysInMonthKey } from '../src/utils/date';
 import {
@@ -281,7 +282,9 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                   // Semana Seg–Dom completa, com dias do mês vizinho
                   // esmaecidos e folga visível (conferência do 5x2).
                   const grid = [];
+                  const cycleMetrics = getEmployeeCycleMetrics(employee, currentMY.year, currentMY.month, customHolidays);
                   for (const slot of getMondayWeekSlotsForMonth(currentMY.year, currentMY.month, customHolidays)) {
+                    const cycleMetric = cycleMetrics.get(slot.dateStr);
                     const d = slot.num;
                     const hasData = !slot.isAdjacentMonth || Boolean(employee.shifts?.[slot.monthKey]);
                     const shift = hasData
@@ -307,11 +310,39 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
                       <div
                         key={slot.dateStr}
                         data-adjacent-month={slot.isAdjacentMonth || undefined}
-                        title={slot.isAdjacentMonth ? (hasData ? 'Dia do mês vizinho (semana Seg–Dom) — não entra nos totais deste mês' : 'Dia do mês vizinho sem escala gerada — sem folga/trabalho presumido') : undefined}
-                        className={`aspect-square rounded-xl flex flex-col items-center justify-center text-[11px] font-black transition-all border-2 ${bgClass} ${borderClass} ${slot.isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''}`}
+                        data-mandatory-rest={cycleMetric?.mandatoryRest || undefined}
+                        data-week-impossible={cycleMetric?.weekImpossible || undefined}
+                        data-rest-ordinal={cycleMetric?.restOrdinal || undefined}
+                        title={[
+                          slot.isAdjacentMonth ? (hasData ? 'Dia do mês vizinho (semana Seg–Dom) — não entra nos totais deste mês' : 'Dia do mês vizinho sem escala gerada — sem folga/trabalho presumido') : null,
+                          cycleMetric?.restLabel ? `${cycleMetric.restLabel} da semana Seg–Dom` : null,
+                          cycleMetric?.mandatoryRest ? '⚠ Folga obrigatória para fechar o 5x2' : null,
+                          cycleMetric?.weekImpossible ? '⚠ Semana sem fecho 5x2' : null,
+                          cycleMetric?.sunday?.tooltip,
+                        ].filter(Boolean).join(' • ') || undefined}
+                        className={`relative aspect-square rounded-xl flex flex-col items-center justify-center text-[11px] font-black transition-all border-2 ${bgClass} ${borderClass} ${cycleMetric?.mandatoryRest ? 'mandatory-rest-cell' : ''} ${cycleMetric?.weekImpossible ? 'week-impossible-cell' : ''} ${slot.isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''}`}
                       >
                         <span>{slot.isAdjacentMonth ? formatDayMonth(slot.num, slot.month) : d}</span>
-                        {shift === 'F' && <span className="text-[11px] opacity-80 leading-none mt-0.5">FOLGA</span>}
+                        {cycleMetric?.restOrdinal ? (
+                          <span className="text-[10px] opacity-90 leading-none mt-0.5">{cycleMetric.restOrdinal}ª FOLGA</span>
+                        ) : shift === 'F' ? (
+                          <span className="text-[11px] opacity-80 leading-none mt-0.5">FOLGA</span>
+                        ) : null}
+                        {isWorking && cycleMetric && cycleMetric.cycleLimit === 5 && (
+                          <span className="text-[9px] opacity-80 leading-none mt-0.5">{cycleMetric.cycleCounter}/{cycleMetric.cycleLimit}</span>
+                        )}
+                        {(cycleMetric?.mandatoryRest || cycleMetric?.weekImpossible) && (
+                          <span
+                            className={`absolute -top-1 -right-1 px-1 rounded-full text-[9px] font-black text-white ${cycleMetric.mandatoryRest ? 'bg-amber-500 animate-pulse' : 'bg-rose-600'}`}
+                            role="status"
+                            aria-label={cycleMetric.mandatoryRest ? 'Folga obrigatória para fechar o 5x2' : 'Semana sem fecho 5x2'}
+                          >
+                            ⚠
+                          </span>
+                        )}
+                        {slot.isSunday && cycleMetric?.sunday && (
+                          <span className="text-[9px] opacity-90 leading-none mt-0.5">{cycleMetric.sunday.badgeText}</span>
+                        )}
                         {shift === '—' && <span className="text-[11px] opacity-80 leading-none mt-0.5">SEM DADOS</span>}
                         {shift !== 'T' && shift !== 'F' && <span className="text-[11px] opacity-70 leading-none mt-0.5">{
                           (shift === 'FE' && employee.vacationStart && employee.vacationEnd) ? (() => {

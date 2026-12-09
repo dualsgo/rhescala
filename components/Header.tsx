@@ -1026,7 +1026,7 @@ export const Header: React.FC<HeaderProps> = ({
                       </div>
                       <div className="flex flex-col">
                         <span className="font-black uppercase text-[11px]">Sortear Domingos</span>
-                        <span className="text-[10px] text-zinc-400">Revezamento conforme teto CLT de 2 domingos</span>
+                        <span className="text-[10px] text-zinc-400">Revezamento 1x1 de domingos</span>
                       </div>
                     </button>
 

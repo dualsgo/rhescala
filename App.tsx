@@ -28,6 +28,7 @@ import { Employee, MonthYear, Holiday, JornadaSettings, OfficialScheduleSnapshot
 import { EmployeeScheduleCard } from './components/EmployeeScheduleCard';
 import { InconsistencyModal } from './components/InconsistencyModal';
 import { detectInconsistencies } from './components/InconsistencyPanel';
+import { buildScheduleSuggestions } from './src/engine/audit/schedule-intelligence';
 import { SyncBlockingOverlay } from './components/SyncBlockingOverlay';
 import { PresetOptionsModal } from './components/PresetOptionsModal';
 import { ScheduleDiffModal } from './components/ScheduleDiffModal';
@@ -309,6 +310,15 @@ const App: React.FC = () => {
   const activeInconsistencies = useMemo(
     () => detectInconsistencies(employees, currentMY.year, currentMY.month, new Date()),
     [employees, currentMY]
+  );
+
+  const activeSuggestionsCount = useMemo(
+    () => buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
+      customHolidays,
+      lfCountsAsRest: Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest),
+      minSundayWorkers: 6,
+    }).length,
+    [employees, currentMY, customHolidays, jornadaSettings]
   );
 
   const [isSaving, setIsSaving] = useState(false);
@@ -1188,7 +1198,7 @@ const App: React.FC = () => {
               isValidated={isValidated}
               onToggleValidation={onToggleValidation}
               pendingRequestsCount={pendingRequestsCount}
-              inconsistencyCount={activeInconsistencies.length}
+              inconsistencyCount={activeInconsistencies.length + activeSuggestionsCount}
               onOpenInconsistencyModal={() => setShowInconsistencyModal(true)}
               diffCount={scheduleDiffs.length}
               onOpenDiffModal={() => setShowDiffModal(true)}
@@ -1776,6 +1786,9 @@ const App: React.FC = () => {
             currentMY={currentMY}
             today={new Date()}
             allocationReport={lastAllocationReport}
+            customHolidays={customHolidays}
+            lfCountsAsRest={Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest)}
+            minSundayWorkers={6}
             onSelectDay={(idx) => {
               setSelectedDayIdx(idx);
               setCurrentView('grid');
@@ -1857,7 +1870,7 @@ const App: React.FC = () => {
             setIsMobileMenuOpen(false);
           }}
           pendingRequestsCount={pendingRequestsCount}
-          inconsistencyCount={activeInconsistencies.length}
+          inconsistencyCount={activeInconsistencies.length + activeSuggestionsCount}
           onOpenMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           onGoToToday={handleGoToToday}
           isReadOnly={isReadOnly}

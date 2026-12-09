@@ -40,7 +40,7 @@ describe('Criação do Novo Mês e Aplicação Avulsa (Regras CLT, Domingos e Fo
       });
     });
 
-    it('impede que qualquer colaborador trabalhe 3 domingos consecutivos (limite CLT de 2)', () => {
+    it('revezamento 1x1: nenhum colaborador trabalha 2 domingos seguidos (com mínimo viável)', () => {
       const employees = Array.from({ length: 5 }, (_, i) => createTestEmployee({
         id: `emp-${i + 1}`,
         name: `Colaborador ${i + 1}`,
@@ -48,7 +48,13 @@ describe('Criação do Novo Mês e Aplicação Avulsa (Regras CLT, Domingos e Fo
         preferredDayOff: 'Nenhum'
       }));
 
-      const res = applyMonthUpdate(employees, YEAR, MONTH);
+      // Com 5 pessoas e mínimo de 5 no domingo, todos trabalhariam
+      // todo domingo e o 1x1 seria impossível (cobertura > revezamento).
+      // Com mínimo viável (2), a alternância 1x1 tem que ser exata.
+      const res = applyMonthUpdate(employees, YEAR, MONTH, [], [], {
+        ...DEFAULT_JORNADA_SETTINGS,
+        minSundayWorkers: 2,
+      });
       const updatedEmployees = employees.map(e => ({
         ...e,
         shifts: { '2028-10': res[e.id].shifts }
@@ -58,7 +64,7 @@ describe('Criação do Novo Mês e Aplicação Avulsa (Regras CLT, Domingos e Fo
       expect(violations).toHaveLength(0);
     });
 
-    it('obriga folga no primeiro domingo do mês quando o colaborador vem com 2 domingos trabalhados no mês anterior', () => {
+    it('obriga folga no primeiro domingo do mês quando o colaborador trabalhou o domingo anterior (1x1)', () => {
       // Setembro 2028: domingos nos dias 3, 10, 17, 24 (índices 2, 9, 16, 23)
       const empTired = createTestEmployee({
         id: 'emp-tired',

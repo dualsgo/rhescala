@@ -17,6 +17,7 @@ import {
   getEffectiveStoreClosedDates,
   normalizeProtectedDaysDetails,
   holidayWorkGeneratesCredit,
+  maxConsecutiveSundaysOnDate,
 } from '../config/schedule-constants';
 import { isEmployeeAffectedByEstoqueRule, resolveRulesConfig } from '../config/guidelines';
 import { getDailyAvailability, DailyAvailability } from '../availability/daily-availability';
@@ -164,7 +165,7 @@ function validateHardConstraints(
  * - Todos os dias abertos (exceto Domingo) possuem PISO prioritário de 70% e META de nivelamento de 80%
  *   sobre o pool ativo do dia (inclusive vésperas de pico como 18 e 19/12, feriados e picos).
  * - Apenas os Domingos possuem meta própria menor, regida pelas regras específicas de domingo
- *   (minSundayWorkers e máximo de 2 domingos consecutivos trabalhados).
+ *   (minSundayWorkers e revezamento de domingos 1x1 na nova jornada; 2x1 antes dela).
  * - Dias de pico maximizam presença (80%–100%) somente até o limite em que nenhum outro dia não-domingo
  *   caia abaixo do piso de 70%.
  */
@@ -883,7 +884,7 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
   // minSundayWorkers preservados) e ambos continuam válidos em CLT (≤ 6 dias), cota 5x2 e máx. de domingos seguidos.
   if (prioritizeSeasonal && hasSeasonalInTeam && (peakSet.size > 0 || peakSundaySet.size > 0)) {
     const prevSundayConsec = getPrevMonthConsecutive(activeRegular, year, month);
-    const maxConsecSundays = typeof rules.maxConsecutiveSundays === 'number' ? rules.maxConsecutiveSundays : 2;
+    const configuredMaxConsecSundays = typeof rules.maxConsecutiveSundays === 'number' ? rules.maxConsecutiveSundays : 2;
     const isAnyPeak = (k: number) => peakSet.has(k) || peakSundaySet.has(k);
 
     const sundayStreakOk = (empId: string, shifts: ShiftType[]): boolean => {
@@ -893,7 +894,8 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
           consec = 0;
         } else {
           consec++;
-          if (consec > maxConsecSundays) return false;
+          const sundayDateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(s + 1).padStart(2, '0')}`;
+          if (consec > maxConsecutiveSundaysOnDate(sundayDateStr, configuredMaxConsecSundays)) return false;
         }
       }
       return true;

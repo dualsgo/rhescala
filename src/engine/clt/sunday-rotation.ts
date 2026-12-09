@@ -1,5 +1,5 @@
 import { Employee, JornadaSettings, ProtectedDayDetail } from '../../../types';
-import { DEFAULT_JORNADA_SETTINGS, normalizeProtectedDaysDetails, isEmployeeHiddenInMonth } from '../config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, normalizeProtectedDaysDetails, isEmployeeHiddenInMonth, maxConsecutiveSundaysOnDate } from '../config/schedule-constants';
 import { isWorkingShift, isBirthday, isEmployeePreferredDayOff } from './clt-rules';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
 import { getShiftClassification } from '../shifts/shift-predicates';
@@ -192,27 +192,51 @@ export function buildSundayAssignments(
         });
       }
 
-      const mustRest = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) >= 2);
-      const canWork = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) < 2);
+      // Revezamento 1x1 na nova jornada (desde 14/12/2026): quem
+      // trabalhou o domingo anterior folga este. Antes, teto
+      // configurado (padrão 2x1). Cobertura mínima continua acima
+      // do revezamento: se todos trabalharem o domingo de pico
+      // anterior, só folga quem couber sem deixar o domingo abaixo
+      // do mínimo — CLT e quem mais trabalhou domingos folgam antes,
+      // sazonais absorvem a quebra quando o piso exige.
+      const maxSundays = maxConsecutiveSundaysOnDate(
+        dateStr,
+        settings.rulesConfig?.maxConsecutiveSundays ?? 2
+      );
+      const mustRest = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) >= maxSundays);
+      const canWork = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) < maxSundays);
 
       const isEstoque = (emp: Employee) => emp.cargo === 'Estoque' || emp.role === 'Estoque' || (emp.cargo as string) === 'Estoquista';
       const regularCanWork = estoqueFixedSunday ? canWork.filter(emp => !isEstoque(emp)) : canWork;
       const estoquistasCanWork = estoqueFixedSunday ? canWork.filter(emp => isEstoque(emp)) : [];
 
       const maxRestAllowed = maxFolgas !== undefined ? Math.max(0, maxFolgas) : available.length;
-
-      mustRest.forEach(emp => {
-        if (resting.size < maxRestAllowed) {
-          resting.add(emp.id);
-        } else {
-          working.add(emp.id);
-        }
-      });
-
       const effectiveMinWorkers = Math.min(settings.minSundayWorkers, available.length);
       const neededWorkers = maxFolgas !== undefined
         ? Math.max(effectiveMinWorkers, available.length - maxRestAllowed)
         : effectiveMinWorkers;
+
+      const restCapacity = Math.max(
+        0,
+        Math.min(maxRestAllowed, available.length - neededWorkers)
+      );
+      const mustRestByPriority = [...mustRest].sort((a, b) => {
+        const seasonalA = isSeasonalEmployee(a) ? 1 : 0;
+        const seasonalB = isSeasonalEmployee(b) ? 1 : 0;
+        if (seasonalA !== seasonalB) return seasonalA - seasonalB; // CLT folga antes
+        const workedDiff = (sundayWorkedCount.get(b.id) ?? 0) - (sundayWorkedCount.get(a.id) ?? 0);
+        if (workedDiff !== 0) return workedDiff;
+        return (consecutive.get(b.id) ?? 0) - (consecutive.get(a.id) ?? 0);
+      });
+      mustRestByPriority.forEach(emp => {
+        if (resting.size < restCapacity) {
+          resting.add(emp.id);
+        } else {
+          // Piso de cobertura do domingo acima do revezamento: a
+          // quebra fica visível no badge 1x1! e na Central de Alertas.
+          working.add(emp.id);
+        }
+      });
 
       const isCaixaApto = (emp: Employee) =>
         emp.primaryRole === 'Caixa' || emp.secondaryRole === 'Caixa' || emp.cargo === 'Caixa' || emp.role === 'Caixa';
@@ -225,6 +249,13 @@ export function buildSundayAssignments(
         !isPeakSunday &&
         peakDayNums.size > 0 &&
         [1, 2, 3, 4, 5, 6].some(off => peakDayNums.has(dayNum - off));
+      // Domingo imediatamente anterior a um domingo de pico (ex.:
+      // 13/12 antes do pico de 20/12): no revezamento 1x1, quem
+      // trabalha este folga o do pico. Para o pico não ficar sem os
+      // CLT experientes (nem concentrar folga CLT no pico), os
+      // Sazonais trabalham este domingo e os CLT descansam para
+      // estarem disponíveis no domingo de pico.
+      const isSundayBeforePeakSunday = !isPeakSunday && peakDayNums.has(dayNum + 7);
 
       const compareExperienceAsc = (a: Employee, b: Employee): number => {
         // Retorna < 0 para o MAIS experiente (CLT, hiredAt mais antigo)
@@ -248,7 +279,7 @@ export function buildSundayAssignments(
         if (isPeakSunday) {
           const expCmp = compareExperienceAsc(a, b);
           if (expCmp !== 0) return expCmp;
-        } else if (hasPeakEarlierInSameWeek) {
+        } else if (hasPeakEarlierInSameWeek || isSundayBeforePeakSunday) {
           const expCmp = compareExperienceAsc(b, a);
           if (expCmp !== 0) return expCmp;
         }
@@ -339,7 +370,10 @@ export function buildSundayAssignments(
 }
 
 /**
- * Encontra infrações CLT de domingos (trabalhar 3 ou mais domingos seguidos).
+ * Encontra infrações do revezamento de domingos: acima do teto do
+ * regime vigente na data (1x1 desde 14/12/2026; antes, teto
+ * configurado/padrão 2). Inclui o domingo do mês anterior na
+ * contagem para a virada de mês não esconder a quebra.
  */
 export function findSundayViolations(
   employees: Employee[],
@@ -348,11 +382,16 @@ export function findSundayViolations(
   const violations: { empName: string; date: string }[] = [];
   const allSundays: { dateStr: string; monthKey: string; dayIdx: number }[] = [];
 
+  const prevDate = new Date(currentMY.year, currentMY.month - 1, 1);
   const currentMonthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
-  const nextDate = new Date(currentMY.year, currentMY.month + 1, 1);
-  const nextMonthKey = `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`;
-
-  const targetMonthKeys = [currentMonthKey, nextMonthKey];
+  const targetMonthKeys = [
+    `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`,
+    currentMonthKey,
+    (() => {
+      const nextDate = new Date(currentMY.year, currentMY.month + 1, 1);
+      return `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`;
+    })(),
+  ];
 
   targetMonthKeys.forEach(monthKey => {
     const [year, month] = monthKey.split('-').map(Number);
@@ -380,16 +419,14 @@ export function findSundayViolations(
       const shift = emp.shifts[sun.monthKey]?.[sun.dayIdx];
       const currentSunDate = new Date(sun.dateStr + 'T12:00:00');
 
-      if (isWorkingShift(shift)) {
+      if (isWorkingShift(shift) || (typeof shift === 'string' && shift.startsWith('FF'))) {
         if (lastSunDate) {
           const diffDays = Math.round((currentSunDate.getTime() - lastSunDate.getTime()) / (1000 * 3600 * 24));
-          if (diffDays > 7) {
-            streak = 0;
-          }
+          if (diffDays > 7) streak = 0;
         }
         streak++;
         lastSunDate = currentSunDate;
-        if (streak >= 3) {
+        if (streak > maxConsecutiveSundaysOnDate(sun.dateStr) && sun.monthKey >= currentMonthKey) {
           violations.push({ empName: emp.name, date: sun.dateStr });
         }
       } else if (shift && shift !== 'N/A') {

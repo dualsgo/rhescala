@@ -160,7 +160,7 @@ describe('Rotação e Regras de Domingos CLT', () => {
   });
 
   describe('Detecção de Violações de Domingo CLT (findSundayViolations)', () => {
-    it('detecta quando um colaborador trabalha 3 ou mais domingos seguidos', () => {
+    it('detecta quebra do 1x1 já no 2º domingo seguido trabalhado', () => {
       // 3 domingos seguidos trabalhados nos dias 1, 8 e 15 de Outubro (índices 0, 7, 14)
       const empViolator = createTestEmployee({
         id: 'emp-violator',
@@ -173,27 +173,25 @@ describe('Rotação e Regras de Domingos CLT', () => {
       const violations = findSundayViolations([empViolator], { year: 2028, month: 9 });
       expect(violations.length).toBeGreaterThanOrEqual(1);
       expect(violations[0].empName).toBe('Carlos Silva');
-      expect(violations[0].date).toBe('2028-10-15');
+      expect(violations[0].date).toBe('2028-10-08'); // 2º domingo seguido: quebra o 1x1
     });
 
-    it('não acusa violação quando o colaborador folga no máximo a cada 2 domingos trabalhados', () => {
+    it('não acusa violação quando o colaborador alterna domingo trabalhado e folga (1x1)', () => {
       const empCompliant = createTestEmployee({
         id: 'emp-ok',
         name: 'Maria Santos',
         shifts: {
           '2028-10': Array(31).fill('T').map((s, idx) => {
             // Dias de domingo: 0, 7, 14, 21, 28
-            // Trabalha dia 1 (0) e dia 8 (7), folga dia 15 (14)
-            if (idx === 14) return 'F';
+            // Alternância 1x1: trabalha 1, folga 8, trabalha 15, folga 22, trabalha 29
+            if (idx === 7 || idx === 21) return 'F';
             return 'T';
           })
         }
       });
 
       const violations = findSundayViolations([empCompliant], { year: 2028, month: 9 });
-      // Não deve violar nos primeiros 3 domingos
-      const earlyViolations = violations.filter(v => v.date <= '2028-10-15');
-      expect(earlyViolations).toHaveLength(0);
+      expect(violations).toHaveLength(0);
     });
   });
 });
