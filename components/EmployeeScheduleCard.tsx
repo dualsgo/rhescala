@@ -114,9 +114,47 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [auditLogs, employee.id]);
 
+  const [isClosingModal, setIsClosingModal] = React.useState(false);
+  const [isLockingSession, setIsLockingSession] = React.useState(false);
+
+  const handleAnimatedClose = React.useCallback(() => {
+    if (isClosingModal) return;
+    setIsClosingModal(true);
+    window.setTimeout(() => {
+      onClose();
+    }, 150);
+  }, [isClosingModal, onClose]);
+
+  const handleAnimatedLock = React.useCallback(() => {
+    if (!onLockSession || isLockingSession) return;
+    setIsLockingSession(true);
+    window.setTimeout(() => {
+      onLockSession();
+    }, 220);
+  }, [onLockSession, isLockingSession]);
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleAnimatedClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleAnimatedClose]);
+
   return (
-    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
-      <div className="bg-white dark:bg-black w-full max-w-2xl rounded-[2.5rem] shadow-2xl border border-slate-200 dark:border-zinc-800 flex flex-col max-h-[90vh] overflow-hidden animate-in zoom-in-95 duration-300">
+    <div
+      data-card-state={isClosingModal ? 'closing' : isLockingSession ? 'locking' : 'open'}
+      onClick={handleAnimatedClose}
+      className={`fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md ${
+        isClosingModal ? 'animate-backdrop-out pointer-events-none' : 'animate-fade-in'
+      }`}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`bg-white dark:bg-black w-full max-w-2xl rounded-[2.5rem] shadow-2xl border border-slate-200 dark:border-zinc-800 flex flex-col max-h-[90vh] overflow-hidden ${
+          isClosingModal ? 'animate-modal-out' : 'animate-scale-in'
+        }`}
+      >
         
         {/* Header */}
         <div className="shrink-0 px-8 py-6 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-white dark:bg-black z-10">
@@ -155,17 +193,24 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
             {!isAdmin && onLockSession && (
               <button 
                 type="button"
-                onClick={onLockSession}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 text-slate-600 dark:text-zinc-300 text-xs font-bold transition-all shadow-xs"
+                onClick={handleAnimatedLock}
+                data-session-locked={isLockingSession ? 'true' : undefined}
+                className={`tactile-press min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-bold shadow-xs ${
+                  isLockingSession
+                    ? 'bg-emerald-600 border-emerald-700 text-white animate-badge-pop official-sheen'
+                    : 'border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 text-slate-600 dark:text-zinc-300'
+                }`}
                 title="Bloquear sessão individual e exigir senha no próximo acesso"
               >
-                <Icon name="lock" className="text-sm text-orange-500" />
-                <span className="hidden sm:inline">Bloquear</span>
+                <Icon name={isLockingSession ? 'verified_user' : 'lock'} className={`text-sm ${isLockingSession ? 'text-white' : 'text-orange-500'}`} />
+                <span className="hidden sm:inline">{isLockingSession ? 'Sessão Protegida' : 'Bloquear'}</span>
               </button>
             )}
             <button 
-              onClick={onClose}
-              className="w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-900 flex items-center justify-center text-slate-400 transition-colors"
+              type="button"
+              onClick={handleAnimatedClose}
+              aria-label="Fechar cartão individual"
+              className="tactile-press w-11 h-11 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-900 flex items-center justify-center text-slate-400"
             >
               <Icon name="close" className="text-2xl" />
             </button>

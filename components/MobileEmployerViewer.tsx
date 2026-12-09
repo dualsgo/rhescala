@@ -1048,14 +1048,15 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  {roster.map(({ emp, hour, shift }) => {
+                  {roster.map(({ emp, hour, shift }, idx) => {
                     const isMe = emp.id === currentEmp?.id;
                     const empRole = normalizeEmployeeRole(emp.cargo || emp.role);
                     const meta = ROLE_VISUAL_MAP[empRole];
                     return (
                       <div 
                         key={emp.id}
-                        className={`p-2.5 rounded-xl flex items-center justify-between gap-2.5 min-h-[48px] ${
+                        style={{ '--stagger-idx': idx } as React.CSSProperties}
+                        className={`stagger-item p-2.5 rounded-xl flex items-center justify-between gap-2.5 min-h-[48px] ${
                           isMe ? 'bg-orange-50 dark:bg-orange-950/30 ring-1 ring-orange-400' : 'bg-zinc-50/80 dark:bg-zinc-800/50'
                         }`}
                       >
@@ -1285,7 +1286,19 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
         aria-label="Navegação móvel"
         className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 px-3 py-1 shadow-lg pb-[max(env(safe-area-inset-bottom),0.5rem)]"
       >
-        <div className="grid grid-cols-4 max-w-md mx-auto items-center">
+        <div className="relative grid grid-cols-4 max-w-md mx-auto items-center">
+          <span
+            aria-hidden="true"
+            data-sliding-pill="mobile-viewer-tabs"
+            style={{
+              transform: `translateX(${
+                (['hoje', 'semana', 'equipe', 'mes'].indexOf(activeTab) * 100)
+              }%)`,
+            }}
+            className="sliding-pill pointer-events-none absolute bottom-0.5 left-0 w-1/4 flex justify-center"
+          >
+            <span className="w-6 h-1 rounded-full bg-orange-500" />
+          </span>
           {[
             { id: 'hoje', label: 'Hoje', title: 'Meu Dia', icon: 'today' },
             { id: 'semana', label: '7 Dias', title: 'Semana', icon: 'date_range' },
@@ -1298,13 +1311,13 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as 'hoje' | 'semana' | 'equipe' | 'mes')}
-                className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center rounded-xl transition-all relative active:scale-95 ${
+                className={`tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center rounded-xl relative ${
                   isActive 
                     ? 'text-orange-600 dark:text-orange-400 font-black' 
                     : 'text-zinc-500 dark:text-zinc-400 font-medium hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
-                <div className={`p-1 rounded-xl transition-all ${isActive ? 'bg-orange-50 dark:bg-orange-950/50 scale-105' : ''}`}>
+                <div className={`p-1 rounded-xl transition-transform duration-150 ${isActive ? 'bg-orange-50 dark:bg-orange-950/50 scale-105' : ''}`}>
                   <Icon name={tab.icon} className="text-xl" />
                 </div>
                 <span className="text-[11px] tracking-tight truncate mt-0.5 font-bold">
@@ -1312,9 +1325,6 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                 </span>
                 {/* Texto secundário para leitores de tela e cobertura de testes */}
                 <span className="sr-only">{tab.label}</span>
-                {isActive && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-orange-500 absolute bottom-0.5" />
-                )}
               </button>
             );
           })}

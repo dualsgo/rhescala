@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Icon } from './Icon';
 import { MonthYear, SyncStatus, TacticalDisplayMode } from '../types';
 import { ActionsOptionsModal } from './ActionsOptionsModal';
@@ -138,6 +138,30 @@ export const Header: React.FC<HeaderProps> = ({
   const [internalMobileMenu, setInternalMobileMenu] = useState(false);
   const showMobileMenu = isMobileMenuOpen !== undefined ? isMobileMenuOpen : internalMobileMenu;
   const setShowMobileMenu = onToggleMobileMenu || setInternalMobileMenu;
+
+  // Regra do Pico-Fim + Ação Secundária: brilho e pop celebratório ao Oficializar a Escala
+  const prevValidatedRef = useRef(isValidated);
+  const [justOfficialized, setJustOfficialized] = useState(false);
+  const [viewPillStretching, setViewPillStretching] = useState(false);
+
+  useEffect(() => {
+    if (!prevValidatedRef.current && isValidated) {
+      setJustOfficialized(true);
+      const t = window.setTimeout(() => setJustOfficialized(false), 1400);
+      prevValidatedRef.current = isValidated;
+      return () => window.clearTimeout(t);
+    }
+    prevValidatedRef.current = isValidated;
+  }, [isValidated]);
+
+  const handlePrimaryViewSwitch = (nextView: 'grid' | 'analysis') => {
+    if (currentView !== nextView) {
+      setViewPillStretching(true);
+      window.setTimeout(() => setViewPillStretching(false), 180);
+    }
+    closeAllMenus();
+    onViewChange(nextView);
+  };
 
   const closeAllMenus = () => {
     setShowConfigMenu(false);
@@ -489,20 +513,21 @@ export const Header: React.FC<HeaderProps> = ({
             }`} />
           </div>
 
-          {/* Status Oficial vs Rascunho */}
+          {/* Status Oficial vs Rascunho (Regra do Pico-Fim + Ação Secundária) */}
           <button
             type="button"
             onClick={isReadOnly ? undefined : onToggleValidation}
+            data-just-officialized={justOfficialized ? 'true' : undefined}
             aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
-            className={`hidden md:flex items-center gap-1 sm:gap-1.5 px-2 py-1 rounded-xl border font-bold text-[11px] tabular-nums uppercase tracking-wider transition-all shadow-xs shrink-0 min-h-[34px] ${
+            className={`tactile-press hidden md:flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 rounded-xl border font-bold text-[11px] tabular-nums uppercase tracking-wider shadow-xs shrink-0 min-h-[34px] ${
               isValidated
-                ? 'bg-emerald-500 text-white border-emerald-600 shadow-emerald-500/20'
+                ? `bg-emerald-500 text-white border-emerald-600 shadow-emerald-500/20 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-400/50' : ''}`
                 : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-            } ${isReadOnly ? 'cursor-default' : 'hover:scale-[1.02] active:scale-95'}`}
+            } ${isReadOnly ? 'cursor-default' : 'hover:scale-[1.02]'}`}
             title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Oficializada! Clique para alternar para Rascunho' : 'Rascunho. Clique para oficializar escala')}
           >
-            <Icon name={isValidated ? 'verified' : 'pending_actions'} className="text-xs sm:text-sm shrink-0" />
-            <span className="hidden 2xl:inline">{isValidated ? 'Oficial' : 'Rascunho'}</span>
+            <Icon name={isValidated ? 'verified' : 'pending_actions'} className={`text-xs sm:text-sm shrink-0 ${justOfficialized ? 'scale-110 transition-transform' : ''}`} />
+            <span className="hidden 2xl:inline">{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Rascunho'}</span>
           </button>
         </div>
 
@@ -513,23 +538,34 @@ export const Header: React.FC<HeaderProps> = ({
         {!isReadOnly && (
           <div className="hidden lg:flex items-center justify-center shrink-0">
             <nav className="flex items-center gap-1 xl:gap-1.5 shrink-0">
-              {/* 1. GRUPO VISÃO: GRADE & DETALHADA (ANALISE) */}
+              {/* 1. GRUPO VISÃO: GRADE & DETALHADA (ANALISE) COM PÍLULA DESLIZANTE */}
               <div 
-                className="flex items-center bg-zinc-100 dark:bg-zinc-900 p-0.5 rounded-xl border border-zinc-200/60 dark:border-zinc-800 shrink-0 shadow-2xs"
+                className="relative grid grid-cols-2 items-center bg-zinc-100 dark:bg-zinc-900 p-0.5 rounded-xl border border-zinc-200/60 dark:border-zinc-800 shrink-0 shadow-2xs overflow-hidden"
                 role="group"
                 aria-label="Modos de Visão da Escala"
               >
+                {(currentView === 'grid' || currentView === 'analysis') && (
+                  <span
+                    aria-hidden="true"
+                    data-sliding-pill="header-view"
+                    data-stretching={viewPillStretching ? 'true' : 'false'}
+                    style={{
+                      '--pill-x': currentView === 'analysis' ? '100%' : '0%',
+                      transform: viewPillStretching
+                        ? undefined
+                        : `translateX(${currentView === 'analysis' ? '100%' : '0%'})`,
+                    } as React.CSSProperties}
+                    className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg bg-white dark:bg-zinc-800 shadow-xs"
+                  />
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    closeAllMenus();
-                    onViewChange('grid');
-                  }}
+                  onClick={() => handlePrimaryViewSwitch('grid')}
                   aria-label="Grade"
                   title="Visualizar Grade"
-                  className={`px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`tactile-press relative z-10 px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
                     currentView === 'grid' 
-                      ? 'bg-white dark:bg-zinc-800 shadow-xs text-orange-600 dark:text-orange-400 font-black' 
+                      ? 'text-orange-600 dark:text-orange-400 font-black' 
                       : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
                   }`}
                 >
@@ -539,15 +575,12 @@ export const Header: React.FC<HeaderProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    closeAllMenus();
-                    onViewChange('analysis');
-                  }}
+                  onClick={() => handlePrimaryViewSwitch('analysis')}
                   aria-label="Análise"
                   title="Visualizar Análise"
-                  className={`px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`tactile-press relative z-10 px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
                     currentView === 'analysis' 
-                      ? 'bg-white dark:bg-zinc-800 shadow-xs text-orange-600 dark:text-orange-400 font-black' 
+                      ? 'text-orange-600 dark:text-orange-400 font-black' 
                       : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
                   }`}
                 >
@@ -618,7 +651,8 @@ export const Header: React.FC<HeaderProps> = ({
                 {showRoutinesMenu && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-[min(760px,92vw)] max-h-[80vh] overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-3 animate-in fade-in slide-in-from-top-1 duration-150 text-zinc-800 dark:text-zinc-100"
+                    style={{ '--popover-origin': 'top center' } as React.CSSProperties}
+                    className="animate-popover-origin absolute top-full left-1/2 -translate-x-1/2 mt-2 w-[min(760px,92vw)] max-h-[80vh] overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-3 text-zinc-800 dark:text-zinc-100"
                   >
                     <div className="grid grid-cols-3 gap-3">
                       {/* Coluna 1: Rotinas de Loja */}
@@ -890,12 +924,12 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={onManualSave}
                 disabled={isSaving}
                 aria-label={isSaving ? 'Salvando escala...' : isJustSaved ? 'Escala salva com sucesso' : 'Salvar escala agora (Atalho Ctrl+S)'}
-                className={`hidden sm:flex items-center gap-1 px-2.5 min-h-[34px] rounded-lg border font-bold text-[11px] sm:text-xs tabular-nums uppercase tracking-wider transition-all shadow-xs shrink-0 ${
+                className={`tactile-press hidden sm:flex items-center gap-1 px-2.5 min-h-[34px] rounded-lg border font-bold text-[11px] sm:text-xs tabular-nums uppercase tracking-wider shadow-xs shrink-0 ${
                   isJustSaved
-                    ? 'bg-emerald-600 border-emerald-700 text-white shadow-emerald-500/30 scale-[1.02]'
+                    ? 'bg-emerald-600 border-emerald-700 text-white shadow-emerald-500/30 animate-badge-pop official-sheen'
                     : isSaving
                     ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 animate-pulse'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 hover:scale-[1.02] active:scale-95 shadow-emerald-500/20'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 hover:scale-[1.02] shadow-emerald-500/20'
                 }`}
                 title="Salvar escala agora para garantir que as alterações sejam preservadas (Atalho: Ctrl+S)"
               >
@@ -943,7 +977,8 @@ export const Header: React.FC<HeaderProps> = ({
               {showPrepareMenu && (
                 <div 
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute top-full right-0 mt-2 w-80 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-2.5 flex flex-col gap-2 animate-in fade-in slide-in-from-top-1 duration-150 text-zinc-800 dark:text-zinc-100"
+                  style={{ '--popover-origin': 'top right' } as React.CSSProperties}
+                  className="animate-popover-origin absolute top-full right-0 mt-2 w-80 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-2.5 flex flex-col gap-2 text-zinc-800 dark:text-zinc-100"
                 >
                   {/* Header */}
                   <div className="px-2 py-1.5 border-b border-zinc-100 dark:border-zinc-800">

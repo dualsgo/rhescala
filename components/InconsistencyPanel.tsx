@@ -316,7 +316,10 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
             onClick={() => setOpen(false)}
           />
 
-          <div className="absolute top-full right-0 mt-2 z-50 w-[480px] bg-white  rounded-2xl border border-slate-200  shadow-2xl overflow-hidden animate-fade-in transition-colors">
+          <div
+            style={{ '--popover-origin': 'top right' } as React.CSSProperties}
+            className="animate-popover-origin absolute top-full right-0 mt-2 z-50 w-[480px] bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden transition-colors"
+          >
             {/* Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100  bg-slate-50 ">
               <div className="flex items-center gap-2">
@@ -364,13 +367,14 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
             {/* Issues list */}
             {/* Issues list — purely driven by live issues array, no stale state */}
             <div className="divide-y divide-slate-100  max-h-80 overflow-y-auto custom-scrollbar">
-              {issues.map((issue) => {
+              {issues.map((issue, idx) => {
                 const empObj = employees.find(e => e.id === issue.empId);
                 const displayName = getShortName(empObj?.name ?? issue.empName, employees);
                 return (
                   <div
                     key={issue.id}
-                    className="px-5 py-4 bg-white  hover:bg-slate-50/60  transition-colors"
+                    style={{ '--stagger-idx': idx } as React.CSSProperties}
+                    className="stagger-item px-5 py-4 bg-white hover:bg-slate-50/60 transition-colors"
                   >
                     <div className="flex items-start gap-3">
                       {/* Severity icon */}

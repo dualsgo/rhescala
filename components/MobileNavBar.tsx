@@ -48,7 +48,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
               onViewChange('grid');
             }
           }}
-          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${
+          className={`tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center py-1 px-1 rounded-xl relative ${
             isEscalaActive 
               ? 'text-orange-600 dark:text-orange-400 font-black' 
               : 'text-zinc-500 dark:text-zinc-400 font-medium hover:text-zinc-800 dark:hover:text-zinc-200'
@@ -73,7 +73,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
         <button
           type="button"
           onClick={onGoToToday}
-          className="min-h-[44px] min-w-[44px] flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 font-medium active:scale-95"
+          className="tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center py-1 px-1 rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 font-medium"
           title="Ver o dia de hoje"
         >
           <div className="p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">

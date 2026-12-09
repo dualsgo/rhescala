@@ -516,13 +516,21 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               </div>
             )}
 
-            {/* Mode Switcher (Colaborador vs Equipe) */}
-            <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1">
+            {/* Mode Switcher (Colaborador vs Equipe) com Pílula Deslizante */}
+            <div className="relative grid grid-cols-2 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl overflow-hidden">
+              <span
+                aria-hidden="true"
+                data-sliding-pill="analysis-mode"
+                style={{
+                  transform: `translateX(${viewMode === 'team' ? '100%' : '0%'})`,
+                }}
+                className="sliding-pill pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-white dark:bg-zinc-900 shadow-xs"
+              />
               <button
                 onClick={() => setViewMode('individual')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`tactile-press relative z-10 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
                   viewMode === 'individual'
-                    ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
+                    ? 'text-orange-600 dark:text-orange-400'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
@@ -531,9 +539,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               </button>
               <button
                 onClick={() => setViewMode('team')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`tactile-press relative z-10 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
                   viewMode === 'team'
-                    ? 'bg-white dark:bg-zinc-900 text-orange-600 dark:text-orange-400 shadow-xs'
+                    ? 'text-orange-600 dark:text-orange-400'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
@@ -815,7 +823,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               </div>
 
               <div className="flex-1 overflow-y-auto p-2 space-y-1.5 custom-scrollbar">
-                {filteredSummaries.map(s => {
+                {filteredSummaries.map((s, idx) => {
                   const isSelected = selectedSummary?.emp.id === s.emp.id;
                   const roleKey = normalizeEmployeeRole(s.emp.cargo || s.emp.role || 'Vendas');
                   const roleConfig = ROLE_VISUAL_MAP[roleKey];
@@ -824,7 +832,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     <button
                       key={s.emp.id}
                       onClick={() => setSelectedEmpId(s.emp.id)}
-                      className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2.5 ${
+                      style={{ '--stagger-idx': idx } as React.CSSProperties}
+                      className={`stagger-item tactile-press w-full text-left p-3 rounded-xl border flex items-center justify-between gap-2.5 ${
                         isSelected
                           ? 'bg-orange-50 dark:bg-orange-950/30 border-orange-400 dark:border-orange-500/50 shadow-xs ring-1 ring-orange-400/40'
                           : 'bg-white dark:bg-zinc-900 border-zinc-200/80 dark:border-zinc-800/80 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300'

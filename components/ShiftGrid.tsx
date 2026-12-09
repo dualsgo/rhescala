@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { Employee, ShiftType, MonthYear, Holiday, JornadaSettings, ScheduleDiffItem, TacticalDisplayMode, ProtectedDaysConfig, DECISION_REASON_LABELS, EmployeeRole, EMPLOYEE_ROLES, ROLE_METADATA_MAP, normalizeEmployeeRole } from '../types';
 import { Icon } from './Icon';
 import { SHIFT_HOURS, buildHolidaySet, getNationalHolidays, getShortName, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS, isEmployeeActiveInMonth, isEmployeeHiddenInMonth, isEmployeeEligibleForMonth, PLACEHOLDER_EMPLOYEE_ID, normalizeProtectedDaysConfig, getTacticalLabel, getTacticalCellCode, getTacticalEmoji } from '../constants';
@@ -142,6 +142,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   }, [eligibleEmployeesInMonth, monthKey]);
 
   const [hasScrolled, setHasScrolled] = useState(false);
+  const [isHorizontallyScrolled, setIsHorizontallyScrolled] = useState(false);
   const [internalSelectedGroup, setInternalSelectedGroup] = useState<string | null>(null);
   const selectedGroup = propSelectedGroup !== undefined ? propSelectedGroup : internalSelectedGroup;
 
@@ -191,8 +192,15 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     return 'cubes';
   });
 
+  const [layoutPillStretching, setLayoutPillStretching] = useState(false);
   const handleSetGridLayoutMode = useCallback((mode: 'cubes' | 'traditional') => {
-    setGridLayoutMode(mode);
+    setGridLayoutMode(prev => {
+      if (prev !== mode) {
+        setLayoutPillStretching(true);
+        window.setTimeout(() => setLayoutPillStretching(false), 180);
+      }
+      return mode;
+    });
     try {
       localStorage.setItem('rhescala_grid_layout_mode', mode);
     } catch {}
@@ -201,21 +209,73 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   const [focusSelectedDay, setFocusSelectedDay] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [verifiedEmpIds, setVerifiedEmpIds] = useState<string[]>([]);
+  const [previewVerifyEmpId, setPreviewVerifyEmpId] = useState<string | null>(null);
+  const [deniedCellKey, setDeniedCellKey] = useState<string | null>(null);
+  const [deniedRowEmpId, setDeniedRowEmpId] = useState<string | null>(null);
+  const deniedTimerRef = useRef<number | null>(null);
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const pendingFlipTops = useRef<Map<string, number>>(new Map());
+
+  const triggerDeniedFeedback = useCallback((cellKey: string, lockedEmpId?: string) => {
+    if (deniedTimerRef.current) window.clearTimeout(deniedTimerRef.current);
+    setDeniedCellKey(cellKey);
+    setDeniedRowEmpId(lockedEmpId || null);
+    deniedTimerRef.current = window.setTimeout(() => {
+      setDeniedCellKey(null);
+      setDeniedRowEmpId(null);
+    }, 260);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (deniedTimerRef.current) window.clearTimeout(deniedTimerRef.current);
+    };
+  }, []);
 
   // Limpa automaticamente as marcações temporárias "OK" ao sair do Modo Editor ou trocar de mês
   useEffect(() => {
     if (!isEditable) {
       setVerifiedEmpIds([]);
+      setPreviewVerifyEmpId(null);
     }
   }, [isEditable, monthKey]);
 
   const verifiedSet = useMemo(() => new Set(verifiedEmpIds), [verifiedEmpIds]);
 
   const toggleVerifyEmployee = useCallback((empId: string) => {
+    pendingFlipTops.current.clear();
+    rowRefs.current.forEach((el, id) => {
+      pendingFlipTops.current.set(id, el.getBoundingClientRect().top);
+    });
+    setPreviewVerifyEmpId(null);
     setVerifiedEmpIds(prev =>
       prev.includes(empId) ? prev.filter(id => id !== empId) : [...prev, empId]
     );
   }, []);
+
+  // Continuidade Espacial (FLIP) e Animação Interrompível ao mover linha marcada "OK" para o topo
+  useLayoutEffect(() => {
+    if (pendingFlipTops.current.size === 0) return;
+    const prevTops = new Map<string, number>(pendingFlipTops.current);
+    pendingFlipTops.current.clear();
+
+    prevTops.forEach((prevTop, id) => {
+      const el = rowRefs.current.get(id);
+      if (!el) return;
+      const nextTop = el.getBoundingClientRect().top;
+      const deltaY = prevTop - nextTop;
+      if (Math.abs(deltaY) > 1) {
+        el.style.transition = 'none';
+        el.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => {
+            el.style.transition = 'transform 240ms var(--ease-ios)';
+            el.style.transform = '';
+          });
+        }
+      }
+    });
+  }, [verifiedEmpIds]);
 
   const VERIFIED_GROUP_NAME = '✓ Conferidos (OK)';
 
@@ -993,15 +1053,27 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {/* Alternador Cubos (7 Dias) vs Tradicional */}
-              <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200 dark:border-zinc-700">
+              {/* Alternador Cubos (7 Dias) vs Tradicional com Pílula Deslizante Elástica */}
+              <div className="relative grid grid-cols-2 items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200 dark:border-zinc-700 overflow-hidden">
+                <span
+                  aria-hidden="true"
+                  data-sliding-pill="grid-layout"
+                  data-stretching={layoutPillStretching ? 'true' : 'false'}
+                  style={{
+                    '--pill-x': gridLayoutMode === 'traditional' ? '100%' : '0%',
+                    transform: layoutPillStretching
+                      ? undefined
+                      : `translateX(${gridLayoutMode === 'traditional' ? '100%' : '0%'})`,
+                  } as React.CSSProperties}
+                  className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg bg-orange-500 shadow-sm"
+                />
                 <button
                   type="button"
                   onClick={() => handleSetGridLayoutMode('cubes')}
                   aria-pressed={gridLayoutMode === 'cubes'}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                  className={`tactile-press relative z-10 flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider whitespace-nowrap ${
                     gridLayoutMode === 'cubes'
-                      ? 'bg-orange-500 text-white shadow-sm'
+                      ? 'text-white'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                   title="Visão em Cubos (7 em 7 dias) estilo Tabela Periódica com todas as informações internas"
@@ -1013,9 +1085,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   type="button"
                   onClick={() => handleSetGridLayoutMode('traditional')}
                   aria-pressed={gridLayoutMode === 'traditional'}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                  className={`tactile-press relative z-10 flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider whitespace-nowrap ${
                     gridLayoutMode === 'traditional'
-                      ? 'bg-orange-500 text-white shadow-sm'
+                      ? 'text-white'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                   title="Visão Tradicional com todos os dias do mês lado a lado"
@@ -1275,15 +1347,27 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
           {/* Lado Direito: Modos de Exibição & Controles */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Alternador Cubos (7 Dias) vs Tradicional */}
-            <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-2xs">
+            {/* Alternador Cubos (7 Dias) vs Tradicional com Pílula Deslizante Elástica */}
+            <div className="relative grid grid-cols-2 items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-2xs overflow-hidden">
+              <span
+                aria-hidden="true"
+                data-sliding-pill="grid-layout"
+                data-stretching={layoutPillStretching ? 'true' : 'false'}
+                style={{
+                  '--pill-x': gridLayoutMode === 'traditional' ? '100%' : '0%',
+                  transform: layoutPillStretching
+                    ? undefined
+                    : `translateX(${gridLayoutMode === 'traditional' ? '100%' : '0%'})`,
+                } as React.CSSProperties}
+                className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg bg-orange-500 shadow-sm"
+              />
               <button
                 type="button"
                 onClick={() => handleSetGridLayoutMode('cubes')}
                 aria-pressed={gridLayoutMode === 'cubes'}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                className={`tactile-press relative z-10 flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider whitespace-nowrap ${
                   gridLayoutMode === 'cubes'
-                    ? 'bg-orange-500 text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
                 title="Visão em Cubos (7 em 7 dias) estilo Tabela Periódica com badges e informações dentro do cubo"
@@ -1295,9 +1379,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 type="button"
                 onClick={() => handleSetGridLayoutMode('traditional')}
                 aria-pressed={gridLayoutMode === 'traditional'}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                className={`tactile-press relative z-10 flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider whitespace-nowrap ${
                   gridLayoutMode === 'traditional'
-                    ? 'bg-orange-500 text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
                 title="Visão Tradicional completa com todos os dias do mês lado a lado"
@@ -1775,15 +1859,19 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       }`}>
         <div 
           ref={scrollContainerRef}
+          data-scrolled-x={isHorizontallyScrolled ? 'true' : 'false'}
           className="overflow-auto custom-scrollbar flex-1"
           onScroll={(e) => {
-            if (!hasScrolled && e.currentTarget.scrollLeft > 10) setHasScrolled(true);
+            const sl = e.currentTarget.scrollLeft;
+            if (!hasScrolled && sl > 10) setHasScrolled(true);
+            const nextScrolled = sl > 4;
+            if (nextScrolled !== isHorizontallyScrolled) setIsHorizontallyScrolled(nextScrolled);
           }}
         >
           <table className="w-full border-separate border-spacing-0">
             <thead className="sticky top-0 z-40 bg-zinc-50 dark:bg-zinc-900 shadow-xs">
               <tr className="bg-zinc-50 dark:bg-zinc-900/50">
-                <th className="sticky top-0 left-0 z-[60] bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px] shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_12px_-2px_rgba(0,0,0,0.4)]">
+                <th className="sticky-scroll-shadow sticky top-0 left-0 z-[60] bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
                   <div className="flex flex-col justify-center gap-1 min-h-[44px]">
                     {/* Linha 1: Título e Visibilidade de Ocultos */}
                     <div className="flex items-center justify-between">
@@ -2161,20 +2249,31 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                       {/* Employee Rows */}
                       {!isCollapsed && emps.map(emp => {
                         const isRowVerified = Boolean(isEditable && !isReadOnly && verifiedSet.has(emp.id));
+                        const isAnticipatingVerify = Boolean(isEditable && !isReadOnly && previewVerifyEmpId === emp.id && !isRowVerified);
+                        const isRowDenied = deniedRowEmpId === emp.id;
                         return (
                           <tr 
                             key={emp.id}
+                            ref={(el) => {
+                              if (el) rowRefs.current.set(emp.id, el);
+                              else rowRefs.current.delete(emp.id);
+                            }}
                             data-verified={isRowVerified ? 'true' : undefined}
+                            data-anticipate-ok={isAnticipatingVerify ? 'true' : undefined}
                             className={`transition-colors group/row ${
                               isRowVerified
                                 ? 'bg-emerald-50/70 hover:bg-emerald-100/60 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40'
-                                : 'hover:bg-zinc-50/50 dark:hover:bg-zinc-800/50'
+                                : isAnticipatingVerify
+                                  ? 'bg-emerald-50/40 dark:bg-emerald-950/15 ring-1 ring-inset ring-emerald-400/60'
+                                  : 'hover:bg-zinc-50/50 dark:hover:bg-zinc-800/50'
                             }`}
                           >
-                             <td className={`sticky left-0 z-[10] border-b border-r py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[4px_0_12px_-2px_rgba(0,0,0,0.4)] transition-all ${
+                             <td className={`sticky-scroll-shadow sticky left-0 z-[10] border-b border-r py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] ${
                                isRowVerified
                                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-200 dark:border-emerald-800/70 border-l-4 border-l-emerald-500'
-                                 : 'bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800'
+                                 : isAnticipatingVerify
+                                   ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 border-l-4 border-l-emerald-400'
+                                   : 'bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800'
                              }`}>
                                <button 
                                  type="button"
@@ -2209,6 +2308,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                          role="button"
                                          tabIndex={0}
                                          aria-pressed={isRowVerified}
+                                         onMouseEnter={() => setPreviewVerifyEmpId(emp.id)}
+                                         onMouseLeave={() => setPreviewVerifyEmpId(prev => (prev === emp.id ? null : prev))}
+                                         onFocus={() => setPreviewVerifyEmpId(emp.id)}
+                                         onBlur={() => setPreviewVerifyEmpId(prev => (prev === emp.id ? null : prev))}
                                          onClick={(e) => {
                                            e.stopPropagation();
                                            toggleVerifyEmployee(emp.id);
@@ -2230,9 +2333,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                              ? `Destravar escala de ${emp.name}`
                                              : `Marcar escala de ${emp.name} como OK`
                                          }
-                                         className={`px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider flex items-center gap-0.5 transition-all cursor-pointer select-none ${
+                                         className={`tactile-press min-h-[28px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-0.5 cursor-pointer select-none ${
+                                           isRowDenied ? 'animate-shake-deny ring-2 ring-amber-500' : ''
+                                         } ${
                                            isRowVerified
-                                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs ring-1 ring-emerald-700/40'
+                                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs ring-1 ring-emerald-700/40 animate-badge-pop'
                                              : 'border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500 hover:text-white hover:border-emerald-500'
                                          }`}
                                        >
@@ -2256,7 +2361,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                          }}
                                          title={`Atualizar pré-definições de ${emp.name} (horários, folgas ou completo)`}
                                          aria-label={`Atualizar pré-definições de ${emp.name}`}
-                                         className="w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-indigo-600 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-all cursor-pointer"
+                                         className="tactile-press w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-indigo-600 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 cursor-pointer"
                                        >
                                          <Icon name="tune" className="text-xs" />
                                        </span>
@@ -2397,7 +2502,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                 } else if (streak >= 1) {
                                   sixByOneBadge = {
                                     text: `${streak}/${maxStreak}`,
-                                    className: 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 shadow-2xs',
+                                    className: 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 shadow-2xs opacity-55 group-hover/row:opacity-100',
                                     title: `${streak}º dia consecutivo de trabalho no ciclo ${effectiveJornada}.`,
                                     isHoverOnly: densityMode === 'clean'
                                   };
@@ -2444,7 +2549,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                     } else if (finalSundayStreak === 1) {
                                       sundayBadge = {
                                         text: '1D',
-                                        className: 'bg-zinc-700 dark:bg-zinc-700 text-white shadow-xs ring-1 ring-white dark:ring-zinc-900',
+                                        className: 'bg-zinc-700 dark:bg-zinc-700 text-white shadow-xs ring-1 ring-white dark:ring-zinc-900 opacity-60 group-hover/row:opacity-100',
                                         title: '1º Domingo Consecutivo Trabalhado: Pode trabalhar mais 1 domingo antes da folga obrigatória.',
                                         isHoverOnly: densityMode === 'clean'
                                       };
@@ -2574,10 +2679,20 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   return baseTitle;
                                 })();
 
+                                const cellIdentityKey = `${emp.id}_${d.dateStr}`;
+                                const isCellDenied = deniedCellKey === cellIdentityKey;
+                                const handleBlockedCellTap = () => {
+                                  if (isEditable && !isReadOnly && (isRowVerified || shift === 'N/A')) {
+                                    triggerDeniedFeedback(cellIdentityKey, isRowVerified ? emp.id : undefined);
+                                  }
+                                };
+
                                 return (
                                   <td
                                     key={d.dateStr}
                                     data-5x2-cell={in5x2Win ? (emp5x2Eval?.status || 'active') : undefined}
+                                    data-shake-denied={isCellDenied ? 'true' : undefined}
+                                    onClick={handleBlockedCellTap}
                                     className={`${
                                       effectiveLayoutMode === 'cubes'
                                         ? 'p-1.5 min-w-[116px] w-[calc((100%-240px)/7)] align-middle'
@@ -2592,7 +2707,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                 ? `border-slate-300/70 dark:border-zinc-800 bg-slate-200/45 dark:bg-zinc-900/80 ${isStoreClosed ? 'border-x border-x-slate-300/80 dark:border-x-zinc-700' : d.isHoliday ? 'border-x border-x-amber-200/80 dark:border-x-amber-900/45' : d.isSunday ? 'border-x border-x-rose-200/75 dark:border-x-rose-900/40' : ''}`
                                                 : `border-zinc-100 dark:border-zinc-800 ${specialColBodyClass}`
                                           }`
-                                    } text-center transition-all relative ${pastDimClass} ${non5x2DimClass} ${focusDimColClass} ${focusHighlight} ${
+                                    } text-center transition-colors relative ${isCellDenied ? 'animate-shake-deny' : ''} ${pastDimClass} ${non5x2DimClass} ${focusDimColClass} ${focusHighlight} ${
                                       !isReadOnly && hasCellViolation
                                         ? 'ring-2 ring-inset ring-red-500 bg-red-500/10'
                                         : !isReadOnly && isSundayWarning
@@ -2605,8 +2720,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                       /* MODO CUBOS (7 EM 7 DIAS) — ESTILO TABELA PERIÓDICA           */
                                       /* ============================================================ */
                                       <div
-                                        onClick={() => { if (!d.isAdjacentMonth) onSelectDay(dayIdx); }}
-                                        className={`relative group flex flex-col justify-between w-full min-h-[100px] p-2 rounded-2xl border-2 transition-all shadow-xs hover:shadow-md cursor-pointer select-none ${cellStyle.bg} ${cellStyle.border} ${
+                                        onClick={() => {
+                                          if (!d.isAdjacentMonth) onSelectDay(dayIdx);
+                                          handleBlockedCellTap();
+                                        }}
+                                        className={`tactile-press relative group flex flex-col justify-between w-full min-h-[100px] p-2 rounded-2xl border-2 shadow-xs hover:shadow-md cursor-pointer select-none ${cellStyle.bg} ${cellStyle.border} ${
                                           dayRequest
                                             ? dayRequest.status === 'granted'
                                               ? 'ring-2 ring-emerald-500/80'
@@ -2917,10 +3035,13 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         {/* Botão Principal de Turno com Explicabilidade Algorítmica */}
                                         <button
                                           type="button"
-                                          onClick={() => onSelectDay(d.num - 1)}
+                                          onClick={() => {
+                                            onSelectDay(d.num - 1);
+                                            handleBlockedCellTap();
+                                          }}
                                           aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])] : ''}`}
                                           title={buttonTitle}
-                                          className={`${isCompactMode ? 'w-8 h-8 rounded-lg' : 'w-10 h-10 rounded-xl'} flex items-center justify-center font-bold transition-all shadow-xs relative border ${cellStyle.bg} ${cellStyle.text} ${cellStyle.border} ${
+                                          className={`tactile-press ${isCompactMode ? 'w-8 h-8 rounded-lg' : 'w-10 h-10 rounded-xl'} flex items-center justify-center font-bold shadow-xs relative border ${cellStyle.bg} ${cellStyle.text} ${cellStyle.border} ${
                                             dayRequest ? (
                                               dayRequest.status === 'granted' ? 'ring-1.5 ring-emerald-500/80' :
                                               dayRequest.status === 'refused' ? 'ring-1.5 ring-red-500/80' :
