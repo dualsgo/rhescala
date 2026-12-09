@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Employee, MonthYear, ShiftType, JornadaSettings, normalizeEmployeeRole, ROLE_METADATA_MAP } from '../types';
+import { Employee, MonthYear, ShiftType, JornadaSettings } from '../types';
 import { Icon } from './Icon';
 import { getShortName, isEmployeeActiveOnDay, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS } from '../constants';
 import { getShiftClassification, isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
@@ -381,15 +381,11 @@ export const MobileDayScheduleView: React.FC<MobileDayScheduleViewProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate font-medium">
-              {item.emp.cargo || 'Colaborador'}
-            </p>
           </div>
         </div>
 
-        {/* Lado Direito: Turno, Horário & Posição */}
+        {/* Lado Direito: Turno & Horário (sem funções na grade) */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Horário ou Posição Tática */}
           {!isFolga && (
             <div className="text-right">
               {item.hour ? (
@@ -401,15 +397,6 @@ export const MobileDayScheduleView: React.FC<MobileDayScheduleViewProps> = ({
                   Padrão
                 </span>
               )}
-              {(() => {
-                const role = normalizeEmployeeRole(item.emp.cargo || item.emp.role);
-                const meta = ROLE_METADATA_MAP[role];
-                return (
-                  <span className={`px-1.5 py-0.5 rounded-md border text-[11px] font-black uppercase tracking-wider inline-block mt-0.5 ${meta.badgeColor}`}>
-                    {meta.label} ({meta.code})
-                  </span>
-                );
-              })()}
             </div>
           )}
 

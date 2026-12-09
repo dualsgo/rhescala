@@ -173,9 +173,12 @@ describe('Filtro "Somente quem está trabalhando" (ocultar folgas ao selecionar 
     expect(getTbodyText()).not.toContain('FABIO'); // AT por período
 
     // 3. Clicar no cabeçalho da coluna do Dia 2 (mesmo sendo dia passado com isEditable=false)
-    const dayHeaders = Array.from(container.querySelectorAll('thead th'));
-    // dayHeaders[0] é "Colaborador", dayHeaders[1] é Dia 1, dayHeaders[2] é Dia 2
-    const day2Header = dayHeaders[2] as HTMLTableCellElement;
+    // Como Cubos (7d) inicia sempre na Segunda-feira, localizamos a coluna cujo número do dia é '2'
+    const dayHeaders = Array.from(container.querySelectorAll('thead th')).slice(1);
+    const day2Header = dayHeaders.find(th => {
+      const spans = Array.from(th.querySelectorAll('span'));
+      return spans.some(sp => sp.textContent?.trim() === '2');
+    }) as HTMLTableCellElement;
     expect(day2Header).toBeDefined();
     expect(day2Header.className).not.toContain('pointer-events-none');
 
