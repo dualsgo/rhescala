@@ -117,9 +117,9 @@ describe('Transição Híbrida 6x1 -> 5x2 em 14/12/2026 (Semanas Seg–Dom)', ()
     }
   });
 
-  it('4. ShiftGrid exibe badges /6 até 13/12, muda para /5 em 14/12 com contagem contínua e mostra 6/5 como atenção (não erro 7º)', async () => {
+  it('4. ShiftGrid exibe badges /6 até 13/12 e reinicia em 1/5 no marco zero de 14/12 (não erro 7º)', async () => {
     const emp = makeTeam()[0];
-    // Trabalha continuamente de 09/12 até 14/12 (indices 8..13): dia 13 = 5/6, dia 14 = 6/5!
+    // Trabalha continuamente de 09/12 até 14/12 (indices 8..13): dia 13 = 5/6, dia 14 = 1/5 (marco zero)!
     const decShifts = Array(31).fill('F');
     for (let i = 8; i <= 13; i++) decShifts[i] = 'T';
     emp.shifts['2026-12'] = decShifts;
@@ -159,8 +159,10 @@ describe('Transição Híbrida 6x1 -> 5x2 em 14/12/2026 (Semanas Seg–Dom)', ()
     const text = container.textContent || '';
     // Até 13/12: denominador /6 (5/6 no dia 13/12)
     expect(text).toContain('5/6');
-    // Em 14/12 (6º dia contínuo entrando no 5x2): badge 6/5 (sem virar 7º)
-    expect(text).toContain('6/5');
+    // Em 14/12 (marco zero do 5x2): badge 1/5, sem herdar o 6x1
+    // (e sem virar 7º no contador do ciclo)
+    expect(text).toContain('1/5');
+    expect(text).not.toContain('6/5');
     expect(text).not.toContain('7º');
   });
 });

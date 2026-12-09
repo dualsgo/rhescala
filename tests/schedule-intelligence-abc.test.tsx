@@ -45,18 +45,58 @@ describe('A) Marcador de folga, contador e alerta obrigatório', () => {
     expect(metrics[5].cycleCounter).toBe(5);
   });
 
-  it('contador atravessa a virada de semana quando o ciclo anterior não completou', () => {
+  it('contador reinicia na segunda-feira da semana 5x2, mesmo se a anterior não completou', () => {
     const days = [
       ...week('2026-12-14', ['T', 'T', 'T', 'T', 'T', 'F', 'T']), // só 1 folga
       ...week('2026-12-21', ['T', 'F', 'T', 'T', 'T', 'T', 'F']),
     ];
     const metrics = computeCycleMetrics(days);
-    // Segunda da semana seguinte continua a contagem (7), não zera.
-    expect(metrics[7].cycleCounter).toBe(7);
+    // Domingo fecha a semana com 6 dias trabalhados (6/5 sinaliza o
+    // excesso da própria semana), mas a segunda seguinte recomeça
+    // em 1/5: nada é herdado da semana anterior.
+    expect(metrics[6].cycleCounter).toBe(6);
+    expect(metrics[7].cycleCounter).toBe(1);
     expect(metrics[7].missingRestsInWeek).toBe(0);
   });
 
-  it('transição dezembro: 14/12 mostra 6/5, sem zerar na virada 6x1 -> 5x2', () => {
+  it('marco zero do 5x2: 14/12 é no máximo 1/5 e 15/12 no máximo 2/5, mesmo com histórico longo', () => {
+    const emp = createTestEmployee({ id: 'marco-zero', name: 'Marco Zero', jornada: '6x1' });
+    const dec = Array(31).fill('F');
+    for (let i = 0; i <= 19; i++) dec[i] = 'T'; // 01..20/12 contínuo
+    emp.shifts = { '2026-11': Array(30).fill('T'), '2026-12': dec };
+    const metrics = getEmployeeCycleMetrics(emp, 2026, 11);
+    expect(metrics.get('2026-12-14')?.cycleCounter).toBe(1);
+    expect(metrics.get('2026-12-14')?.cycleLimit).toBe(5);
+    expect(metrics.get('2026-12-15')?.cycleCounter).toBe(2);
+    // A sequência corrida legal continua separada (teto CLT).
+    expect(metrics.get('2026-12-15')?.consecutiveStreak).toBeGreaterThan(6);
+  });
+
+  it('contador após folga na primeira semana 5x2 não herda o pré-14/12', () => {
+    const emp = createTestEmployee({ id: 'pos-folga', name: 'Pos Folga', jornada: '6x1' });
+    const dec = Array(31).fill('F');
+    for (let i = 0; i <= 12; i++) dec[i] = 'T'; // até 13/12 contínuo
+    dec[13] = 'F'; // folga em 14/12
+    dec[14] = 'T'; // trabalha 15/12: 1/5, nunca 6/5 ou 7/5
+    dec[15] = 'T';
+    emp.shifts = { '2026-11': Array(30).fill('T'), '2026-12': dec };
+    const metrics = getEmployeeCycleMetrics(emp, 2026, 11);
+    expect(metrics.get('2026-12-15')?.cycleCounter).toBe(1);
+    expect(metrics.get('2026-12-16')?.cycleCounter).toBe(2);
+  });
+
+  it('nenhum início de ciclo a partir de 14/12 exibe contador herdado acima de 5/5', () => {
+    const emp = createTestEmployee({ id: 'sem-heranca', name: 'Sem Heranca', jornada: '6x1' });
+    emp.shifts = { '2026-11': Array(30).fill('T'), '2026-12': Array(31).fill('T') };
+    const metrics = getEmployeeCycleMetrics(emp, 2026, 11);
+    // Segundas-feiras 14, 21 e 28/12 sempre recomeçam em 1/5.
+    for (const monday of ['2026-12-14', '2026-12-21', '2026-12-28']) {
+      expect(metrics.get(monday)?.cycleCounter).toBe(1);
+    }
+    expect(metrics.get('2026-12-15')?.cycleCounter).toBe(2);
+  });
+
+  it('transição dezembro: 14/12 é o marco zero do 5x2 e mostra 1/5, sem herdar o 6x1', () => {
     const emp = createTestEmployee({ id: 'jheferson', name: 'Jheferson', jornada: '6x1' });
     const dec = Array(31).fill('F');
     for (let i = 8; i <= 13; i++) dec[i] = 'T'; // 09..14/12 contínuo
@@ -64,7 +104,7 @@ describe('A) Marcador de folga, contador e alerta obrigatório', () => {
     const metrics = getEmployeeCycleMetrics(emp, 2026, 11);
     expect(metrics.get('2026-12-13')?.cycleCounter).toBe(5);
     expect(metrics.get('2026-12-13')?.cycleLimit).toBe(6);
-    expect(metrics.get('2026-12-14')?.cycleCounter).toBe(6);
+    expect(metrics.get('2026-12-14')?.cycleCounter).toBe(1);
     expect(metrics.get('2026-12-14')?.cycleLimit).toBe(5);
   });
 

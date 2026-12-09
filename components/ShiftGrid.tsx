@@ -2555,7 +2555,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                     text: `${cycleCounter}/${maxStreak}`,
                                     className: 'bg-orange-500 text-white shadow-sm ring-1 ring-white dark:ring-zinc-900',
                                     title: effectiveJornada === '5x2'
-                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2: a semana anterior não completou as 2 folgas, então o contador atravessou a virada em vez de zerar. Folga obrigatória para fechar a jornada.`
+                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2: já são ${cycleCounter} dias trabalhados nesta semana Seg–Dom, acima dos 5 da jornada. Folga obrigatória para fechar a jornada.`
                                       : `${cycleCounter}º dia no ciclo 6x1: acima do limite, o próximo dia deve ser folga.`
                                   };
                                 } else if (cycleCounter === maxStreak) {

@@ -17,11 +17,14 @@ import { isWorkingShift, resolveEffectiveShift } from '../shifts/shift-predicate
  *
  * A) Em que ponto do ciclo 5x2 o colaborador está? A folga é a 1ª ou
  *    a 2ª da semana Seg–Dom? O contador x/5 NÃO reinicia na 1ª folga
- *    (pausa e continua no próximo dia trabalhado) e atravessa a
- *    virada de semana quando o ciclo anterior não completou — é o
- *    que faz 14/12/2026 mostrar 6/5 na transição 6x1 -> 5x2 em vez
- *    de zerar escondendo o excesso. Quando os dias que restam na
- *    semana são exatamente os necessários para completar as folgas
+ *    (pausa e continua no próximo dia trabalhado), mas reinicia no
+ *    marco zero do 5x2 (14/12/2026) e a cada segunda-feira de semana
+ *    5x2: ele conta os dias trabalhados da semana Seg–Dom vigente,
+ *    sem herdar sequência do regime 6x1 nem de semana anterior — é
+ *    o que garante 14/12 no máximo 1/5 e 15/12 no máximo 2/5, mesmo
+ *    após folga. A sequência corrida legal (consecutiveStreak) segue
+ *    separada, para o teto CLT de 6 dias. Quando os dias que restam
+ *    na semana são exatamente os necessários para completar as folgas
  *    que faltam, o dia ainda escalado como trabalho é folga
  *    OBRIGATÓRIA (alerta piscando na célula, só sinalização).
  * B) Que correção concreta vale sugerir ao gestor? Folga a mais
@@ -74,8 +77,10 @@ export interface CycleDayMetric {
   consecutiveStreak: number;
   /**
    * Contador do ciclo exibido como x/5 (5x2) ou x/6 (6x1). No 5x2
-   * pausa na 1ª folga e continua depois dela; atravessa a virada de
-   * semana se o ciclo anterior não completou as 2 folgas.
+   * conta os dias trabalhados da semana Seg–Dom vigente: pausa na
+   * 1ª folga e continua depois dela, reinicia no marco zero de
+   * 14/12/2026 e a cada segunda-feira, sem herança do 6x1 nem da
+   * semana anterior.
    */
   cycleCounter: number;
   cycleLimit: number;
@@ -193,20 +198,30 @@ export function computeCycleMetrics(
     const cycleLimit = jornada === '5x2' ? 5 : 6;
 
     if (weekKey !== currentWeekKey) {
-      if (currentWeekKey !== null) {
+      if (week.jornada === '5x2') {
+        // Semana 5x2 nova, contador novo: x/5 conta só os dias
+        // trabalhados desta semana Seg–Dom. Não herda a sequência
+        // do 6x1 (marco zero em 14/12/2026) nem o excesso de uma
+        // semana anterior que não completou as folgas — quem sinaliza
+        // a folga faltante é a auditoria semanal, não o contador.
+        cycle = 0;
+      } else if (currentWeekKey !== null) {
         const prevWeek = weeks.get(currentWeekKey)!;
-        // Virada de semana: só zera o contador do ciclo se a semana
-        // anterior completou as folgas da jornada dela. Se não
-        // completou (ou veio do 6x1 para o 5x2), o contador atravessa
-        // a virada — 14/12/2026 mostra 6/5, não 1/5.
-        if (prevWeek.jornada === '5x2' && prevWeek.rests >= prevWeek.required) {
-          cycle = 0;
-        } else if (prevWeek.jornada === '6x1' && week.jornada === '6x1' && prevWeek.rests >= 1) {
+        // No 6x1, só zera na virada se a semana anterior completou
+        // a folga da jornada.
+        if (prevWeek.jornada === '6x1' && prevWeek.rests >= 1) {
           cycle = 0;
         }
       }
       currentWeekKey = weekKey;
       restsSeenInWeek = 0;
+    }
+
+    // Marco zero do 5x2: mesmo se a linha do tempo começar no meio
+    // da semana da transição ou com contador inicial herdado, em
+    // 14/12/2026 o ciclo começa do zero (máximo 1/5 no dia).
+    if (day.dateStr === FIVE_BY_TWO_EFFECTIVE_DATE) {
+      cycle = 0;
     }
 
     const hasData = day.hasData !== false;
@@ -233,7 +248,7 @@ export function computeCycleMetrics(
       }
       // Folga da jornada e LF apenas PAUSAM o contador do ciclo:
       // na 1ª folga ele não reinicia (pedido do Maycon); o reset
-      // acontece na virada de semana com a jornada completa.
+      // acontece no marco zero do 5x2 e a cada segunda-feira.
     }
 
     // Alerta de folga obrigatória / semana impossível (só 5x2).
