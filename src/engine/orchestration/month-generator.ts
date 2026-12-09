@@ -17,6 +17,7 @@ import {
     normalizeProtectedDaysConfig,
     isEmployeeHiddenInMonth,
     getEffectiveJornadaOnDate,
+    getEffectiveStoreClosedDates,
     getStoreClosedDatesForYear,
 } from '../config/schedule-constants';
 import {
@@ -279,7 +280,7 @@ export function applyMonthUpdateWithReport(
 
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
-    const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+    const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
 
     // Helper para verificar status legal/especial
     const getLegalOverride = (emp: Employee, dayIdx: number): ShiftType | null =>
@@ -343,9 +344,13 @@ export function applyMonthUpdateWithReport(
             });
 
             for (let i = 0; i < daysInMonth; i++) {
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
                 const legal = getLegalOverride(emp, i);
                 if (legal) {
                     shifts[i] = legal;
+                    decisionReasons[i] = 'LEGAL_IMMUTABLE';
+                } else if (storeClosedDates.has(dateStr)) {
+                    shifts[i] = 'LF';
                     decisionReasons[i] = 'LEGAL_IMMUTABLE';
                 } else {
                     shifts[i] = 'T';
@@ -1233,7 +1238,7 @@ export function applyHoursOnly(
     const result: Record<string, string[]> = {};
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
-    const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+    const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
     const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
     const targetEmps = targetEmpId 
         ? employees.filter(e => e.id === targetEmpId)

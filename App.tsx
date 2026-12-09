@@ -823,7 +823,21 @@ const App: React.FC = () => {
 
   const handleSortearDomingo = (targetMY = currentMY, targetKey = monthKey, skipConfirm = false) => {
     const perform = () => {
-      const updatedData = applyMonthUpdate(employees, targetMY.year, targetMY.month, customHolidays, deletedNationalHolidays, jornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', undefined, pendingCreditsByEmp);
+      const resolvedGuidelines = resolveMonthGuidelines(targetMY.month, migratedJornadaSettings, monthGuidelines[targetKey]);
+      const { data: updatedData, report } = applyMonthUpdateWithReport(
+        employees,
+        targetMY.year,
+        targetMY.month,
+        customHolidays,
+        deletedNationalHolidays,
+        migratedJornadaSettings,
+        protectedDaysMap[targetKey],
+        'suggested_retro',
+        undefined,
+        pendingCreditsByEmp,
+        resolvedGuidelines
+      );
+      setLastAllocationReport(report);
       setEmployees(prev => prev.map(emp => {
         if (updatedData[emp.id]) {
           return {

@@ -8,6 +8,7 @@ import {
 import {
     DEFAULT_JORNADA_SETTINGS,
     buildHolidaySet,
+    getEffectiveStoreClosedDates,
     normalizeProtectedDaysDetails,
     isEmployeeHiddenInMonth
 } from '../config/schedule-constants';
@@ -61,13 +62,14 @@ export function isValidSwap(
 
     // 3 & 4. Simulação da troca e validação bidirecional do streak contínuo
     const simulated = [...shifts];
+    if (simulated[fromDay] === 'LF' || simulated[toDay] === 'LF') return false;
     simulated[fromDay] = 'T';
     simulated[toDay] = 'F';
 
     let curStreak = prevStreak;
     for (let i = 0; i < daysInMonth; i++) {
         const s = simulated[i];
-        if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
             curStreak = 0;
         } else {
             curStreak++;
@@ -107,10 +109,16 @@ export function optimizeProtectedDays(
     const month = parseInt(monthStr, 10) - 1;
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
+    const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
+
+    const isClosedDayIdx = (dIdx: number): boolean => {
+        const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(dIdx + 1).padStart(2, '0')}`;
+        return storeClosedDates.has(ds);
+    };
 
     const protectedDaysList = Object.keys(details)
         .map(Number)
-        .filter(d => d >= 1 && d <= daysInMonth)
+        .filter(d => d >= 1 && d <= daysInMonth && !isClosedDayIdx(d - 1))
         .sort((a, b) => a - b);
 
     const result: Record<string, { shifts: ShiftType[] }> = {};
@@ -178,6 +186,10 @@ export function optimizeProtectedDays(
                 shifts[i] = legal;
                 continue;
             }
+            if (storeClosedDates.has(dateStr)) {
+                shifts[i] = 'LF';
+                continue;
+            }
 
             // Proibido fins de semana e feriados
             if (dow === 0 || dow === 6 || isHoliday) {
@@ -201,6 +213,8 @@ export function optimizeProtectedDays(
         // Grupo balanceado para distribuição ideal de folgas (0: Seg, 1: Ter, 2: Qua, 3: Qui)
         const idealGroupSlot = empIdx % 4; // 0=Seg(dow 1), 1=Ter(dow 2), 2=Qua(dow 3), 3=Qui(dow 4)
 
+        const isImmutableDay = (dIdx: number): boolean => Boolean(getLegalOverride(emp, dIdx)) || isClosedDayIdx(dIdx);
+
         // Pass 1: Estrutura Base de Cenário Ideal (Dias de Semana, Sábados 100% e Domingos)
         for (let dayIdx = 0; dayIdx < daysInMonth; dayIdx++) {
             const date = new Date(year, month, dayIdx + 1);
@@ -209,6 +223,10 @@ export function optimizeProtectedDays(
             const legal = getLegalOverride(emp, dayIdx);
             if (legal) {
                 shifts[dayIdx] = legal;
+                continue;
+            }
+            if (isClosedDayIdx(dayIdx)) {
+                shifts[dayIdx] = 'LF';
                 continue;
             }
 
@@ -256,7 +274,7 @@ export function optimizeProtectedDays(
                     const dayNum = idx + 1;
                     const dDetail = details[dayNum];
                     const isMandatory = !dDetail?.mandatoryEmployeeIds || dDetail.mandatoryEmployeeIds.length === 0 || dDetail.mandatoryEmployeeIds.includes(emp.id);
-                    if (isMandatory && !getLegalOverride(emp, idx)) {
+                    if (isMandatory && !isImmutableDay(idx)) {
                         shifts[idx] = 'T';
                     }
                 });
@@ -274,12 +292,12 @@ export function optimizeProtectedDays(
                 const preRestOffset = groupSlot + 1;
                 const preRestIdx = startIdx - preRestOffset;
 
-                if (preRestIdx >= 0 && !getLegalOverride(emp, preRestIdx) && !protectedIndicesSet.has(preRestIdx)) {
+                if (preRestIdx >= 0 && !isImmutableDay(preRestIdx) && !protectedIndicesSet.has(preRestIdx)) {
                     shifts[preRestIdx] = 'F';
 
                     // Garante trabalho contínuo da folga pré-pico até o início do pico
                     for (let k = preRestIdx + 1; k < startIdx; k++) {
-                        if (!getLegalOverride(emp, k)) {
+                        if (!isImmutableDay(k)) {
                             shifts[k] = 'T';
                         }
                     }
@@ -288,12 +306,12 @@ export function optimizeProtectedDays(
                     let backStreak = 0;
                     for (let b = preRestIdx - 1; b >= 0; b--) {
                         const s = shifts[b];
-                        if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+                        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                             backStreak = 0;
                         } else {
                             backStreak++;
                             if (backStreak >= maxStreak) {
-                                if (!getLegalOverride(emp, b) && !protectedIndicesSet.has(b)) {
+                                if (!isImmutableDay(b) && !protectedIndicesSet.has(b)) {
                                     shifts[b] = 'F';
                                     backStreak = 0;
                                 }
@@ -302,21 +320,24 @@ export function optimizeProtectedDays(
                     }
                 }
 
-                // Lookahead Pós-Pico: escalona folgas pós-pico imediatas
+                // Lookahead Pós-Pico: escalona folgas pós-pico imediatas (preservando dias de Loja Fechada como 25/12)
                 let workStreakAtPeakEnd = clusterLength;
                 for (let k = startIdx - 1; k >= 0; k--) {
                     const s = shifts[k];
-                    if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) break;
+                    if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) break;
                     workStreakAtPeakEnd++;
                 }
 
                 const postRestOffset = (workStreakAtPeakEnd >= maxStreak) ? 1 : ((empIdx % 2 === 0) ? 1 : 2);
-                const postRestIdx = endIdx + postRestOffset;
+                let postRestIdx = endIdx + postRestOffset;
+                if (postRestIdx < daysInMonth && isImmutableDay(postRestIdx) && postRestIdx + 1 < daysInMonth && !isImmutableDay(postRestIdx + 1)) {
+                    postRestIdx = postRestIdx + 1;
+                }
 
-                if (postRestIdx < daysInMonth && !getLegalOverride(emp, postRestIdx) && !protectedIndicesSet.has(postRestIdx)) {
+                if (postRestIdx < daysInMonth && !isImmutableDay(postRestIdx) && !protectedIndicesSet.has(postRestIdx)) {
                     shifts[postRestIdx] = 'F';
 
-                    if (postRestOffset === 2 && endIdx + 1 < daysInMonth && !getLegalOverride(emp, endIdx + 1)) {
+                    if (postRestOffset === 2 && endIdx + 1 < daysInMonth && !isImmutableDay(endIdx + 1)) {
                         shifts[endIdx + 1] = 'T';
                     }
 
@@ -324,12 +345,12 @@ export function optimizeProtectedDays(
                     let fwdStreak = 0;
                     for (let f = postRestIdx + 1; f < daysInMonth; f++) {
                         const s = shifts[f];
-                        if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+                        if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                             fwdStreak = 0;
                         } else {
                             fwdStreak++;
                             if (fwdStreak >= maxStreak) {
-                                if (!getLegalOverride(emp, f) && !protectedIndicesSet.has(f)) {
+                                if (!isImmutableDay(f) && !protectedIndicesSet.has(f)) {
                                     shifts[f] = 'F';
                                     fwdStreak = 0;
                                 }
@@ -346,19 +367,19 @@ export function optimizeProtectedDays(
 
         for (let i = 0; i < daysInMonth; i++) {
             const s = shifts[i];
-            if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+            if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                 streak = 0;
             } else {
                 streak++;
                 if (streak > maxStreak) {
-                    if (!protectedIndicesSet.has(i) && !getLegalOverride(emp, i)) {
+                    if (!protectedIndicesSet.has(i) && !isImmutableDay(i)) {
                         shifts[i] = 'F';
                         streak = 0;
                     } else {
                         // Se o dia i for protegido, busca dia não-protegido válido para swap (para trás ou para frente)
                         let swapped = false;
                         for (let b = i - 1; b >= 0; b--) {
-                            if (!protectedIndicesSet.has(b) && !getLegalOverride(emp, b) && shifts[b] === 'T') {
+                            if (!protectedIndicesSet.has(b) && !isImmutableDay(b) && shifts[b] === 'T') {
                                 if (isValidSwap(shifts, emp.id, i, b, maxStreak, prevStreak, protectedIndicesSet, details)) {
                                     shifts[b] = 'F';
                                     streak = i - b;
@@ -369,7 +390,7 @@ export function optimizeProtectedDays(
                         }
                         if (!swapped) {
                             for (let f = i + 1; f < daysInMonth; f++) {
-                                if (!protectedIndicesSet.has(f) && !getLegalOverride(emp, f) && shifts[f] === 'T') {
+                                if (!protectedIndicesSet.has(f) && !isImmutableDay(f) && shifts[f] === 'T') {
                                     if (isValidSwap(shifts, emp.id, i, f, maxStreak, prevStreak, protectedIndicesSet, details)) {
                                         shifts[f] = 'F';
                                         break;
@@ -382,7 +403,7 @@ export function optimizeProtectedDays(
             }
         }
 
-        // Pass 4: Suporte e Equilíbrio Semanal para Jornadas 5x2 (Garante 2 folgas por semana)
+        // Pass 4: Suporte e Equilíbrio Semanal para Jornadas 5x2 (Garante 2 folgas por semana; LF não conta como folga semanal)
         if (is5x2) {
             for (let w = 0; w < daysInMonth; w += 7) {
                 const weekIndices = [];
@@ -391,7 +412,7 @@ export function optimizeProtectedDays(
                 if (weekRests.length < 2) {
                     const candidate = weekIndices.find(k => {
                         const d = new Date(year, month, k + 1).getDay();
-                        return !protectedIndicesSet.has(k) && !getLegalOverride(emp, k) && shifts[k] === 'T' && d !== 6;
+                        return !protectedIndicesSet.has(k) && !isImmutableDay(k) && shifts[k] === 'T' && d !== 6;
                     });
                     if (candidate !== undefined) {
                         shifts[candidate] = 'F';

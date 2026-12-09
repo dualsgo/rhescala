@@ -185,7 +185,7 @@ export const PrintPeriodModal: React.FC<PrintPeriodModalProps> = ({
           )}
 
           <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 rounded-xl px-3 py-2">
-            💡 Para gerar cartões individuais em PNG por <strong>Quinzena</strong>, <strong>Semana 5x2</strong> ou <strong>Mensal 5x2 (Qua–Ter)</strong>, acesse a aba <strong>Análise</strong> no topo.
+            💡 Para gerar cartões individuais em PNG por <strong>Quinzena</strong>, <strong>Semana 5x2</strong> ou <strong>Mensal 5x2 (Seg–Dom)</strong>, acesse a aba <strong>Análise</strong> no topo.
           </p>
         </div>
 

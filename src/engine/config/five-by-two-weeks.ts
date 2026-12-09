@@ -21,9 +21,9 @@ export interface FiveByTwoDaySlot {
 }
 
 export interface FiveByTwoWeekWindow {
-  cycleIndex: number;    // 0 = 16/12..22/12, 1 = 23/12..29/12, 2 = 30/12..05/01, ...
-  label: string;         // ex: '16/12–22/12' ou '30/12–05/01'
-  shortLabel: string;    // ex: '16–22/12' ou '30/12–05/01'
+  cycleIndex: number;    // 0 = 14/12..20/12, 1 = 21/12..27/12, 2 = 28/12..03/01, ...
+  label: string;         // ex: '14/12–20/12' ou '28/12–03/01'
+  shortLabel: string;    // ex: '14–20/12' ou '28/12–03/01'
   startDate: string;     // YYYY-MM-DD
   endDate: string;       // YYYY-MM-DD
   hasPrevMonthDays: boolean;
@@ -73,10 +73,10 @@ function diffDaysNoon(a: Date, b: Date): number {
 }
 
 /**
- * Gera todas as janelas contínuas de 7 dias do regime 5x2 (ancoradas em 16/12/2026)
+ * Gera todas as janelas contínuas de 7 dias do regime 5x2 (ancoradas em 14/12/2026, Segunda a Domingo)
  * que possuem pelo menos 1 dia dentro do mês `(year, month)`.
  *
- * Quando uma semana de 7 dias fica dividida entre meses (ex.: 30/12 a 05/01 ao visualizar Janeiro/2027),
+ * Quando uma semana de 7 dias fica dividida entre meses (ex.: 28/12 a 03/01 ao visualizar Janeiro/2027),
  * todos os 7 dias são retornados completos, marcando `isFromPrevMonth` / `isFromNextMonth`.
  */
 export function getFiveByTwoWeeksForMonth(
@@ -92,7 +92,7 @@ export function getFiveByTwoWeeksForMonth(
   const monthEnd = new Date(year, month, daysInMonth, 12, 0, 0, 0);
   const viewedMonthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
 
-  // Se o mês inteiro termina antes do início do 5x2 (16/12/2026), não há janelas 5x2 vigentes
+  // Se o mês inteiro termina antes do início do 5x2 (14/12/2026), não há janelas 5x2 vigentes
   if (diffDaysNoon(monthEnd, anchor) < 0) {
     return [];
   }

@@ -220,7 +220,7 @@ describe('Regras de Escala CLT (6x1, 5x2, Aprendiz, Afastamentos, Aniversários)
   });
 
   describe('Modo 100% Trabalhado (all_working)', () => {
-    it('gera todos os dias regulares como T preservando apenas afastamentos legais', () => {
+    it('gera todos os dias regulares como T preservando afastamentos legais e dias de Loja Fechada (LF)', () => {
       const emp = createTestEmployee({
         id: 'emp-all-work',
         birthday: '1990-10-08',
@@ -231,13 +231,14 @@ describe('Regras de Escala CLT (6x1, 5x2, Aprendiz, Afastamentos, Aniversários)
       const res = applyMonthUpdate([emp], YEAR, MONTH, [], [], undefined, undefined, 'all_working');
       const shifts = res['emp-all-work'].shifts;
 
-      expect(shifts[7]).toBe('DO'); // Aniversário preservado
-      expect(shifts[19]).toBe('FE'); // Férias preservada
+      expect(shifts[7]).toBe('DO'); // Aniversário preservado (08/10)
+      expect(shifts[15]).toBe('LF'); // Dia do Comerciário RJ - Loja Fechada preservada (3ª seg de Out/2028 = 16/10)
+      expect(shifts[19]).toBe('FE'); // Férias preservada (20..22/10)
       expect(shifts[20]).toBe('FE');
       expect(shifts[21]).toBe('FE');
 
-      // Todos os outros dias devem ser 'T'
-      const nonOverridden = shifts.filter((s, idx) => idx !== 7 && idx < 19 || idx > 21);
+      // Todos os demais dias de loja aberta devem ser 'T'
+      const nonOverridden = shifts.filter((_, idx) => idx !== 7 && idx !== 15 && (idx < 19 || idx > 21));
       expect(nonOverridden.every(s => s === 'T')).toBe(true);
     });
   });

@@ -396,7 +396,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     });
   }, [currentMY.year, currentMY.month, monthKey, daysInMonth, holidaySet, allHolidays]);
 
-  // Janelas contínuas de 7 dias do Filtro 5x2 (ancoradas em 16/12/2026)
+  // Janelas contínuas de 7 dias do Filtro 5x2 (semanas do ano Seg–Dom a partir de 14/12/2026)
   const fiveByTwoWindows = useMemo(() => {
     return getFiveByTwoWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
   }, [currentMY.year, currentMY.month, customHolidays]);
@@ -988,7 +988,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20'
                     : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400'
                 }`}
-                title="Ativar ou desativar o Filtro 5x2 (semanas contínuas de 7 dias a partir de 16/12)"
+                title="Ativar ou desativar o Filtro 5x2 (semanas do ano Seg–Dom a partir de 14/12)"
               >
                 <Icon name="date_range" className="text-xs" />
                 <span>Filtro 5x2</span>
@@ -1241,7 +1241,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               <span>{onlyWorkingToday ? `Trabalhando (${displayedEmployees.length})` : 'Ocultar Folgas'}</span>
             </button>
 
-            {/* Atalho Rápido: Filtro 5x2 (Semanas de 7 dias iniciando em 16/12) */}
+            {/* Atalho Rápido: Filtro 5x2 (Semanas do ano Seg–Dom iniciando em 14/12) */}
             <button
               type="button"
               onClick={() => onFilterChange(filter === 'week' ? 'all' : 'week')}
@@ -1252,7 +1252,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20 ring-2 ring-purple-500/25'
                   : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400 hover:text-purple-700 dark:hover:text-purple-300'
               }`}
-              title="Filtro 5x2: Exibir ou destacar as semanas contínuas de 7 dias (a partir de 16/12) e auditar 2 folgas por período"
+              title="Filtro 5x2: Exibir ou destacar as semanas de 7 dias (Seg–Dom a partir de 14/12) e auditar 2 folgas por período"
             >
               <Icon name="date_range" className="text-xs" />
               <span>Filtro 5x2</span>
@@ -1640,7 +1640,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-purple-900 dark:text-purple-200">
                 <Icon name="info" className="text-base text-purple-600 dark:text-purple-400" />
-                <span>A jornada 5x2 inicia em <strong>16/12/2026</strong>. Este mês é anterior à vigência do Filtro 5x2.</span>
+                <span>A jornada 5x2 inicia em <strong>14/12/2026</strong> (Segunda-feira). Este mês é anterior à vigência do Filtro 5x2.</span>
               </div>
               <button
                 type="button"

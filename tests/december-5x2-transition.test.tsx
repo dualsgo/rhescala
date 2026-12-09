@@ -11,7 +11,7 @@ import { Employee } from '../types';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('Transição Híbrida 6x1 -> 5x2 em 16/12/2026', () => {
+describe('Transição Híbrida 6x1 -> 5x2 em 14/12/2026 (Semanas Seg–Dom)', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -49,15 +49,15 @@ describe('Transição Híbrida 6x1 -> 5x2 em 16/12/2026', () => {
       shiftName: idx % 2 === 0 ? 'Abertura' : 'Fechamento',
     }));
 
-  it('1. getEffectiveJornadaOnDate retorna 6x1 até 15/12/2026 e 5x2 a partir de 16/12/2026', () => {
+  it('1. getEffectiveJornadaOnDate retorna 6x1 até 13/12/2026 e 5x2 a partir de 14/12/2026', () => {
     const emp = makeTeam()[0];
-    expect(FIVE_BY_TWO_EFFECTIVE_DATE).toBe('2026-12-16');
-    expect(getEffectiveJornadaOnDate(emp, '2026-12-15')).toBe('6x1');
-    expect(getEffectiveJornadaOnDate(emp, '2026-12-16')).toBe('5x2');
+    expect(FIVE_BY_TWO_EFFECTIVE_DATE).toBe('2026-12-14');
+    expect(getEffectiveJornadaOnDate(emp, '2026-12-13')).toBe('6x1');
+    expect(getEffectiveJornadaOnDate(emp, '2026-12-14')).toBe('5x2');
     expect(getEffectiveJornadaOnDate(emp, '2026-12-24')).toBe('5x2');
   });
 
-  it('2. applyMonthUpdate em 2026-12 gera escala híbrida sem violações de 7º dia e com 2 folgas semanais a partir da semana de 16/12', () => {
+  it('2. applyMonthUpdate em 2026-12 gera escala híbrida sem violações de 7º dia e com 2 folgas semanais a partir de 14/12', () => {
     const team = makeTeam();
     const res = applyMonthUpdate(team, 2026, 11); // Dezembro = month 11
 
@@ -117,11 +117,11 @@ describe('Transição Híbrida 6x1 -> 5x2 em 16/12/2026', () => {
     }
   });
 
-  it('4. ShiftGrid exibe badges /6 até 15/12, muda para /5 em 16/12 com contagem contínua e mostra 6/5 como atenção (não erro 7º)', async () => {
+  it('4. ShiftGrid exibe badges /6 até 13/12, muda para /5 em 14/12 com contagem contínua e mostra 6/5 como atenção (não erro 7º)', async () => {
     const emp = makeTeam()[0];
-    // Trabalha continuamente de 11/12 até 16/12 (indices 10..15): dia 15 = 5/6, dia 16 = 6/5!
+    // Trabalha continuamente de 09/12 até 14/12 (indices 8..13): dia 13 = 5/6, dia 14 = 6/5!
     const decShifts = Array(31).fill('F');
-    for (let i = 10; i <= 15; i++) decShifts[i] = 'T';
+    for (let i = 8; i <= 13; i++) decShifts[i] = 'T';
     emp.shifts['2026-12'] = decShifts;
 
     await act(async () => {
@@ -130,8 +130,8 @@ describe('Transição Híbrida 6x1 -> 5x2 em 16/12/2026', () => {
           <ShiftGrid
             employees={[emp]}
             currentMY={{ month: 11, year: 2026 }}
-            today={new Date(2026, 11, 16)}
-            selectedDayIdx={15}
+            today={new Date(2026, 11, 14)}
+            selectedDayIdx={13}
             filter="all"
             isEditable={true}
             onFilterChange={vi.fn()}
@@ -157,9 +157,9 @@ describe('Transição Híbrida 6x1 -> 5x2 em 16/12/2026', () => {
     });
 
     const text = container.textContent || '';
-    // Até 15/12: denominador /6 (5/6 no dia 15/12)
+    // Até 13/12: denominador /6 (5/6 no dia 13/12)
     expect(text).toContain('5/6');
-    // Em 16/12 (6º dia contínuo entrando no 5x2): badge 6/5 (sem virar 7º)
+    // Em 14/12 (6º dia contínuo entrando no 5x2): badge 6/5 (sem virar 7º)
     expect(text).toContain('6/5');
     expect(text).not.toContain('7º');
   });

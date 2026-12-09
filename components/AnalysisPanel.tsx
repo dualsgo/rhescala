@@ -50,11 +50,11 @@ const WEEKDAY_NAMES = [
 const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const FIVE_BY_TWO_WEEKDAY_NAMES = [
-  'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado',
-  'Domingo', 'Segunda-feira', 'Terça-feira',
+  'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira',
+  'Sexta-feira', 'Sábado', 'Domingo',
 ];
 
-const FIVE_BY_TWO_WEEKDAY_SHORT = ['Qua', 'Qui', 'Sex', 'Sáb', 'Dom', 'Seg', 'Ter'];
+const FIVE_BY_TWO_WEEKDAY_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 const MONTH_NAMES = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -385,16 +385,16 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     if (effectivePeriodType === 'week_5x2') {
       if (fiveByTwoWindows.length > 0) {
         const win = fiveByTwoWindows[selectedWeekIdx] || fiveByTwoWindows[0];
-        return `Escala Semanal 5x2 (Quarta a Terça) • Semana ${win.label}`;
+        return `Escala Semanal 5x2 (Segunda a Domingo) • Semana ${win.label}`;
       }
       const stdW = standardMonthWeeks[selectedWeekIdx];
       return `Escala Semanal • ${stdW ? stdW.label : `${mName} de ${currentMY.year}`}`;
     }
     if (effectivePeriodType === 'monthly_5x2') {
       if (currentMY.year === 2026 && currentMY.month === 11) {
-        return `Escala Mensal 5x2 (Quarta a Terça) • A partir de 16/12/2026`;
+        return `Escala Mensal 5x2 (Segunda a Domingo) • A partir de 14/12/2026`;
       }
-      return `Escala Mensal 5x2 (Ciclos de Quarta a Terça) • ${mName} de ${currentMY.year}`;
+      return `Escala Mensal 5x2 (Semanas de Segunda a Domingo) • ${mName} de ${currentMY.year}`;
     }
     return `Escala Mensal • ${mName} de ${currentMY.year}`;
   }, [effectivePeriodType, currentMY, periodStartDay, periodEndDay, fiveByTwoWindows, standardMonthWeeks, selectedWeekIdx]);
@@ -442,7 +442,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               : effectivePeriodType === 'week_5x2'
                 ? `semana-5x2-${(fiveByTwoWindows[selectedWeekIdx]?.label || `${selectedWeekIdx + 1}`).replace(/[^\w]+/g, '-')}`
                 : effectivePeriodType === 'monthly_5x2'
-                  ? 'mensal-5x2-qua-ter'
+                  ? 'mensal-5x2-seg-dom'
                   : 'mes-completo';
 
       const link = document.createElement('a');
@@ -478,7 +478,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
                   {effectivePeriodType === 'week_5x2' || effectivePeriodType === 'monthly_5x2'
-                    ? 'Calendário Didático 5x2 (Qua–Ter)'
+                    ? 'Calendário Didático 5x2 (Seg–Dom)'
                     : 'Calendário Semanal (Dom–Sáb)'}
                 </h2>
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
@@ -676,7 +676,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
                   }`}
-                  title="Exibir somente 1 semana fechada (Quarta a Terça) no PNG individual para facilitar o entendimento"
+                  title="Exibir somente 1 semana fechada (Segunda a Domingo) no PNG individual para facilitar o entendimento"
                 >
                   <Icon name="view_week" className="text-xs" />
                   <span>Semana (PNG)</span>
@@ -690,10 +690,10 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
                   }`}
-                  title="Mensal 5x2 iniciando na Quarta-feira (a partir de 16/12, de Quarta a Terça)"
+                  title="Mensal 5x2 seguindo as semanas do ano (a partir de 14/12, de Segunda a Domingo)"
                 >
                   <Icon name="calendar_view_month" className="text-xs" />
-                  <span>Mensal 5x2 (Qua–Ter)</span>
+                  <span>Mensal 5x2 (Seg–Dom)</span>
                 </button>
               </>
             )}
@@ -946,7 +946,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                                       ? `Dias ${String(periodStartDay).padStart(2, '0')}–${String(periodEndDay).padStart(2, '0')}`
                                       : effectivePeriodType === 'week_5x2'
                                         ? 'Recorte Semanal 5x2'
-                                        : 'Ciclo Mensal 5x2 (Qua–Ter)'}
+                                        : 'Ciclo Mensal 5x2 (Seg–Dom)'}
                               </span>
                             )}
                           </div>
@@ -1544,19 +1544,19 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     });
   };
 
-  // Cabeçalho didático de colunas Quarta -> Terça
+  // Cabeçalho didático de colunas Segunda -> Domingo (semanas do ano)
   const renderFiveByTwoWeekdayHeader = () => (
     <div className="grid grid-cols-7 gap-2 sm:gap-3 mb-2.5">
       {FIVE_BY_TWO_WEEKDAY_NAMES.map((wd, idx) => {
-        const isStartWed = idx === 0;
-        const isSun = idx === 4;
+        const isStartMon = idx === 0;
+        const isSun = idx === 6;
         return (
           <div
             key={wd}
             className={`text-center py-2 px-1 rounded-xl font-black text-xs uppercase tracking-wider ${
               isSun
                 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-900/40'
-                : isStartWed
+                : isStartMon
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50'
                   : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
             }`}
@@ -1569,7 +1569,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     </div>
   );
 
-  // ── MODO 1: SEMANA 5x2 DIDÁTICA (Quarta a Terça — somente PNG Individual) ──
+  // ── MODO 1: SEMANA 5x2 DIDÁTICA (Segunda a Domingo — somente PNG Individual) ──
   if (periodType === 'week_5x2' && fiveByTwoWindows.length > 0) {
     const win = fiveByTwoWindows[selectedWeekIdx] || fiveByTwoWindows[0];
     const eval5x2 = evaluateEmployeeFiveByTwoWindow(employee, win.days, false);
@@ -1582,10 +1582,10 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
               <Icon name="school" className="text-sm text-indigo-600 dark:text-indigo-400" />
-              <span>Ciclo Semanal 5x2 • Quarta a Terça ({win.label})</span>
+              <span>Ciclo Semanal 5x2 • Segunda a Domingo ({win.label})</span>
             </div>
             <p className="text-xs font-medium text-indigo-900/80 dark:text-indigo-200/80">
-              Na escala 5x2 cada semana começa na <strong>Quarta-feira</strong> e termina na <strong>Terça-feira</strong> (7 dias corridos), com previsão de <strong>5 dias trabalhados e 2 folgas</strong>.
+              Na escala 5x2 cada semana acompanha a semana do ano: começa na <strong>Segunda-feira</strong> e termina no <strong>Domingo</strong> (7 dias), com previsão de <strong>5 dias trabalhados e 2 folgas</strong>.
               {eval5x2.lfCount > 0 && ' Lembrete: dia de Loja Fechada (LF) não desconta das suas 2 folgas.'}
             </p>
           </div>
@@ -1614,7 +1614,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     );
   }
 
-  // ── MODO 2: MENSAL 5x2 DIDÁTICO (Começando de Quarta a Terça, a partir de 16/12) ──
+  // ── MODO 2: MENSAL 5x2 DIDÁTICO (Seguindo as semanas do ano de Segunda a Domingo, a partir de 14/12) ──
   if (periodType === 'monthly_5x2') {
     if (fiveByTwoWindows.length === 0) {
       return (
@@ -1623,7 +1623,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             <Icon name="event_upcoming" className="text-2xl" />
           </div>
           <h4 className="text-sm font-black uppercase text-amber-900 dark:text-amber-100">
-            A Escala 5x2 inicia em 16/12/2026 (Quarta-feira)
+            A Escala 5x2 inicia em 14/12/2026 (Segunda-feira)
           </h4>
           <p className="text-xs font-medium text-amber-800/90 dark:text-amber-200/80 max-w-md mx-auto">
             Este mês antecede o início do regime 5x2. Utilize o modo Mês Completo ou Quinzenal (Dom–Sáb) para visualizar e divulgar este período.
@@ -1651,25 +1651,25 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
               <Icon name="lightbulb" className="text-sm text-emerald-600 dark:text-emerald-400" />
               <span>
                 {isTransitionDec2026
-                  ? 'Entenda sua Nova Escala 5x2 • Início Quarta-feira 16/12'
-                  : 'Calendário Mensal 5x2 Organizado de Quarta a Terça'}
+                  ? 'Entenda sua Nova Escala 5x2 • Início Segunda-feira 14/12'
+                  : 'Calendário Mensal 5x2 Organizado de Segunda a Domingo'}
               </span>
             </div>
             <p className="text-xs font-medium text-emerald-900/85 dark:text-emerald-200/85">
               {isTransitionDec2026
-                ? 'Como a escala 5x2 começa no dia 16/12 (Quarta-feira), cada linha horizontal abaixo mostra 1 semana completa de Quarta a Terça (7 dias), facilitando conferir suas 2 folgas por semana.'
-                : 'Cada linha horizontal abaixo representa 1 ciclo fechado de 7 dias da escala 5x2 (de Quarta-feira a Terça-feira), garantindo leitura direta das 2 folgas semanais.'}
+                ? 'A escala 5x2 começa no dia 14/12 (Segunda-feira), acompanhando as semanas do ano. Cada linha horizontal abaixo mostra 1 semana completa de Segunda a Domingo (7 dias), facilitando conferir suas 2 folgas por semana.'
+                : 'Cada linha horizontal abaixo representa 1 semana fechada de 7 dias da escala 5x2 (de Segunda-feira a Domingo), garantindo leitura direta das 2 folgas semanais.'}
             </p>
           </div>
 
           <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0 self-start sm:self-center">
-            Quarta ➔ Terça (5x2)
+            Segunda ➔ Domingo (5x2)
           </span>
         </div>
 
         {renderFiveByTwoWeekdayHeader()}
 
-        {/* Linhas agrupadas por ciclo semanal 5x2 (Quarta a Terça) */}
+        {/* Linhas agrupadas por ciclo semanal 5x2 (Segunda a Domingo) */}
         <div className="space-y-3">
           {fiveByTwoWindows.map((win, idx) => {
             const hasUncreatedAdj = win.days.some(d => d.isAdjacentMonth && !employee.shifts[d.monthKey]);
@@ -1686,7 +1686,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
                       Semana {idx + 1}
                     </span>
                     <span className="text-xs font-black text-zinc-700 dark:text-zinc-200">
-                      {win.label} <span className="font-semibold text-zinc-400">(Quarta a Terça)</span>
+                      {win.label} <span className="font-semibold text-zinc-400">(Segunda a Domingo)</span>
                     </span>
                   </div>
 

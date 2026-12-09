@@ -3,6 +3,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { Employee, EmployeeCargo, EMPLOYEE_ROLES, ROLE_METADATA_MAP, normalizeEmployeeRole, InactiveReason } from '../types';
 import { Icon } from './Icon';
 import { SHIFT_HOURS, APPRENTICE_WORK_PERIOD } from '../constants';
+import { isStoreClosedDate } from '../src/engine/config/schedule-constants';
 import { addDaysToISODate } from '../src/utils/date';
 import {
   getEmployeeAtestados,
@@ -98,7 +99,7 @@ function syncEmployeeContractShifts(emp: Employee, hiredAt?: string, firedAt?: s
         }
       } else {
         if (currentShift === 'N/A') {
-          updated[d - 1] = 'T';
+          updated[d - 1] = isStoreClosedDate(fullDate, year) ? 'LF' : 'T';
         }
       }
     }
@@ -128,7 +129,10 @@ function handleVacationStart(emp: Employee, startDate: string, onUpdate: (id: st
     const daysInMonth = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
     
     if (shifts.length === 0) {
-      for (let i = 0; i < daysInMonth; i++) shifts[i] = 'T';
+      for (let i = 0; i < daysInMonth; i++) {
+        const initDate = `${monthKey}-${String(i + 1).padStart(2, '0')}`;
+        shifts[i] = isStoreClosedDate(initDate, current.getFullYear()) ? 'LF' : 'T';
+      }
     }
 
     for (let d = 1; d <= daysInMonth; d++) {
@@ -136,7 +140,7 @@ function handleVacationStart(emp: Employee, startDate: string, onUpdate: (id: st
       if (dStr >= startDate && dStr <= endDate) {
         shifts[d - 1] = 'FE';
       } else if (shifts[d - 1] === 'FE') {
-        shifts[d - 1] = 'T';
+        shifts[d - 1] = isStoreClosedDate(dStr, current.getFullYear()) ? 'LF' : 'T';
       }
     }
     newShifts[monthKey] = shifts;

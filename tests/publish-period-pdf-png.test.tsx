@@ -105,7 +105,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     });
   });
 
-  it('2. PrintableSchedule (PDF) filtra colunas para 1ª Quinzena (01–15) e 2ª Quinzena (16–31 com título 5x2)', () => {
+  it('2. PrintableSchedule (PDF) filtra colunas para 1ª Quinzena (01–15), Período 6x1 (01–13) e 2ª Quinzena (16–31 com título 5x2)', () => {
     const emp = makeDec2026Employee();
 
     act(() => {
@@ -121,7 +121,32 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     });
 
     expect(container.textContent).toContain('1ª QUINZENA (01 A 15 DE DEZEMBRO DE 2026)');
+    expect(container.textContent).toContain('ESCALA DE REVEZAMENTO (TRANSIÇÃO 6x1 / 5x2)');
+
+    act(() => {
+      root.render(
+        <PrintableSchedule
+          employees={[emp]}
+          currentMY={{ month: 11, year: 2026 }}
+          customHolidays={[]}
+          monthNotes=""
+          publishConfig={{ periodType: 'custom_range', startDay: 1, endDay: 13 }}
+        />
+      );
+    });
     expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 6 POR 1');
+
+    act(() => {
+      root.render(
+        <PrintableSchedule
+          employees={[emp]}
+          currentMY={{ month: 11, year: 2026 }}
+          customHolidays={[]}
+          monthNotes=""
+          publishConfig={{ periodType: 'q1' }}
+        />
+      );
+    });
     const page1TableQ1 = container.querySelector('.print-page-1 table')!;
     const thTextsQ1 = Array.from(page1TableQ1.querySelectorAll('thead tr:first-child th')).map(
       (th: Element) => th.textContent?.trim() || ''
@@ -154,7 +179,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(page1TableQ2.textContent).toContain('LF');
   });
 
-  it('3. AnalysisPanel (#individual-calendar-capture) suporta 1ª/2ª Quinzena, Semana (PNG) e Mensal 5x2 didático (Quarta a Terça)', () => {
+  it('3. AnalysisPanel (#individual-calendar-capture) suporta 1ª/2ª Quinzena, Semana (PNG) e Mensal 5x2 didático (Segunda a Domingo)', () => {
     const emp = makeDec2026Employee();
 
     act(() => {
@@ -181,40 +206,40 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(captureBox.textContent).toContain('2ª Quinzena (16 a 31 de Dezembro de 2026)');
     expect(captureBox.textContent).toContain('11 dias');
 
-    // 3) Seleciona Semana (PNG): ciclo 16/12–22/12 de Quarta a Terça (5 Trab. • 2 Folgas)
+    // 3) Seleciona Semana (PNG): ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
     clickButtonContainingText(container, /Semana \(PNG\)/i);
-    expect(captureBox.textContent).toContain('Ciclo Semanal 5x2 • Quarta a Terça (16/12–22/12)');
+    expect(captureBox.textContent).toContain('Ciclo Semanal 5x2 • Segunda a Domingo (14/12–20/12)');
     expect(captureBox.textContent).toContain('5 Trab. • 2 Folgas');
-    expect(captureBox.textContent).toContain('16/12');
-    expect(captureBox.textContent).toContain('22/12');
+    expect(captureBox.textContent).toContain('14/12');
+    expect(captureBox.textContent).toContain('20/12');
 
-    // Troca para a semana dividida 30/12–05/01 e confirma que mostra os dias de Dez e Jan juntos
-    clickButtonContainingText(container, '30/12–05/01');
-    expect(captureBox.textContent).toContain('30/12');
-    expect(captureBox.textContent).toContain('05/01');
+    // Troca para a semana dividida 28/12–03/01 e confirma que mostra os dias de Dez e Jan juntos
+    clickButtonContainingText(container, '28/12–03/01');
+    expect(captureBox.textContent).toContain('28/12');
+    expect(captureBox.textContent).toContain('03/01');
 
-    // 4) Seleciona Mensal 5x2 (Qua–Ter): inicia em 16/12 (Quarta-feira), colunas de Quarta a Terça
-    clickButtonContainingText(container, /Mensal 5x2 \(Qua–Ter\)/i);
-    expect(captureBox.textContent).toContain('Entenda sua Nova Escala 5x2 • Início Quarta-feira 16/12');
+    // 4) Seleciona Mensal 5x2 (Seg–Dom): inicia em 14/12 (Segunda-feira), colunas de Segunda a Domingo
+    clickButtonContainingText(container, /Mensal 5x2 \(Seg–Dom\)/i);
+    expect(captureBox.textContent).toContain('Entenda sua Nova Escala 5x2 • Início Segunda-feira 14/12');
     expect(captureBox.textContent).toContain('Semana 1');
-    expect(captureBox.textContent).toContain('16/12–22/12');
+    expect(captureBox.textContent).toContain('14/12–20/12');
     expect(captureBox.textContent).toContain('Semana 2');
-    expect(captureBox.textContent).toContain('23/12–29/12');
+    expect(captureBox.textContent).toContain('21/12–27/12');
     expect(captureBox.textContent).toContain('Semana 3');
-    expect(captureBox.textContent).toContain('30/12–05/01');
+    expect(captureBox.textContent).toContain('28/12–03/01');
 
-    // Confere a ordem exata das 7 colunas: Quarta -> Quinta -> Sexta -> Sábado -> Domingo -> Segunda -> Terça
+    // Confere a ordem exata das 7 colunas: Segunda -> Terça -> Quarta -> Quinta -> Sexta -> Sábado -> Domingo
     const headerSpans = Array.from(captureBox.querySelectorAll('span.hidden.sm\\:inline')).map(
       (el: Element) => el.textContent?.trim() || ''
     );
     expect(headerSpans.slice(0, 7)).toEqual([
+      'Segunda',
+      'Terça',
       'Quarta',
       'Quinta',
       'Sexta',
       'Sábado',
       'Domingo',
-      'Segunda',
-      'Terça',
     ]);
   });
 

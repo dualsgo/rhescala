@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MonthYear, Employee, ProtectedDayDetail, ProtectedDaysConfig } from '../types';
 import { Icon } from './Icon';
 import { normalizeProtectedDaysDetails, getSeasonalPresetProtectedDays, getShortName, isEmployeeHiddenInMonth } from '../constants';
+import { getEffectiveStoreClosedDates } from '../src/engine/config/schedule-constants';
 
 interface ProtectedDaysModalProps {
   isOpen: boolean;
@@ -33,13 +34,22 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
 
   const monthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
   const activeEmployees = employees.filter(e => e.status === 'active' && !isEmployeeHiddenInMonth(e, monthKey) && !e.isYoungApprentice);
+  const storeClosedDates = getEffectiveStoreClosedDates(currentMY.year, currentMY.month, employees);
 
   useEffect(() => {
     if (isOpen) {
-      setDraftDetails(normalizeProtectedDaysDetails(protectedConfig));
+      const normalized = normalizeProtectedDaysDetails(protectedConfig);
+      for (const key of Object.keys(normalized)) {
+        const dNum = Number(key);
+        const dStr = `${monthKey}-${String(dNum).padStart(2, '0')}`;
+        if (storeClosedDates.has(dStr)) {
+          delete normalized[dNum];
+        }
+      }
+      setDraftDetails(normalized);
       setExpandedDay(null);
     }
-  }, [isOpen, protectedConfig]);
+  }, [isOpen, protectedConfig, monthKey]);
 
   if (!isOpen) return null;
 
@@ -47,6 +57,8 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
 
   const handleToggleDay = (dayNum: number) => {
     if (isReadOnly) return;
+    const dStr = `${monthKey}-${String(dayNum).padStart(2, '0')}`;
+    if (storeClosedDates.has(dStr)) return;
     setDraftDetails(prev => {
       const copy = { ...prev };
       if (copy[dayNum] !== undefined) {
@@ -237,10 +249,12 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {Array.from({ length: daysInMonth }, (_, idx) => {
               const dayNum = idx + 1;
+              const dateStr = `${monthKey}-${String(dayNum).padStart(2, '0')}`;
+              const isClosedStore = storeClosedDates.has(dateStr);
               const date = new Date(currentMY.year, currentMY.month, dayNum);
               const dow = date.getDay();
               const isSunday = dow === 0;
-              const detail = draftDetails[dayNum];
+              const detail = isClosedStore ? undefined : draftDetails[dayNum];
               const isProtected = detail !== undefined;
               const maxFolgas = isProtected ? detail.maxFolgas : 0;
               const mandatoryIds = isProtected ? (detail.mandatoryEmployeeIds || []) : [];
@@ -251,7 +265,9 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
                 <div
                   key={dayNum}
                   className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
-                    isProtected
+                    isClosedStore
+                      ? 'bg-slate-200/70 dark:bg-zinc-800/80 border-slate-300 dark:border-zinc-700 opacity-85'
+                      : isProtected
                       ? 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60 ring-2 ring-amber-400/20 shadow-sm'
                       : 'bg-slate-50/50 dark:bg-zinc-800/30 border-slate-200 dark:border-zinc-800 hover:border-slate-300'
                   }`}
@@ -261,7 +277,9 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
                     <div className="flex items-center gap-2.5">
                       <div
                         className={`w-9 h-9 rounded-xl flex flex-col items-center justify-center font-black shrink-0 ${
-                          isProtected
+                          isClosedStore
+                            ? 'bg-slate-700 text-white'
+                            : isProtected
                             ? 'bg-amber-500 text-white shadow-md shadow-amber-500/20'
                             : isSunday
                             ? 'bg-rose-100 dark:bg-rose-950 text-rose-600'
@@ -277,7 +295,9 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
                           Dia {String(dayNum).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')}
                         </span>
                         <span className="text-[10px] font-bold text-slate-400 uppercase">
-                          {isProtected 
+                          {isClosedStore
+                            ? '🔒 Loja Fechada (LF)'
+                            : isProtected 
                             ? (isSpecificEmployees
                                 ? `🛡️ ${mandatoryIds.length} ${mandatoryIds.length === 1 ? 'Colab. Bloqueado' : 'Colabs. Bloqueados'}`
                                 : (maxFolgas === 0 ? '🛡️ 100% da Equipe' : `🛡️ Máx. ${maxFolgas} ${maxFolgas === 1 ? 'Folga' : 'Folgas'}`))
@@ -289,16 +309,18 @@ export const ProtectedDaysModal: React.FC<ProtectedDaysModalProps> = ({
                     {/* Toggle Button */}
                     <button
                       type="button"
-                      disabled={isReadOnly}
+                      disabled={isReadOnly || isClosedStore}
                       onClick={() => handleToggleDay(dayNum)}
                       className={`p-1.5 rounded-xl text-xs font-black uppercase transition-all ${
-                        isProtected
+                        isClosedStore
+                          ? 'bg-slate-300 dark:bg-zinc-700 text-slate-500 dark:text-zinc-400 cursor-not-allowed'
+                          : isProtected
                           ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 hover:bg-rose-100 hover:text-rose-600'
                           : 'bg-white dark:bg-zinc-800 text-slate-600 dark:text-slate-300 hover:bg-amber-50 hover:text-amber-600 border border-slate-200 dark:border-zinc-700'
                       }`}
-                      title={isProtected ? 'Clique para desproteger este dia' : 'Clique para proteger este dia'}
+                      title={isClosedStore ? 'Loja Fechada (LF) — não aplicável para proteção de pico' : isProtected ? 'Clique para desproteger este dia' : 'Clique para proteger este dia'}
                     >
-                      <Icon name={isProtected ? 'shield' : 'shield_moon'} className="text-base" />
+                      <Icon name={isClosedStore ? 'lock' : isProtected ? 'shield' : 'shield_moon'} className="text-base" />
                     </button>
                   </div>
 

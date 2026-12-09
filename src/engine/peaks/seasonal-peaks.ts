@@ -1,4 +1,4 @@
-import { DEFAULT_JORNADA_SETTINGS, isEmployeeHiddenInMonth, getEffectiveJornadaOnDate } from '../config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, isEmployeeHiddenInMonth, getEffectiveJornadaOnDate, getEffectiveStoreClosedDates } from '../config/schedule-constants';
 import { getPrevMonthWorkStreak } from '../clt/clt-rules';
 import { isProtectedShift } from '../clt/legal-overrides';
 import { Employee, Holiday, JornadaSettings, ShiftType } from '../../../types';
@@ -235,7 +235,7 @@ export function optimizeDecemberPeak(
             }
         }
 
-        // 4. Semana de transição 14/12 a 20/12 (indices 13..19): garante 2 folgas na semana (5x2 a partir de 16/12)
+        // 4. Semana de transição 14/12 a 20/12 (indices 13..19): garante 2 folgas na semana (5x2 a partir de 14/12)
         // sem tirar presença dos dias de pico (20/12 = idx 19)
         const transitionWeek = [13, 14, 15, 16, 17, 18, 19]; // 14..20/12
         const transitionRests = transitionWeek.filter(i => isRestCode(shifts[i]));
@@ -279,8 +279,8 @@ export function optimizeDecemberPeak(
             }
         }
 
-        // 6. Otimização de cobertura fora do pico (remove folgas 'F' duplicadas consecutivas em 6x1 até dia 15/12)
-        for (let i = 1; i < 15; i++) {
+        // 6. Otimização de cobertura fora do pico (remove folgas 'F' duplicadas consecutivas em 6x1 até dia 13/12)
+        for (let i = 1; i < 13; i++) {
             if (emp.jornada !== '5x2' && shifts[i] === 'F' && shifts[i - 1] === 'F') {
                 const nextRest = shifts.slice(i + 1).findIndex(x => isRestCode(x));
                 if (nextRest !== -1 && nextRest <= 5) {
@@ -320,9 +320,19 @@ export function optimizePeakWeek(
 
     const [y, m] = monthKey.split('-').map(Number);
     const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 31;
+    const storeClosedDates = (y && m) ? getEffectiveStoreClosedDates(y, m - 1, employees) : new Set<string>();
 
     activeEmps.forEach((emp, empIdx) => {
         const shifts = [...(emp.shifts[monthKey] || Array(daysInMonth).fill('T'))];
+        if (y && m) {
+            const monthPadded = String(m).padStart(2, '0');
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateStr = `${y}-${monthPadded}-${String(d).padStart(2, '0')}`;
+                if (storeClosedDates.has(dateStr) && !['FE', 'AT', 'DO', 'N/A'].includes(shifts[d - 1])) {
+                    shifts[d - 1] = 'LF';
+                }
+            }
+        }
         
         // 1. Remover folgas simples nos dias críticos de pico (ex: 22, 23, 24)
         criticalDays.forEach(day => {
@@ -345,8 +355,8 @@ export function optimizePeakWeek(
                 }
             }
 
-            // Atribui folga no dia escalonado (se não for Férias/Atestado/DayOff)
-            if (!['FE', 'AT', 'DO'].includes(shifts[assignedIdx])) {
+            // Atribui folga no dia escalonado (se não for Férias/Atestado/DayOff/Loja Fechada)
+            if (!['FE', 'AT', 'DO', 'LF'].includes(shifts[assignedIdx])) {
                 shifts[assignedIdx] = 'F';
             }
         }
@@ -355,13 +365,13 @@ export function optimizePeakWeek(
         let streak = 0;
         for (let i = 0; i < shifts.length; i++) {
             const s = shifts[i];
-            if (['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
+            if (['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')) {
                 streak = 0;
             } else {
                 streak++;
                 if (streak > 6) {
                     // Se estourar 6x1, insere folga antes do limite nos dias permitidos
-                    if (i < shifts.length - 1 && !criticalDays.includes(i + 1)) {
+                    if (i < shifts.length - 1 && !criticalDays.includes(i + 1) && shifts[i] !== 'LF') {
                         shifts[i] = 'F';
                         streak = 0;
                     }

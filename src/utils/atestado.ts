@@ -1,4 +1,5 @@
 import { AtestadoRecord, Employee, ShiftType } from '../../types';
+import { isStoreClosedDate } from '../engine/config/schedule-constants';
 import { addDaysToISODate } from './date';
 
 type AtestadoLikeEmp = Pick<Employee, 'atestadoStart' | 'atestadoEnd' | 'atestados'>;
@@ -99,7 +100,10 @@ export function buildAddAtestadoUpdate(
     const daysInMonth = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
     const shifts = [...(newShifts[monthKey] || [])];
     if (shifts.length === 0) {
-      for (let i = 0; i < daysInMonth; i++) shifts[i] = 'T';
+      for (let i = 0; i < daysInMonth; i++) {
+        const initDate = `${monthKey}-${String(i + 1).padStart(2, '0')}`;
+        shifts[i] = isStoreClosedDate(initDate, current.getFullYear()) ? 'LF' : 'T';
+      }
     }
     for (let d = 1; d <= daysInMonth; d++) {
       const dStr = `${monthKey}-${String(d).padStart(2, '0')}`;
@@ -147,7 +151,7 @@ export function buildRemoveAtestadoUpdate(emp: Employee, atestadoId: string): Pa
           const dStr = `${monthKey}-${String(d).padStart(2, '0')}`;
           const stillCovered = nextList.some(a => dStr >= a.start && dStr <= a.end);
           if (dStr >= removed.start && dStr <= removed.end && !stillCovered && shifts[d - 1] === 'AT') {
-            shifts[d - 1] = 'T';
+            shifts[d - 1] = isStoreClosedDate(dStr, current.getFullYear()) ? 'LF' : 'T';
             shiftsChanged = true;
           }
         }
@@ -175,7 +179,12 @@ export function buildClearAllAtestadosUpdate(emp: Employee): Partial<Employee> {
   let hasChanges = false;
   for (const [mKey, shiftArr] of Object.entries(newShifts)) {
     if (Array.isArray(shiftArr) && shiftArr.includes('AT')) {
-      newShifts[mKey] = shiftArr.map(s => (s === 'AT' ? 'T' : s));
+      const y = parseInt(mKey.slice(0, 4), 10);
+      newShifts[mKey] = shiftArr.map((s, idx) => {
+        if (s !== 'AT') return s;
+        const dStr = `${mKey}-${String(idx + 1).padStart(2, '0')}`;
+        return isStoreClosedDate(dStr, y) ? 'LF' : 'T';
+      });
       hasChanges = true;
     }
   }

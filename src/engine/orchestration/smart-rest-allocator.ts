@@ -14,7 +14,7 @@ import {
   SMART_ALLOCATOR_WEIGHTS,
   buildHolidaySet,
   getEffectiveJornadaOnDate,
-  getStoreClosedDatesForYear,
+  getEffectiveStoreClosedDates,
   normalizeProtectedDaysDetails,
 } from '../config/schedule-constants';
 import { isEmployeeAffectedByEstoqueRule, resolveRulesConfig } from '../config/guidelines';
@@ -187,15 +187,27 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const firstDayDow = new Date(year, month, 1).getDay();
   const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
-  const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
-  const protectedDetails = normalizeProtectedDaysDetails(protectedDays);
+  const storeClosedDates = getEffectiveStoreClosedDates(year, month, input.employees, customHolidays, deletedNationalHolidays);
+  const rawProtectedDetails = normalizeProtectedDaysDetails(protectedDays);
+  const protectedDetails: typeof rawProtectedDetails = {};
+  for (const [k, v] of Object.entries(rawProtectedDetails)) {
+    const dNum = Number(k);
+    const dStr = `${monthKey}-${String(dNum).padStart(2, '0')}`;
+    if (!storeClosedDates.has(dStr)) {
+      protectedDetails[dNum] = v;
+    }
+  }
   const rules = resolveRulesConfig(settings);
   const calendarWeeks = buildCalendarWeeks(year, month, daysInMonth);
 
-  // Domingos nunca entram como pico de 100% — seguem exclusivamente as regras de domingo
+  // Domingos e dias de Loja Fechada nunca entram como pico de 100%
   const peakSet = new Set<number>(
     guidelines.peakDays
-      .filter(d => d >= 1 && d <= daysInMonth && new Date(year, month, d).getDay() !== 0)
+      .filter(d => {
+        if (d < 1 || d > daysInMonth) return false;
+        const dStr = `${monthKey}-${String(d).padStart(2, '0')}`;
+        return new Date(year, month, d).getDay() !== 0 && !storeClosedDates.has(dStr);
+      })
       .map(d => d - 1)
   );
 
@@ -427,6 +439,12 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
     const restSundays = restSundaysByEmp.get(emp.id) || new Set<number>();
 
     for (let d = 0; d < daysInMonth; d++) {
+      const dateStr = `${monthKey}-${String(d + 1).padStart(2, '0')}`;
+      if (storeClosedDates.has(dateStr) && !getLegalOverrideForDay(emp, year, month, d)) {
+        shifts[d] = 'LF';
+        reasons[d] = 'LEGAL_IMMUTABLE';
+        continue;
+      }
       if (isImmutable(emp, d)) continue;
       const dow = new Date(year, month, d + 1).getDay();
       if (dow === 0) {

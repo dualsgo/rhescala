@@ -79,7 +79,7 @@ export function resolveTeamPublishRange(
   if (startDateStr >= FIVE_BY_TWO_EFFECTIVE_DATE) {
     regimeHeaderTitle = 'ESCALA DE REVEZAMENTO 5 POR 2';
   } else if (endDateStr >= FIVE_BY_TWO_EFFECTIVE_DATE) {
-    regimeHeaderTitle = 'ESCALA DE REVEZAMENTO (6x1 ATÉ 15/12 • 5x2 A PARTIR DE 16/12)';
+    regimeHeaderTitle = 'ESCALA DE REVEZAMENTO (6x1 ATÉ 13/12 • 5x2 A PARTIR DE 14/12)';
   }
 
   return {

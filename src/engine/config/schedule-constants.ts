@@ -4,9 +4,9 @@ export const APPRENTICE_WORK_PERIOD = '10h às 16h15'; // Jornada fixa do Jovem 
 
 /**
  * Data oficial de transição do regime 6x1 (44h) para 5x2 (42h).
- * Até 15/12/2026 vigora 6x1; a partir de 16/12/2026 vigora 5x2 para toda a equipe regular.
+ * Até 13/12/2026 vigora 6x1; a partir de 14/12/2026 (Segunda-feira, seguindo as semanas do ano Seg–Dom) vigora 5x2 para toda a equipe regular.
  */
-export const FIVE_BY_TWO_EFFECTIVE_DATE = '2026-12-16';
+export const FIVE_BY_TWO_EFFECTIVE_DATE = '2026-12-14';
 
 /**
  * Retorna a jornada efetiva ('6x1' ou '5x2') de um colaborador em uma data YYYY-MM-DD,

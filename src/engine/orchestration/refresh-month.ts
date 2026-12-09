@@ -13,7 +13,7 @@ import {
   DEFAULT_JORNADA_SETTINGS,
   buildHolidaySet,
   getDefaultHourForDay,
-  getStoreClosedDatesForYear,
+  getEffectiveStoreClosedDates,
   isEmployeeEligibleForMonth,
   isEmployeeHiddenInMonth,
 } from '../config/schedule-constants';
@@ -77,7 +77,7 @@ export function analyzeMonthRefresh(
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
-  const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+  const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
 
   const previews: EmployeeRefreshPreview[] = [];
 
@@ -227,7 +227,7 @@ export function applyMonthRefresh(
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
-  const storeClosedDates = getStoreClosedDatesForYear(year, customHolidays, deletedNationalHolidays);
+  const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
   const generateSet = new Set(generateForEmpIds);
 
   // 1. Gera individualmente para os colaboradores selecionados que estavam sem escala
@@ -374,7 +374,7 @@ export function reoptimizeMonthFromCutoff(
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const effectiveGuidelines = resolveMonthGuidelines(month, settings, undefined, guidelines);
-  const storeClosedDates = getStoreClosedDatesForYear(year);
+  const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
   const activeRegular = employees.filter(
     e => e.status === 'active' && !isEmployeeHiddenInMonth(e, monthKey) && !e.isYoungApprentice
   );
