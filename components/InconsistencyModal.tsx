@@ -360,7 +360,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
 
         {/* Footer */}
         <div className="p-4 border-t border-slate-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-between text-xs font-medium text-slate-500 dark:text-zinc-400">
-          <span>* Domingo segue o revezamento 1x1 desde 14/12/2026. “Corrigir Todos” não aplica sugestões inteligentes — elas são aprovadas uma a uma.</span>
+          <span>* Domingo segue o revezamento 1x1 desde 20/12/2026 (primeiro domingo da 5x2; 13/12 não conta). “Corrigir Todos” não aplica sugestões inteligentes — elas são aprovadas uma a uma.</span>
           <button
             onClick={onClose}
             className="px-4 py-2 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl font-bold transition-all"

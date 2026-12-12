@@ -272,6 +272,13 @@ export function computeCycleMetrics(
     let sunday: SundayMetric | null = null;
     const dow = new Date(`${day.dateStr}T12:00:00`).getDay();
     if (dow === 0 && hasData && day.shift !== 'N/A') {
+      // Marco zero do 1x1 (20/12/2026): o domingo anterior (13/12,
+      // ainda 6x1) não conta — sequência e comparação zeram aqui.
+      const isOneByOneMarcoZero = day.dateStr === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE;
+      if (isOneByOneMarcoZero) {
+        consecutiveSundays = 0;
+        prevSundayWorked = null;
+      }
       const regime: '1x1' | '2x1' =
         day.dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE ? '1x1' : '2x1';
       const maxSundays = maxConsecutiveSundaysOnDate(
@@ -305,6 +312,9 @@ export function computeCycleMetrics(
         if (breaksRotation) {
           badgeText = '1x1!';
           tooltip = `Quebra o revezamento 1x1: ${prevLabel} e está escalado de novo neste domingo — este deveria ser de folga.`;
+        } else if (working && isOneByOneMarcoZero) {
+          badgeText = '1x1';
+          tooltip = 'Primeiro domingo do revezamento 1x1 (marco zero em 20/12/2026; 13/12 não conta). Domingo de trabalho: o próximo domingo deve ser folga.';
         } else if (working && prevSundayWorked === null) {
           badgeText = '1x1?';
           tooltip = 'Domingo de trabalho; sem dados do domingo anterior para conferir o revezamento 1x1. O próximo domingo deve ser folga.';
@@ -317,6 +327,9 @@ export function computeCycleMetrics(
         } else if (prevSundayWorked === false) {
           badgeText = '1x1○';
           tooltip = `Folga de domingo fora da alternância 1x1 (${prevLabel}) — disponível para troca/cobertura se a loja precisar.`;
+        } else if (isOneByOneMarcoZero) {
+          badgeText = '1x1○';
+          tooltip = 'Primeiro domingo do revezamento 1x1 (marco zero em 20/12/2026; 13/12 não conta). Domingo de folga: o próximo domingo deve ser de trabalho.';
         } else {
           badgeText = '1x1?';
           tooltip = 'Domingo de folga; sem dados do domingo anterior para conferir o revezamento 1x1.';

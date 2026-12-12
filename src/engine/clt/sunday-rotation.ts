@@ -1,5 +1,5 @@
 import { Employee, JornadaSettings, ProtectedDayDetail } from '../../../types';
-import { DEFAULT_JORNADA_SETTINGS, normalizeProtectedDaysDetails, isEmployeeHiddenInMonth, maxConsecutiveSundaysOnDate } from '../config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, normalizeProtectedDaysDetails, isEmployeeHiddenInMonth, maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../config/schedule-constants';
 import { isWorkingShift, isBirthday, isEmployeePreferredDayOff } from './clt-rules';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
 import { getShiftClassification } from '../shifts/shift-predicates';
@@ -192,7 +192,13 @@ export function buildSundayAssignments(
         });
       }
 
-      // Revezamento 1x1 na nova jornada (desde 14/12/2026): quem
+      // Marco zero do 1x1 (20/12/2026): o domingo 13/12 não conta,
+      // então ninguém é obrigado a folgar 20/12 por ter trabalhado
+      // 13/12 — a sequência de domingos zera aqui.
+      if (dateStr === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) {
+        for (const emp of activeRegular) consecutive.set(emp.id, 0);
+      }
+      // Revezamento 1x1 na nova jornada (desde 20/12/2026): quem
       // trabalhou o domingo anterior folga este. Antes, teto
       // configurado (padrão 2x1). Cobertura mínima continua acima
       // do revezamento: se todos trabalharem o domingo de pico
@@ -371,7 +377,8 @@ export function buildSundayAssignments(
 
 /**
  * Encontra infrações do revezamento de domingos: acima do teto do
- * regime vigente na data (1x1 desde 14/12/2026; antes, teto
+ * regime vigente na data (1x1 desde 20/12/2026, marco zero — o
+ * domingo 13/12/2026 não conta; antes, teto
  * configurado/padrão 2). Inclui o domingo do mês anterior na
  * contagem para a virada de mês não esconder a quebra.
  */
@@ -419,6 +426,8 @@ export function findSundayViolations(
       const shift = emp.shifts[sun.monthKey]?.[sun.dayIdx];
       const currentSunDate = new Date(sun.dateStr + 'T12:00:00');
 
+      // Marco zero do 1x1: 13/12/2026 não entra na sequência.
+      if (sun.dateStr === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) streak = 0;
       if (isWorkingShift(shift) || (typeof shift === 'string' && shift.startsWith('FF'))) {
         if (lastSunDate) {
           const diffDays = Math.round((currentSunDate.getTime() - lastSunDate.getTime()) / (1000 * 3600 * 24));

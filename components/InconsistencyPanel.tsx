@@ -147,7 +147,7 @@ export function detectInconsistencies(
       });
     }
 
-    // ── Rule 2: revezamento de domingos — 1x1 desde 14/12/2026 (2º
+    // ── Rule 2: revezamento de domingos — 1x1 desde 20/12/2026 (2º
     // domingo seguido já quebra); antes, teto configurado/padrão 2x1.
     const initialStreak = prevMonthConsecs.get(emp.id) || 0;
     let currentStreak = initialStreak;
@@ -157,6 +157,11 @@ export function detectInconsistencies(
       const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(sunIdx + 1).padStart(2, '0')}`;
       const s = resolveEffectiveShift(emp, dateStr, monthKey, sunIdx);
 
+      // Marco zero do 1x1 (20/12/2026): 13/12 não conta.
+      if (dateStr === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) {
+        currentStreak = 0;
+        streakIndices = [];
+      }
       if (isWorkingShift(s)) {
         currentStreak++;
         streakIndices.push(sunIdx);

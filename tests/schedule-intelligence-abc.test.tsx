@@ -155,7 +155,7 @@ describe('A) Marcador de folga, contador e alerta obrigatório', () => {
 });
 
 describe('C) Domingo 1x1', () => {
-  it('vigência: teto 2 antes de 14/12/2026 e 1 a partir dela', () => {
+  it('vigência: teto 2 antes de 20/12/2026 e 1 a partir dela (marco zero)', () => {
     expect(maxConsecutiveSundaysOnDate('2026-12-13')).toBe(2);
     expect(maxConsecutiveSundaysOnDate('2026-12-20')).toBe(1);
     expect(maxConsecutiveSundaysOnDate('2028-10-01')).toBe(1);
@@ -187,15 +187,98 @@ describe('C) Domingo 1x1', () => {
     // Nov/2026: domingos 1, 8, 15, 22, 29. Trabalha 29/11.
     const nov = Array(30).fill('T');
     nov[28] = 'T';
-    // Dez/2026: domingo 06/12 trabalha de novo -> quebra 1x1 já na virada.
+    // Dez/2026: trabalha todos os domingos (06, 13, 20 e 27/12).
     const dec = Array(31).fill('T');
     emp.shifts = { '2026-11': nov, '2026-12': dec };
     const metrics = getEmployeeCycleMetrics(emp, 2026, 11);
-    // 06/12 é anterior à vigência 1x1 (14/12): regime 2x1, sem quebra.
+    // Antes de 20/12: regime 2x1, sem badge/alerta de quebra de 1x1.
     expect(metrics.get('2026-12-06')?.sunday?.regime).toBe('2x1');
-    // 20/12 já é 1x1 e vem de domingo trabalhado em 13/12.
+    expect(metrics.get('2026-12-13')?.sunday?.regime).toBe('2x1');
+    expect(metrics.get('2026-12-13')?.sunday?.badgeText).not.toContain('1x1');
+    // Marco zero: trabalhou 13/12 e 20/12, mas 13/12 não conta —
+    // 20/12 não quebra o 1x1.
     expect(metrics.get('2026-12-20')?.sunday?.regime).toBe('1x1');
-    expect(metrics.get('2026-12-20')?.sunday?.breaksRotation).toBe(true);
+    expect(metrics.get('2026-12-20')?.sunday?.breaksRotation).toBe(false);
+    expect(metrics.get('2026-12-20')?.sunday?.badgeText).toBe('1x1');
+    expect(metrics.get('2026-12-20')?.sunday?.prevSundayWorked).toBeNull();
+    // Alternância cobrada de 20 → 27/12: trabalhou os dois, quebra.
+    expect(metrics.get('2026-12-27')?.sunday?.breaksRotation).toBe(true);
+    expect(metrics.get('2026-12-27')?.sunday?.badgeText).toBe('1x1!');
+  });
+
+  it('marco zero 20/12: alternância correta 20→27 sem alerta; folga 20+27 fora da alternância', () => {
+    const mk = (decSundays: Record<number, string>) => {
+      const emp = createTestEmployee({ id: 'mz', jornada: '5x2' });
+      const dec = Array(31).fill('F');
+      for (const [idx, s] of Object.entries(decSundays)) dec[Number(idx)] = s;
+      emp.shifts = { '2026-11': Array(30).fill('F'), '2026-12': dec };
+      return getEmployeeCycleMetrics(emp, 2026, 11);
+    };
+    // Trabalha 20/12, folga 27/12: alternância correta.
+    const ok1 = mk({ 19: 'T', 26: 'F' });
+    expect(ok1.get('2026-12-20')?.sunday?.breaksRotation).toBe(false);
+    expect(ok1.get('2026-12-27')?.sunday?.badgeText).toBe('1x1✓');
+    expect(ok1.get('2026-12-27')?.sunday?.breaksRotation).toBe(false);
+    // Folga 20/12, trabalha 27/12: alternância correta.
+    const ok2 = mk({ 19: 'F', 26: 'T' });
+    expect(ok2.get('2026-12-20')?.sunday?.badgeText).toBe('1x1○');
+    expect(ok2.get('2026-12-27')?.sunday?.badgeText).toBe('1x1');
+    expect(ok2.get('2026-12-27')?.sunday?.breaksRotation).toBe(false);
+    // Folga 20/12 e 27/12: fora da alternância (esperado trabalhar
+    // 27/12) — badge 1x1○, sem alerta de quebra (folga a mais não
+    // é violação de descanso; fica disponível p/ cobertura).
+    const folgaDupla = mk({ 19: 'F', 26: 'F' });
+    expect(folgaDupla.get('2026-12-27')?.sunday?.expected).toBe('work');
+    expect(folgaDupla.get('2026-12-27')?.sunday?.badgeText).toBe('1x1○');
+    expect(folgaDupla.get('2026-12-27')?.sunday?.breaksRotation).toBe(false);
+  });
+
+  it('marco zero 20/12: findSundayViolations e Central ignoram 13/12 e acusam 20+27', () => {
+    const mkEmp = (id: string, sundays: number[]) => {
+      const dec = Array(31).fill('F');
+      sundays.forEach(idx => { dec[idx] = 'T'; });
+      return createTestEmployee({
+        id, name: id, jornada: '5x2',
+        shifts: { '2026-11': Array(30).fill('F'), '2026-12': dec },
+      });
+    };
+    // Trabalhou 13/12 (idx 12) e 20/12 (idx 19): sem violação.
+    const marcoZero = mkEmp('mz', [12, 19]);
+    expect(findSundayViolations([marcoZero], { year: 2026, month: 11 })).toEqual([]);
+    const others = Array.from({ length: 7 }, (_, i) => mkEmp(`o${i}`, [19]));
+    expect(
+      detectInconsistencies([marcoZero, ...others], 2026, 11)
+        .some(i => i.empId === 'mz' && i.type === 'consecutive_sunday')
+    ).toBe(false);
+    // Trabalhou 20/12 e 27/12: violação em 27/12 nos dois lugares.
+    const violador = mkEmp('viol', [19, 26]);
+    const violations = findSundayViolations([violador], { year: 2026, month: 11 });
+    expect(violations.map(v => v.date)).toContain('2026-12-27');
+    expect(
+      detectInconsistencies([violador, ...others], 2026, 11)
+        .some(i => i.empId === 'viol' && i.type === 'consecutive_sunday')
+    ).toBe(true);
+  });
+
+  it('motor de domingos: quem trabalhou 13/12 pode trabalhar 20/12 (marco zero)', () => {
+    // e0 é o único caixa da abertura (prioridade do motor) e vem de
+    // domingo trabalhado (sequência 1). Domingos de dez/2026: 13
+    // (idx 12) e 20 (idx 19). Sem o marco zero, e0 seria obrigado a
+    // folgar 20/12 por ter trabalhado 13/12; com o marco zero a
+    // sequência zera e e0 trabalha 20/12 normalmente.
+    const emps = Array.from({ length: 8 }, (_, i) => createTestEmployee({
+      id: `e${i}`,
+      cargo: i === 0 ? 'Caixa' : 'Vendas',
+      primaryRole: i === 0 ? 'Caixa' : 'Vendas',
+      workPeriod: i === 0 ? '10h às 18h20' : '13h40 às 22h',
+    }));
+    const initial = new Map([['e0', 1]]);
+    const { assignments } = buildSundayAssignments(
+      emps, 2026, 11, [12, 19], initial,
+      { ...DEFAULT_JORNADA_SETTINGS, minSundayWorkers: 3 }
+    );
+    expect(assignments.get('e0')?.has(12)).toBe(false); // trabalhou 13/12
+    expect(assignments.get('e0')?.has(19)).toBe(false); // e pode trabalhar 20/12
   });
 
   it('motor de domingos obriga folga após 1 domingo trabalhado no 1x1 (out/2028)', () => {

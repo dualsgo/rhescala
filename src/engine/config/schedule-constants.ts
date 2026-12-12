@@ -39,11 +39,15 @@ export function getEffectiveJornadaOnDate(
 export const HOLIDAY_CREDIT_CUTOFF_DATE = '2026-12-16';
 
 /**
- * Revezamento de domingos 1x1 (trabalha um domingo, folga o próximo),
- * vigente junto com a nova jornada Seg–Dom/5x2. Antes dela vale o
- * teto configurado (padrão 2x1: no máximo 2 domingos seguidos).
+ * Revezamento de domingos 1x1 (trabalha um domingo, folga o próximo).
+ * A regra vale com a 5x2 a partir de 14/12/2026, então o primeiro
+ * domingo contabilizado é 20/12/2026 — marco zero do 1x1: o domingo
+ * 13/12/2026 (ainda 6x1) NÃO conta e não gera quebra por comparação.
+ * A alternância é cobrada de 20/12 → 27/12 em diante. Antes de
+ * 20/12/2026 vale o teto configurado (padrão 2x1: no máximo 2
+ * domingos seguidos), sem badge/alerta de quebra de 1x1.
  */
-export const SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE = FIVE_BY_TWO_EFFECTIVE_DATE;
+export const SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE = '2026-12-20';
 
 export function maxConsecutiveSundaysOnDate(dateStr: string, configuredMax: number = 2): number {
   if (dateStr >= SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) return 1;

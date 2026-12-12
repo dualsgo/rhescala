@@ -18,6 +18,7 @@ import {
   normalizeProtectedDaysDetails,
   holidayWorkGeneratesCredit,
   maxConsecutiveSundaysOnDate,
+  SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE,
 } from '../config/schedule-constants';
 import { isEmployeeAffectedByEstoqueRule, resolveRulesConfig } from '../config/guidelines';
 import { getDailyAvailability, DailyAvailability } from '../availability/daily-availability';
@@ -734,16 +735,19 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
             const altDow = new Date(year, month, alt + 1).getDay();
             const altAvail = availabilityByDay[alt];
             const altCovAfter = getDayCoverage(alt, { empId: cand.id, shift: 'F' });
-            const candTurno = getShiftClassification(cand.workPeriod, false, settings) === 'Fechamento' ? 'Fechamento' : 'Abertura';
-            const altTurnoRatio = candTurno === 'Fechamento' ? altCovAfter.fechamentoRatio : altCovAfter.aberturaRatio;
 
             if (altDow === 0) {
               const minSun = Math.min(guidelines.minSundayWorkers, altAvail.totalAvailable);
               if (altCovAfter.totalWorking < minSun) continue;
             } else {
-              // O destino não-domingo DEVE manter o piso de 70% (ou ao menos melhorar um colapso severo sem violar o piso)
+              // O destino não-domingo DEVE manter o piso geral de 70%.
+              // O piso por turno NÃO bloqueia aqui: com pool pequeno
+              // por turno (ex.: 5), 70% por turno permite no máximo
+              // 1 folga/turno/dia, capacidade menor que as 2 folgas
+              // semanais devidas no 5x2 — bloquear travaria o reparo
+              // do piso geral. O scoreRestPlacement já penaliza o
+              // furo de turno ao escolher o melhor destino.
               if (altAvail.totalAvailable >= 2 && altCovAfter.overallRatio < guidelines.coverageMinFloor - 1e-9) continue;
-              if (altAvail.byTurno[candTurno].length >= 4 && altTurnoRatio < guidelines.coverageMinFloor - 1e-9) continue;
             }
 
             const simSwap = [...shifts];
@@ -890,6 +894,8 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
     const sundayStreakOk = (empId: string, shifts: ShiftType[]): boolean => {
       let consec = prevSundayConsec.get(empId) || 0;
       for (const s of sundaysInMonth) {
+        // Marco zero do 1x1 (20/12/2026): 13/12 não conta.
+        if (`${year}-${String(month + 1).padStart(2, '0')}-${String(s + 1).padStart(2, '0')}` === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) consec = 0;
         if (isShiftRestForStreak(shifts[s])) {
           consec = 0;
         } else {

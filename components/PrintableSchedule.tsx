@@ -7,7 +7,7 @@ import {
   isEmployeeActiveInMonth, 
   isEmployeeActiveOnDay 
 } from '../constants';
-import { FIVE_BY_TWO_EFFECTIVE_DATE, maxConsecutiveSundaysOnDate } from '../src/engine/config/schedule-constants';
+import { FIVE_BY_TWO_EFFECTIVE_DATE, maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
 import { getShiftClassification, isWorkingShift } from '../hooks/useScheduleEngine';
 
 interface PrintableScheduleProps {
@@ -1006,6 +1006,8 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   const shift = isOut ? 'N/A' : (emp.shifts[monthKey]?.[d.num - 1] || 'T');
                   const isWorking = isWorkingShift(shift);
 
+                  // Marco zero do 1x1 (20/12/2026): 13/12 não conta.
+                  if (d.dateStr === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) consecutiveSundayStreak = 0;
                   if (isWorking) {
                     workedSundaysCount++;
                     consecutiveSundayStreak++;
@@ -1156,7 +1158,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   Regras Legais de Revezamento de Domingo (CLT)
                 </h4>
                 <p className="font-bold leading-tight text-gray-800">
-                  1. Na nova jornada Seg–Dom/5x2, o revezamento de domingos é 1x1: trabalha um domingo e folga o próximo (antes de 14/12/2026 valia o teto de 2 domingos seguidos).
+                  1. Na nova jornada Seg–Dom/5x2, o revezamento de domingos é 1x1 a partir do domingo 20/12/2026: trabalha um domingo e folga o próximo (13/12/2026 não conta; antes valia o teto de 2 domingos seguidos).
                 </p>
                 <p className="font-bold leading-tight text-gray-800 mt-1">
                   2. As 2 folgas da semana 5x2 são marcadas como 1ª e 2ª folga; o contador x/5 pausa na 1ª folga e continua depois dela.

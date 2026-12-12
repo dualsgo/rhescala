@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallba
 import { Employee, ShiftType, MonthYear, Holiday, JornadaSettings, ScheduleDiffItem, TacticalDisplayMode, ProtectedDaysConfig, DECISION_REASON_LABELS } from '../types';
 import { Icon } from './Icon';
 import { SHIFT_HOURS, buildHolidaySet, getNationalHolidays, getShortName, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS, isEmployeeActiveInMonth, isEmployeeHiddenInMonth, isEmployeeEligibleForMonth, PLACEHOLDER_EMPLOYEE_ID, normalizeProtectedDaysConfig, getTacticalLabel, getTacticalEmoji } from '../constants';
-import { FIVE_BY_TWO_EFFECTIVE_DATE, getEffectiveJornadaOnDate } from '../src/engine/config/schedule-constants';
+import { FIVE_BY_TWO_EFFECTIVE_DATE, getEffectiveJornadaOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
 import {
   getFiveByTwoWeeksForMonth,
   evaluateEmployeeFiveByTwoWindow,
@@ -612,6 +612,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         const sunBefore = runningSunCount;
 
         if (d.isSunday && !emp.isYoungApprentice) {
+          // Marco zero do 1x1 (20/12/2026): 13/12 não conta.
+          if (checkDate === SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE) runningSunCount = 0;
           if (isWorking) {
             finalSundayStreak = sunBefore + 1;
             runningSunCount = finalSundayStreak;
