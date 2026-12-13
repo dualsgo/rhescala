@@ -27,7 +27,8 @@ import {
     getTargetHours,
     getPrevMonthWorkStreak,
     generateMonthForEmployee,
-    isEmployeePreferredDayOff
+    isEmployeePreferredDayOff,
+    isEmployeePreferredDayOff2
 } from '../clt/clt-rules';
 import {
     getPrevMonthConsecutive,
@@ -35,8 +36,9 @@ import {
 } from '../clt/sunday-rotation';
 import { getLegalOverrideForDay } from '../clt/legal-overrides';
 import { optimizeProtectedDays } from '../peaks/protected-days';
-import { isWorkingShift, getShiftClassification } from '../shifts/shift-predicates';
-import { normalizeDecisionReasonsForMonth } from '../shifts/effective-shift';
+import { isWorkingShift, getShiftClassification, resolveEffectiveShift } from '../shifts/shift-predicates';
+import { normalizeDecisionReasonsForMonth, resolveDecisionReason } from '../shifts/effective-shift';
+import { getLeadingCrossoverWeekDaysCount } from '../config/monday-weeks';
 import { assignDailyRolesForMonth, isEmployeeCaixaEligible } from '../tactical/tactical-positions';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
 import { resolveMonthGuidelines } from '../config/guidelines';
@@ -285,12 +287,84 @@ export function applyMonthUpdateWithReport(
     const activeApprentices = employees.filter(e => e.status === 'active' && !isEmployeeHiddenInMonth(e, monthKey) && e.isYoungApprentice);
 
     const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstDayDow = new Date(year, month, 1).getDay();
+    const leadingCrossoverCount = getLeadingCrossoverWeekDaysCount(year, month);
+    const prevMonthDate = new Date(year, month - 1, 1);
+    const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevDaysInSharedWeek = firstDayDow === 1 ? 0 : firstDayDow === 0 ? 6 : firstDayDow - 1;
+    const lfCountsAsRestForCarry = Boolean(
+        effectiveGuidelines ? effectiveGuidelines.lfCountsAsRest : settings.rulesConfig?.lfCountsAsRest
+    );
+
     const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
     const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
 
     // Helper para verificar status legal/especial
     const getLegalOverride = (emp: Employee, dayIdx: number): ShiftType | null =>
         getLegalOverrideForDay(emp, year, month, dayIdx);
+
+    // Mapeia dias da 1ª semana (Seg–Dom) já definidos/travados na virada do mês anterior,
+    // além das folgas já cumpridas no fim do mês anterior na mesma semana compartilhada.
+    const lockedShiftsByEmp = new Map<string, Map<number, ShiftType>>();
+    const lockedDaysSetByEmp: Record<string, Set<number>> = {};
+    const lockedSundayStatusByEmp = new Map<string, Map<number, 'work' | 'rest'>>();
+    const hasPrevMonthByEmp = new Map<string, boolean>();
+    const prevWeekCarryRestsByEmp = new Map<string, number>();
+
+    for (const emp of activeRegular) {
+        const prevShifts = emp.shifts?.[prevMonthKey];
+        const hasPrev = Array.isArray(prevShifts) && prevShifts.length > 0;
+        hasPrevMonthByEmp.set(emp.id, hasPrev);
+
+        if (hasPrev && prevDaysInSharedWeek > 0) {
+            const tail = prevShifts!.slice(Math.max(0, prevShifts!.length - prevDaysInSharedWeek));
+            const carry = tail.filter(
+                s =>
+                    s === 'F' ||
+                    s === 'DO' ||
+                    (lfCountsAsRestForCarry && s === 'LF') ||
+                    (typeof s === 'string' && s.startsWith('FF'))
+            ).length;
+            prevWeekCarryRestsByEmp.set(emp.id, carry);
+        } else {
+            prevWeekCarryRestsByEmp.set(emp.id, 0);
+        }
+
+        const lockedIndices = (emp.crossoverLockedDays?.[monthKey] || []).filter(
+            d => typeof d === 'number' && d >= 0 && d < leadingCrossoverCount && d < daysInMonth
+        );
+        if (lockedIndices.length > 0 && Array.isArray(emp.shifts?.[monthKey])) {
+            const empLockedMap = new Map<number, ShiftType>();
+            const empLockedSet = new Set<number>();
+            const empLockedSun = new Map<number, 'work' | 'rest'>();
+
+            for (const d of lockedIndices) {
+                const dStr = `${monthKey}-${String(d + 1).padStart(2, '0')}`;
+                const legal = getLegalOverride(emp, d);
+                const effShift = (legal
+                    ? legal
+                    : storeClosedDates.has(dStr)
+                        ? 'LF'
+                        : resolveEffectiveShift(emp, dStr, monthKey, d)) as ShiftType;
+
+                empLockedMap.set(d, effShift);
+                empLockedSet.add(d);
+
+                if (new Date(year, month, d + 1).getDay() === 0 && !legal && !storeClosedDates.has(dStr)) {
+                    empLockedSun.set(d, isWorkingShift(effShift) ? 'work' : 'rest');
+                }
+            }
+
+            lockedShiftsByEmp.set(emp.id, empLockedMap);
+            lockedDaysSetByEmp[emp.id] = empLockedSet;
+            if (empLockedSun.size > 0) {
+                lockedSundayStatusByEmp.set(emp.id, empLockedSun);
+            }
+        }
+    }
+
+    const isLockedCrossoverDay = (empId: string, dayIdx: number): boolean =>
+        Boolean(lockedDaysSetByEmp[empId]?.has(dayIdx));
 
     // ── 1. Jovens Aprendizes ────────────────────────────────────────────────────
     activeApprentices.forEach(app => {
@@ -352,12 +426,16 @@ export function applyMonthUpdateWithReport(
             for (let i = 0; i < daysInMonth; i++) {
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
                 const legal = getLegalOverride(emp, i);
+                const lockedShift = lockedShiftsByEmp.get(emp.id)?.get(i);
                 if (legal) {
                     shifts[i] = legal;
                     decisionReasons[i] = 'LEGAL_IMMUTABLE';
                 } else if (storeClosedDates.has(dateStr)) {
                     shifts[i] = 'LF';
                     decisionReasons[i] = 'LEGAL_IMMUTABLE';
+                } else if (lockedShift !== undefined) {
+                    shifts[i] = lockedShift;
+                    decisionReasons[i] = resolveDecisionReason(lockedShift, emp.decisionReasons?.[monthKey]?.[i]);
                 } else {
                     shifts[i] = 'T';
                     decisionReasons[i] = 'REGULAR_WORK';
@@ -419,7 +497,8 @@ export function applyMonthUpdateWithReport(
         sundayProtectedDays,
         targetEmpId,
         estoqueFixedSunday,
-        seasonalPriorityPeakDays
+        seasonalPriorityPeakDays,
+        lockedSundayStatusByEmp
     );
 
     // Retro-análise dos dias trabalhados no mês anterior até o dia 31
@@ -466,6 +545,15 @@ export function applyMonthUpdateWithReport(
                 continue;
             }
 
+            // 3.1B Dia da semana de virada já definido manualmente pelo gestor no mês anterior
+            const lockedShift = lockedShiftsByEmp.get(emp.id)?.get(dayIdx);
+            if (lockedShift !== undefined) {
+                shifts[dayIdx] = lockedShift;
+                decisionReasons[dayIdx] = resolveDecisionReason(lockedShift, emp.decisionReasons?.[monthKey]?.[dayIdx]);
+                currentStreak = isWorkingShift(lockedShift) ? currentStreak + 1 : 0;
+                continue;
+            }
+
             const isPreferredDay = isEmployeePreferredDayOff(emp, dow);
             const isEstoque = emp.cargo === 'Estoque' || (emp.cargo as string) === 'Estoquista' || emp.role === 'Estoque';
 
@@ -498,10 +586,17 @@ export function applyMonthUpdateWithReport(
                 !isEstoque;
 
             // Verifica se na janela da semana que antecede o próximo domingo já houve algum dia de descanso
+            // (incluindo as folgas já cumpridas no final do mês anterior quando a 1ª semana é compartilhada)
             const weekStartIdx = nextSunday !== undefined ? Math.max(0, nextSunday - 6) : 0;
-            const hasRestInWeek = nextSunday !== undefined && shifts.slice(weekStartIdx, dayIdx).some(s =>
-                ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s?.startsWith('FF')
-            );
+            const carryRestsInThisWeek =
+                dayIdx < leadingCrossoverCount ? (prevWeekCarryRestsByEmp.get(emp.id) || 0) : 0;
+            const inMonthRestsSoFar = shifts.slice(weekStartIdx, dayIdx).filter(s =>
+                ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) ||
+                (lfCountsAsRestForCarry && s === 'LF') ||
+                s?.startsWith('FF')
+            ).length;
+            const totalWeekRestsSoFar = carryRestsInThisWeek + inMonthRestsSoFar;
+            const hasRestInWeek = nextSunday !== undefined && totalWeekRestsSoFar > 0;
 
             // 3.3 Verificação de limite CLT 6x1 / 5x2 (se trabalhou 6 dias seguidos, o 7º dia é FOLGA OBRIGATÓRIA)
             if (currentStreak + 1 > maxStreak) {
@@ -511,11 +606,10 @@ export function applyMonthUpdateWithReport(
                 continue;
             }
 
-            // 3.4 Pre-Sunday Guard: Repressão de 2ª folga para regime 6x1 escalado no domingo
-            // Se já descansou na mesma semana (ex: streak guard no início da semana) e vai trabalhar no domingo,
-            // reprime a folga fixa para evitar folga dupla acidental que derruba a cobertura da loja.
+            // 3.4 Pre-Sunday Guard: Repressão de folga redundante quando a semana já atingiu sua cota
             if (isPreferredDay) {
-                if (willWorkNextSunday && !is5x2 && hasRestInWeek) {
+                const weekQuota = is5x2 ? 2 : 1;
+                if ((willWorkNextSunday && !is5x2 && hasRestInWeek) || (dayIdx < leadingCrossoverCount && totalWeekRestsSoFar >= weekQuota)) {
                     shifts[dayIdx] = 'T';
                     decisionReasons[dayIdx] = 'REGULAR_WORK';
                     currentStreak++;
@@ -584,7 +678,8 @@ export function applyMonthUpdateWithReport(
             if (currentWeek.length > 0) calendarWeeks.push(currentWeek);
 
             for (const weekIndices of calendarWeeks) {
-                if (weekIndices.length < 5) continue;
+                const isLeadingWeek = weekIndices[0] === 0 && weekIndices.length < 7;
+                if (weekIndices.length < 5 && !(isLeadingWeek && hasPrevMonthByEmp.get(emp.id))) continue;
                 const has5x2InWeek = weekIndices.some(k => {
                     const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(k + 1).padStart(2, '0')}`;
                     return getEffectiveJornadaOnDate(emp, ds) === '5x2';
@@ -595,20 +690,30 @@ export function applyMonthUpdateWithReport(
                 // configuração mandar; no padrão, a semana precisa das
                 // 2 folgas reais além do LF.
                 const lfCountsAsRest = Boolean(settings.rulesConfig?.lfCountsAsRest);
+                const carryRests = isLeadingWeek ? (prevWeekCarryRestsByEmp.get(emp.id) || 0) : 0;
                 const weekRests = weekIndices.filter(
                     k => ['F', 'FE', 'AT', 'DO', 'N/A'].includes(shifts[k]) ||
                         (lfCountsAsRest && shifts[k] === 'LF') ||
                         shifts[k]?.startsWith('FF')
                 );
 
-                let neededRests = 2 - weekRests.length;
+                let neededRests = 2 - (carryRests + weekRests.length);
                 if (neededRests > 0) {
                     const candidateDows = [1, 2, 3, 4, 5, 6];
                     const rotatedStart = targetEmpIdx % candidateDows.length;
-                    const orderedDows = [
+                    const baseOrderedDows = [
                         ...candidateDows.slice(rotatedStart),
                         ...candidateDows.slice(0, rotatedStart),
                     ];
+                    const pref2 = candidateDows.find(dw => isEmployeePreferredDayOff2(emp, dw));
+                    const pref1 = candidateDows.find(dw => isEmployeePreferredDayOff(emp, dw, false));
+                    const orderedDows = Array.from(
+                        new Set([
+                            ...(pref1 ? [pref1] : []),
+                            ...(pref2 ? [pref2] : []),
+                            ...baseOrderedDows,
+                        ])
+                    );
 
                     for (const targetDow of orderedDows) {
                         if (neededRests <= 0) break;
@@ -617,6 +722,7 @@ export function applyMonthUpdateWithReport(
                             const dow = new Date(year, month, k + 1).getDay();
                             return (
                                 dow === targetDow &&
+                                !isLockedCrossoverDay(emp.id, k) &&
                                 getEffectiveJornadaOnDate(emp, ds) === '5x2' &&
                                 shifts[k] === 'T' &&
                                 !getLegalOverride(emp, k)
@@ -667,6 +773,7 @@ export function applyMonthUpdateWithReport(
             prevStreaks,
             sundaysInMonth,
             restSundaysByEmp: sundayAssignments,
+            lockedDaysByEmp: lockedDaysSetByEmp,
         });
     } else if (mode === 'suggested_retro' && !targetEmpId) {
         const turnos = ['Abertura', 'Fechamento'] as const;
@@ -690,8 +797,9 @@ export function applyMonthUpdateWithReport(
                 const caixasWorking = caixasTotal.filter(e => result[e.id]?.shifts[d] === 'T');
                 if (caixasWorking.length > 0) continue; // Turno já tem caixa trabalhando
 
-                // Zero caixas trabalhando no turno neste dia útil: procurar colaboradores de folga fixa
+                // Zero caixas trabalhando no turno neste dia útil: procurar colaboradores de folga fixa (não travados na virada)
                 const caixasOffByPref = caixasTotal.filter(e =>
+                    !isLockedCrossoverDay(e.id, d) &&
                     result[e.id]?.shifts[d] === 'F' &&
                     result[e.id]?.decisionReasons?.[d] === 'PREFERRED_DAY_OFF'
                 );
@@ -714,7 +822,7 @@ export function applyMonthUpdateWithReport(
                         const dateStrAlt = `${year}-${String(month + 1).padStart(2, '0')}-${String(altD + 1).padStart(2, '0')}`;
                         if (holidaySet.has(dateStrAlt)) continue;
 
-                        if (candData.shifts[altD] !== 'T' || getLegalOverride(candidate, altD)) continue;
+                        if (candData.shifts[altD] !== 'T' || getLegalOverride(candidate, altD) || isLockedCrossoverDay(candidate.id, altD)) continue;
 
                         const simulatedShifts = [...candData.shifts];
                         simulatedShifts[d] = 'T';
@@ -830,9 +938,13 @@ export function applyMonthUpdateWithReport(
                 const dayNum = k + 1;
                 const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
                 if (getEffectiveJornadaOnDate(emp, dStr) !== '5x2') continue;
-                if (empData.shifts[k] !== 'T' || getLegalOverride(emp, k) || storeClosedDates.has(dStr)) continue;
+                if (empData.shifts[k] !== 'T' || getLegalOverride(emp, k) || storeClosedDates.has(dStr) || isLockedCrossoverDay(emp.id, k)) continue;
 
                 const afterCov = getCoverageMetrics(k, { empId: emp.id, shift: 'F' });
+                const dow = new Date(year, month, dayNum).getDay();
+                if (dow === 0 && afterCov.totalWorking < Math.min(effectiveSettings.minSundayWorkers, activeRegular.length)) {
+                    continue;
+                }
                 const turnoRatioAfter = empTurno === 'Fechamento' ? afterCov.fechamentoRatio : afterCov.aberturaRatio;
 
                 let caixaSafe = true;
@@ -851,6 +963,8 @@ export function applyMonthUpdateWithReport(
                 const worstStreak = maxStreakIfRestAt(emp, empData.shifts, k);
 
                 let score = turnoRatioAfter * 3 + afterCov.overallRatio;
+                if (isEmployeePreferredDayOff(emp, dow, false)) score += 45;
+                else if (isEmployeePreferredDayOff2(emp, dow)) score += 35;
                 if (!caixaSafe) score -= 200;
                 if (activeRegular.length >= 4 && afterCov.overallRatio < 0.7) score -= 100;
                 if (afterCov.byTurno[empTurno].total >= 4 && turnoRatioAfter < 0.7) score -= 100;
@@ -879,10 +993,12 @@ export function applyMonthUpdateWithReport(
         }
         if (cw.length > 0) calendarWeeks.push(cw);
 
-        // Passada A: semanas-calendário com regime 5x2 recebem 2 folgas (incluindo domingos se houver)
+        // Passada A: semanas-calendário com regime 5x2 recebem 2 folgas (incluindo domingos se houver e carryover da virada)
         for (const weekIndices of calendarWeeks) {
-            if (weekIndices.length < 5) continue;
+            const isLeadingWeek = weekIndices[0] === 0 && weekIndices.length < 7;
+            if (weekIndices.length < 5 && !isLeadingWeek) continue;
             for (const emp of activeRegular) {
+                if (isLeadingWeek && !hasPrevMonthByEmp.get(emp.id)) continue;
                 const empData = result[emp.id];
                 if (!empData) continue;
                 const has5x2InWeek = weekIndices.some(k => {
@@ -891,7 +1007,8 @@ export function applyMonthUpdateWithReport(
                 });
                 if (!has5x2InWeek) continue;
 
-                let restCount = weekIndices.filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
+                const carryRests = isLeadingWeek ? (prevWeekCarryRestsByEmp.get(emp.id) || 0) : 0;
+                let restCount = carryRests + weekIndices.filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
                 while (restCount < 2) {
                     const best = pickBest5x2VariableDay(emp, weekIndices);
                     if (best === -1) break;
@@ -903,11 +1020,25 @@ export function applyMonthUpdateWithReport(
         }
 
         // Passada B: garante 2 folgas em qualquer janela deslizante de 7 dias 100% em regime 5x2
+        // (exceto sobre a 1ª semana compartilhada quando a semana de virada e a semana seguinte já fecharam suas 2 folgas Seg–Dom)
         for (let start = 0; start <= daysInMonth - 7; start++) {
             const windowIndices = [start, start + 1, start + 2, start + 3, start + 4, start + 5, start + 6];
             for (const emp of activeRegular) {
                 const empData = result[emp.id];
                 if (!empData) continue;
+                if (
+                    start < leadingCrossoverCount &&
+                    (hasPrevMonthByEmp.get(emp.id) || Boolean(lockedDaysSetByEmp[emp.id]?.size)) &&
+                    calendarWeeks.length >= 2
+                ) {
+                    const w0Rests =
+                        (prevWeekCarryRestsByEmp.get(emp.id) || 0) +
+                        calendarWeeks[0].filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
+                    const w1Rests = calendarWeeks[1].filter(k => isJornadaRestOrOff(empData.shifts[k])).length;
+                    if (w0Rests >= 2 && w1Rests >= 2 && maxStreakIfRestAt(emp, empData.shifts, -1) <= 6) {
+                        continue;
+                    }
+                }
                 const all5x2 = windowIndices.every(k => {
                     const ds = `${year}-${String(month + 1).padStart(2, '0')}-${String(k + 1).padStart(2, '0')}`;
                     return getEffectiveJornadaOnDate(emp, ds) === '5x2';
@@ -966,7 +1097,7 @@ export function applyMonthUpdateWithReport(
 
             // Busca colaboradores em folga 'F' que podem ter a folga movida para um dia mais folgado da mesma semana
             const restingInDay = activeRegular.filter(e => {
-                if (result[e.id]?.shifts[d] !== 'F' || getLegalOverride(e, d)) return false;
+                if (result[e.id]?.shifts[d] !== 'F' || getLegalOverride(e, d) || isLockedCrossoverDay(e.id, d)) return false;
                 if (aberturaLow && !overallLow && !fechamentoLow) {
                     return getShiftClassification(e.workPeriod, false, settings) !== 'Fechamento';
                 }
@@ -991,7 +1122,7 @@ export function applyMonthUpdateWithReport(
                     const altDow = new Date(year, month, altD + 1).getDay();
                     const altDStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(altD + 1).padStart(2, '0')}`;
                     if (altDow === 0 || storeClosedDates.has(altDStr) || holidaySet.has(altDStr)) continue;
-                    if (cData.shifts[altD] !== 'T' || getLegalOverride(cand, altD)) continue;
+                    if (cData.shifts[altD] !== 'T' || getLegalOverride(cand, altD) || isLockedCrossoverDay(cand.id, altD)) continue;
 
                     const sim = [...cData.shifts];
                     sim[d] = 'T';
@@ -1054,7 +1185,7 @@ export function applyMonthUpdateWithReport(
                     const isPeakRetailDate = (month === 9 && dayNum >= 8 && dayNum <= 12) || (month === 11 && dayNum >= 20 && dayNum <= 24);
                     if (dow === 0 || dow === 6) continue;
                     if (holidaySet.has(dStr) || storeClosedDates.has(dStr) || protectedSet.has(dayNum) || isPeakRetailDate) continue;
-                    if (empData.shifts[d] !== 'T' || getLegalOverride(emp, d)) continue;
+                    if (empData.shifts[d] !== 'T' || getLegalOverride(emp, d) || isLockedCrossoverDay(emp.id, d)) continue;
 
                     const afterCov = getCoverageMetrics(d, { empId: emp.id, shift: 'FF' });
                     const turnoRatioAfter = empTurno === 'Fechamento' ? afterCov.fechamentoRatio : afterCov.aberturaRatio;
@@ -1104,6 +1235,10 @@ export function applyMonthUpdateWithReport(
                 const reasons = result[emp.id].decisionReasons || {};
 
                 for (let d = 0; d < daysInMonth; d++) {
+                    if (isLockedCrossoverDay(emp.id, d)) {
+                        newShifts[d] = oldShifts[d];
+                        continue;
+                    }
                     if (oldShifts[d] !== newShifts[d]) {
                         reasons[d] = 'PEAK_DAY_SHIFTED';
                     }
@@ -1410,19 +1545,39 @@ export function generateCleanMonthScheduleWithReport(
     const targetKey = `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}`;
     const prevDate = new Date(targetYear, targetMonth - 1, 1);
     const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const leadingCrossoverCount = getLeadingCrossoverWeekDaysCount(targetYear, targetMonth);
 
     // Preserva a ocultação de colaboradores vindos do mês anterior no novo rascunho
+    // e trava automaticamente os dias da 1ª semana (Seg–Dom) compartilhada que o gestor
+    // já tenha definido no mês seguinte antes de clicar em "Criar Mês".
     const preparedEmployees = employees.map(emp => {
+        let nextEmp = emp;
         if (emp.hiddenMonths?.[prevKey] && emp.hiddenMonths?.[targetKey] === undefined) {
-            return {
-                ...emp,
+            nextEmp = {
+                ...nextEmp,
                 hiddenMonths: {
-                    ...(emp.hiddenMonths || {}),
+                    ...(nextEmp.hiddenMonths || {}),
                     [targetKey]: true
                 }
             };
         }
-        return emp;
+        if (
+            leadingCrossoverCount > 0 &&
+            Array.isArray(emp.shifts?.[prevKey]) &&
+            emp.shifts[prevKey].length > 0 &&
+            Array.isArray(emp.shifts?.[targetKey]) &&
+            emp.shifts[targetKey].length > 0 &&
+            !emp.crossoverLockedDays?.[targetKey]?.length
+        ) {
+            nextEmp = {
+                ...nextEmp,
+                crossoverLockedDays: {
+                    ...(nextEmp.crossoverLockedDays || {}),
+                    [targetKey]: Array.from({ length: leadingCrossoverCount }, (_, k) => k),
+                },
+            };
+        }
+        return nextEmp;
     });
     
     // 1. Gera folgas e horários validados (com suporte a modo retroativo ou 100% trabalhado)

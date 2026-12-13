@@ -11,6 +11,14 @@ export const WEEKDAY_NAMES = [
 import { isWorkingShift } from '../shifts/shift-predicates';
 export { isWorkingShift };
 
+export function parsePreferredWeekday(dayOff?: string | null): number | null {
+  if (!dayOff || dayOff === 'Nenhum') return null;
+  const norm = dayOff.trim().toLowerCase().replace('-feira', '');
+  if (!norm) return null;
+  const idx = WEEKDAY_NAMES.findIndex(d => d.toLowerCase().replace('-feira', '') === norm);
+  return idx >= 0 ? idx : null;
+}
+
 export function isEmployeePreferredDayOff(
   emp: Employee,
   dow: number,
@@ -20,10 +28,17 @@ export function isEmployeePreferredDayOff(
     const isEstoque = emp.cargo === 'Estoque' || emp.role === 'Estoque' || (emp.cargo as string) === 'Estoquista';
     if (isEstoque && dow === 0) return true;
   }
-  if (!emp.preferredDayOff || emp.preferredDayOff === 'Nenhum') return false;
-  const pref = emp.preferredDayOff.trim().toLowerCase().replace('-feira', '');
-  const dayName = WEEKDAY_NAMES[dow].toLowerCase().replace('-feira', '');
-  return pref === dayName;
+  return parsePreferredWeekday(emp.preferredDayOff) === dow;
+}
+
+export function isEmployeePreferredDayOff2(
+  emp: Employee,
+  dow: number
+): boolean {
+  const opt2 = parsePreferredWeekday(emp.preferredDayOff2);
+  if (opt2 === null || opt2 !== dow) return false;
+  const opt1 = parsePreferredWeekday(emp.preferredDayOff);
+  return opt2 !== opt1;
 }
 
 export function isBirthday(emp: Employee, dateStr: string): boolean {

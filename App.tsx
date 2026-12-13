@@ -62,7 +62,8 @@ const HelpCenter = lazy(() => import('./components/HelpCenter').then(m => ({ def
 const JornadaManager = lazy(() => import('./components/JornadaManager').then(m => ({ default: m.JornadaManager })));
 const RequestManager = lazy(() => import('./components/RequestManager').then(m => ({ default: m.RequestManager })));
 import { migrateLegacyEmployeeData } from './src/services/scheduleMigrationService';
-import { resolveDecisionReason } from './src/engine/shifts/effective-shift';
+import { getEffectiveShiftsForMonth, resolveDecisionReason } from './src/engine/shifts/effective-shift';
+import { getLeadingCrossoverWeekDaysCount } from './src/engine/config/monday-weeks';
 import { useScheduleExport } from './hooks/useScheduleExport';
 import { useHolidayHandlers } from './hooks/useHolidayHandlers';
 import { useScheduleCommands } from './hooks/useScheduleCommands';
@@ -598,10 +599,14 @@ const App: React.FC = () => {
     setEmployees(prev => prev.filter(emp => emp.id !== empId));
   }, [setEmployees]);
 
-  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string) => {
-    let preferredDayOff = preferredDayOffParam || '';
+  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string) => {
+    let preferredDayOff = preferredDayOffParam === 'Nenhum' ? '' : (preferredDayOffParam || '');
+    let preferredDayOff2 = preferredDayOff2Param === 'Nenhum' ? '' : (preferredDayOff2Param || '');
     if (cargo === 'Estoquista' || cargo === 'Estoque') preferredDayOff = 'Domingo';
     if (cargo === 'Aprendiz') preferredDayOff = 'Sábado';
+    if (preferredDayOff2 && preferredDayOff2 === preferredDayOff) {
+      preferredDayOff2 = '';
+    }
 
     // Horário base explícito (escolhido no cadastro; aprendiz tem jornada fixa).
     const baseWorkPeriod = isYoung
@@ -626,6 +631,7 @@ const App: React.FC = () => {
       hiredAt: hiredAt || undefined,
       firedAt: firedAt || undefined,
       preferredDayOff,
+      preferredDayOff2: preferredDayOff2 || undefined,
       workPeriod: baseWorkPeriod,
       shiftName,
       status: 'active',
@@ -737,18 +743,25 @@ const App: React.FC = () => {
       return;
     }
     const [yStr, mStr] = targetMonthKey.split('-');
-    const daysInTargetMonth = new Date(Number(yStr), Number(mStr), 0).getDate();
+    const targetYear = Number(yStr);
+    const targetMonth = Number(mStr) - 1;
+    const leadingCrossoverCount = getLeadingCrossoverWeekDaysCount(targetYear, targetMonth);
     setEmployees(prev => prev.map(emp => {
       if (emp.id !== empId) return emp;
-      const existing = emp.shifts[targetMonthKey] || Array(daysInTargetMonth).fill('T');
+      const existing = emp.shifts[targetMonthKey] || getEffectiveShiftsForMonth(emp, targetYear, targetMonth);
       const next = [...existing];
       next[dayIdx] = newShift;
       const monthReasons = { ...(emp.decisionReasons?.[targetMonthKey] || {}) };
       monthReasons[dayIdx] = resolveDecisionReason(newShift, monthReasons[dayIdx]);
+      const nextCrossoverLocked = { ...(emp.crossoverLockedDays || {}) };
+      if (targetMonthKey > monthKey && leadingCrossoverCount > 0 && dayIdx < leadingCrossoverCount) {
+        nextCrossoverLocked[targetMonthKey] = Array.from({ length: leadingCrossoverCount }, (_, k) => k);
+      }
       return {
         ...emp,
         shifts: { ...emp.shifts, [targetMonthKey]: next },
         decisionReasons: { ...(emp.decisionReasons || {}), [targetMonthKey]: monthReasons },
+        crossoverLockedDays: nextCrossoverLocked,
       };
     }), `Alteração de turno (${targetMonthKey})`);
   }, [isReadOnly, monthKey, handleUpdateShift, setEmployees]);

@@ -178,8 +178,10 @@ export interface Employee {
   dailyAssignedRoles?: Record<string, Record<number, EmployeeRole>>; // Keyed by "YYYY-MM", then 0-indexed day
   tacticalPositions?: Record<string, (string | null)[]>; // Legado mantido opcional
   decisionReasons?: Record<string, Record<number, DecisionReason>>; // Keyed by "YYYY-MM", then 0-indexed day
+  crossoverLockedDays?: Record<string, number[]>; // Keyed by "YYYY-MM" -> 0-indexed days locked from shared Seg–Dom crossover week
   workPeriod: string;                      // Default work period
-  preferredDayOff: string;                 // e.g. 'Segunda-feira'
+  preferredDayOff: string;                 // Folga prioritária — Opção 1 (ex.: 'Segunda-feira')
+  preferredDayOff2?: string;               // Folga prioritária — Opção 2 (ex.: 'Quinta-feira')
   preferredPosition1?: string;             // Legado mantido opcional
   preferredPosition2?: string;             // Legado mantido opcional
   shiftName: string;

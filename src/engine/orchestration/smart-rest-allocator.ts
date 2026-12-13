@@ -23,7 +23,7 @@ import {
 import { isEmployeeAffectedByEstoqueRule, resolveRulesConfig } from '../config/guidelines';
 import { getDailyAvailability, DailyAvailability } from '../availability/daily-availability';
 import { getLegalOverrideForDay } from '../clt/legal-overrides';
-import { isEmployeePreferredDayOff } from '../clt/clt-rules';
+import { isEmployeePreferredDayOff, isEmployeePreferredDayOff2 } from '../clt/clt-rules';
 import { getShiftClassification } from '../shifts/shift-predicates';
 import { isEmployeeCaixaEligible } from '../tactical/tactical-positions';
 import { isSeasonalEmployee, sortByExperienceDesc } from '../clt/experience';
@@ -147,10 +147,14 @@ function validateHardConstraints(
       if (rests < targetRests) return false;
     } else if (week[0] === 0 && week.length < 7 && fiveByTwoDays === week.length) {
       // Semana inicial parcial: soma folgas já cumpridas no final do mês anterior na mesma semana Seg..Dom
-      const carryRests = countPrevMonthWeekCarryoverRests(emp, year, month, firstDayDow, guidelines.lfCountsAsRest);
-      const targetRests = guidelines.fiveByTwoRestMode === 'strict' ? 2 : 1;
-      const rests = carryRests + week.filter(k => isShiftRestForSchedule(shifts[k], guidelines.lfCountsAsRest)).length;
-      if (rests < targetRests) return false;
+      const lockedSet = emp.crossoverLockedDays?.[monthKey];
+      const allLockedByManager = Array.isArray(lockedSet) && week.every(k => lockedSet.includes(k));
+      if (!allLockedByManager) {
+        const carryRests = countPrevMonthWeekCarryoverRests(emp, year, month, firstDayDow, guidelines.lfCountsAsRest);
+        const targetRests = guidelines.fiveByTwoRestMode === 'strict' ? 2 : 1;
+        const rests = carryRests + week.filter(k => isShiftRestForSchedule(shifts[k], guidelines.lfCountsAsRest)).length;
+        if (rests < targetRests) return false;
+      }
     } else if (week[week.length - 1] === daysInMonth - 1 && week.length >= 5 && fiveByTwoDays >= 4) {
       // Semana final parcial (sem o Domingo, que cai no mês seguinte): exige ao menos 1 folga nos 5..6 dias úteis/sábado
       const rests = week.filter(k => isShiftRestForSchedule(shifts[k], guidelines.lfCountsAsRest)).length;
@@ -332,6 +336,13 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
     return null;
   };
 
+  const getPref2Dow = (emp: Employee): number | null => {
+    for (let dow = 1; dow <= 6; dow++) {
+      if (isEmployeePreferredDayOff2(emp, dow)) return dow;
+    }
+    return null;
+  };
+
   /**
    * Pontua a colocação de uma folga 'F' para `emp` em `dayIdx`:
    * - Domingos: regidos apenas por `minSundayWorkers` (sem piso de 70%).
@@ -455,6 +466,16 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
 
     if (isPreferredDay) {
       score += SMART_ALLOCATOR_WEIGHTS.PREFERENCE_BONUS;
+    } else if (isEmployeePreferredDayOff2(emp, dow)) {
+      score += Math.round(SMART_ALLOCATOR_WEIGHTS.PREFERENCE_BONUS * 0.75);
+    } else {
+      // Desempate gentil: evita ocupar gratuitamente um dia que é Opção 2 de outro colega do mesmo turno
+      const wantedAsOpt2ByPeer = avail.byTurno[empTurno].some(
+        peer => peer.id !== emp.id && shiftsByEmp[peer.id]?.[dayIdx] === 'T' && isEmployeePreferredDayOff2(peer, dow)
+      );
+      if (wantedAsOpt2ByPeer) {
+        score -= 65;
+      }
     }
 
     score += dobradinhaBonus(emp, dayIdx);
@@ -509,6 +530,17 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
       const dateStr = `${monthKey}-${String(prefDayIdx + 1).padStart(2, '0')}`;
       const is5x2 = getEffectiveJornadaOnDate(emp, dateStr) === '5x2';
 
+      // Se a semana inicial parcial já atingiu sua cota de folgas (somando fim do mês anterior + travas da virada),
+      // não adiciona mais uma folga preferencial redundante.
+      const isLeadingPartial = week[0] === 0 && week.length < 7;
+      const carryRests = isLeadingPartial
+        ? countPrevMonthWeekCarryoverRests(emp, year, month, firstDayDow, guidelines.lfCountsAsRest)
+        : 0;
+      const currentWeekRests =
+        carryRests + week.filter(k => isShiftRestForSchedule(shifts[k], guidelines.lfCountsAsRest)).length;
+      const maxWeekRests = is5x2 ? (guidelines.fiveByTwoRestMode === 'strict' ? 2 : 1) : 1;
+      if (currentWeekRests >= maxWeekRests) continue;
+
       // Em 6x1: se já descansou na semana e trabalha no domingo desta semana, evita folga dupla
       if (!is5x2) {
         const sunInWeek = week.find(k => new Date(year, month, k + 1).getDay() === 0);
@@ -531,7 +563,7 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
         shifts[prefDayIdx] = 'F';
         reasons[prefDayIdx] = 'PREFERRED_DAY_OFF';
       } else {
-        // Desloca dentro da mesma semana para o melhor dia que preserve o piso de 70% (ou domingo até minSundayWorkers)
+        // Desloca dentro da mesma semana priorizando a Opção 2 do colaborador (quando configurada e dentro do piso de 70%)
         let bestAlt = -1;
         let bestAltScore = -Infinity;
         for (const k of week) {
@@ -544,21 +576,79 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
         }
         if (bestAlt !== -1 && bestAlt !== prefDayIdx) {
           const isPeakDisplacement = peakSet.has(prefDayIdx);
+          const isOption2Day = new Date(year, month, bestAlt + 1).getDay() === getPref2Dow(emp);
           shifts[bestAlt] = 'F';
-          reasons[bestAlt] = isPeakDisplacement ? 'PEAK_PREFERENCE_DISPLACED' : 'GUIDELINE_COVERAGE_REBALANCED';
+          reasons[bestAlt] = isOption2Day
+            ? 'PREFERRED_DAY_OFF'
+            : isPeakDisplacement
+              ? 'PEAK_PREFERENCE_DISPLACED'
+              : 'GUIDELINE_COVERAGE_REBALANCED';
           displacedPreferences.push({
             empId: emp.id,
             empName: emp.name,
             originalDate: dateStr,
             newDate: `${monthKey}-${String(bestAlt + 1).padStart(2, '0')}`,
             reason: isPeakDisplacement
-              ? 'Folga preferencial deslocada por diretriz de pico mantendo piso de 70%'
-              : `Folga preferencial redistribuída para preservar piso diário de ${Math.round(guidelines.coverageMinFloor * 100)}%`,
+              ? 'Folga preferencial (Opção 1) deslocada por diretriz de pico mantendo piso de 70%'
+              : `Folga preferencial (Opção 1) redistribuída para preservar piso diário de ${Math.round(guidelines.coverageMinFloor * 100)}%`,
           });
         } else if (bestAlt === prefDayIdx && shifts[prefDayIdx] === 'T') {
           shifts[prefDayIdx] = 'F';
           reasons[prefDayIdx] = 'PREFERRED_DAY_OFF';
         }
+      }
+    }
+
+    // 2A-2. Folga Prioritária • Opção 2:
+    // Na semana em que o colaborador NÃO folga no domingo revezado (ou ainda precisa completar as 2 folgas da semana 5x2),
+    // tenta alocar a 2ª folga na Opção 2 escolhida no cadastro, respeitando o piso de 70% e dias de pico.
+    for (const emp of orderedRegular) {
+      const pref2Dow = getPref2Dow(emp);
+      if (pref2Dow === null || pref2Dow === 0) continue;
+
+      const pref2DayIdx = week.find(k => new Date(year, month, k + 1).getDay() === pref2Dow);
+      if (pref2DayIdx === undefined || pref2DayIdx < cutoffDayIdx || isImmutable(emp, pref2DayIdx)) continue;
+
+      const shifts = shiftsByEmp[emp.id];
+      const reasons = decisionReasonsByEmp[emp.id];
+      if (shifts[pref2DayIdx] !== 'T' || peakSet.has(pref2DayIdx)) continue;
+
+      const dateStr2 = `${monthKey}-${String(pref2DayIdx + 1).padStart(2, '0')}`;
+      if (getEffectiveJornadaOnDate(emp, dateStr2) !== '5x2') continue;
+
+      const isLeadingPartial = week[0] === 0 && week.length < 7;
+      const isTrailingPartial = week[week.length - 1] === daysInMonth - 1 && week.length < 7;
+      if (isTrailingPartial && week.length < 6) continue;
+
+      const carryRests = isLeadingPartial
+        ? countPrevMonthWeekCarryoverRests(emp, year, month, firstDayDow, guidelines.lfCountsAsRest)
+        : 0;
+      const currentWeekRests =
+        carryRests + week.filter(k => isShiftRestForSchedule(shifts[k], guidelines.lfCountsAsRest)).length;
+      const maxWeekRests = guidelines.fiveByTwoRestMode === 'strict' ? 2 : 1;
+      if (currentWeekRests >= maxWeekRests) continue;
+
+      const pref2CovAfter = getDayCoverage(pref2DayIdx, { empId: emp.id, shift: 'F' });
+      const availPref2 = availabilityByDay[pref2DayIdx];
+      const empTurno = getShiftClassification(emp.workPeriod, false, settings) === 'Fechamento' ? 'Fechamento' : 'Abertura';
+      const turnoPool2 = availPref2.byTurno[empTurno].length;
+      const turnoWorkingAfter2 = empTurno === 'Fechamento' ? pref2CovAfter.feWorking : pref2CovAfter.abWorking;
+      const turnoRatioAfter = empTurno === 'Fechamento' ? pref2CovAfter.fechamentoRatio : pref2CovAfter.aberturaRatio;
+      const minRequiredRatio = isTrailingPartial ? guidelines.coverageTargetCap : guidelines.coverageMinFloor;
+      // Em turnos pequenos (4–5 pessoas) no 5x2, 7–8 folgas em 6 dias úteis exigem até 2 folgas no turno em 1–2 dias (3/5 = 60%),
+      // mantendo sempre o piso geral de 70% da loja.
+      const keepsTurnoFloorOnPref2 =
+        turnoPool2 < 4 ||
+        (turnoPool2 <= 5
+          ? turnoWorkingAfter2 >= Math.max(2, turnoPool2 - 2)
+          : turnoRatioAfter >= minRequiredRatio - 1e-9);
+      const keepsFloorOnPref2 =
+        (availPref2.totalAvailable < 2 || pref2CovAfter.overallRatio >= minRequiredRatio - 1e-9) &&
+        keepsTurnoFloorOnPref2;
+
+      if (keepsFloorOnPref2) {
+        shifts[pref2DayIdx] = 'F';
+        reasons[pref2DayIdx] = 'PREFERRED_DAY_OFF';
       }
     }
   }
@@ -681,10 +771,15 @@ export function allocateSmartRestsV2(input: SmartAllocatorInput): AllocationRepo
       const cov = getDayCoverage(d);
       if (!cov.hasPool) continue;
 
-      const needFix =
-        (avail.totalAvailable >= 2 && cov.overallRatio < guidelines.coverageMinFloor - 1e-9) ||
-        (avail.byTurno.Abertura.length >= 4 && cov.aberturaRatio < guidelines.coverageMinFloor - 1e-9) ||
-        (avail.byTurno.Fechamento.length >= 4 && cov.fechamentoRatio < guidelines.coverageMinFloor - 1e-9);
+      const overallBreach =
+        avail.totalAvailable >= 2 && cov.overallRatio < guidelines.coverageMinFloor - 1e-9;
+      const minTurnoFloor = fiveByTwoDayCount >= daysInMonth / 2 ? 6 : 4;
+      const turnoBreach =
+        (avail.byTurno.Abertura.length >= minTurnoFloor && cov.aberturaRatio < guidelines.coverageMinFloor - 1e-9) ||
+        (avail.byTurno.Fechamento.length >= minTurnoFloor && cov.fechamentoRatio < guidelines.coverageMinFloor - 1e-9) ||
+        (avail.byTurno.Abertura.length >= 2 && cov.abWorking === 0) ||
+        (avail.byTurno.Fechamento.length >= 2 && cov.feWorking === 0);
+      const needFix = overallBreach || turnoBreach;
 
       if (!needFix) continue;
 

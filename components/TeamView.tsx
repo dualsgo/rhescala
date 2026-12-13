@@ -30,7 +30,10 @@ interface TeamViewProps {
     jornada?: '6x1' | '5x2',
     hiredAt?: string,
     firedAt?: string,
-    secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio'
+    secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio',
+    workPeriod?: string,
+    preferredDayOff?: string,
+    preferredDayOff2?: string
   ) => void;
   onClose?: () => void;
   initialEditingEmpId?: string | null;
@@ -174,7 +177,8 @@ interface AddEmployeeModalProps {
     firedAt?: string,
     secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio',
     workPeriod?: string,
-    preferredDayOff?: string
+    preferredDayOff?: string,
+    preferredDayOff2?: string
   ) => void;
 }
 
@@ -191,6 +195,7 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
   const [newJornada, setNewJornada] = useState<'6x1' | '5x2'>('5x2');
   const [newWorkPeriod, setNewWorkPeriod] = useState('10h às 19h24');
   const [newPreferredDayOff, setNewPreferredDayOff] = useState('Segunda-feira');
+  const [newPreferredDayOff2, setNewPreferredDayOff2] = useState('Quinta-feira');
   const { showDialog } = useDialog();
 
   useEffect(() => {
@@ -221,7 +226,8 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
           newFiredAt || undefined,
           newSecondaryRole,
           newWorkPeriod,
-          newPreferredDayOff
+          newPreferredDayOff,
+          newPreferredDayOff2 !== newPreferredDayOff ? newPreferredDayOff2 : 'Nenhum'
         );
         onClose();
       }
@@ -342,30 +348,60 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
             </div>
           </div>
 
-          {/* Horário base e folga fixa: usados para gerar a escala inicial do
-              colaborador já no cadastro (jornada aplicada, sem depender de
-              "Aplicar pré-definições" depois). */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Horário Base</label>
-              <select
-                value={newWorkPeriod}
-                onChange={(e) => setNewWorkPeriod(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
-              >
-                {SHIFT_HOURS.WEEKDAY.map(h => <option key={h} value={h}>{h}</option>)}
-              </select>
+          {/* Horário base e opções prioritárias de folga (Opção 1 e Opção 2):
+              - Na semana com folga no domingo revezado (1x1): tenta Opção 1 (+ Domingo).
+              - Na semana trabalhando no domingo: tenta Opção 1 + Opção 2. */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Horário Base</label>
+                <select
+                  value={newWorkPeriod}
+                  onChange={(e) => setNewWorkPeriod(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  {SHIFT_HOURS.WEEKDAY.map(h => <option key={h} value={h}>{h}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Prioritária • Opção 1</label>
+                <select
+                  aria-label="Folga Prioritária Opção 1"
+                  value={newPreferredDayOff}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewPreferredDayOff(val);
+                    if (val !== 'Nenhum' && val === newPreferredDayOff2) {
+                      setNewPreferredDayOff2('Nenhum');
+                    }
+                  }}
+                  className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo', 'Nenhum'].map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Prioritária • Opção 2</label>
+                <select
+                  aria-label="Folga Prioritária Opção 2"
+                  value={newPreferredDayOff2}
+                  onChange={(e) => setNewPreferredDayOff2(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="Nenhum">Nenhuma (Livre)</option>
+                  {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado']
+                    .filter(d => d !== newPreferredDayOff)
+                    .map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                </select>
+              </div>
             </div>
-            <div>
-              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Fixa Semanal</label>
-              <select
-                value={newPreferredDayOff}
-                onChange={(e) => setNewPreferredDayOff(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
-              >
-                {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo', 'Nenhum'].map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
-            </div>
+            <p className="text-[10.5px] font-medium text-slate-500 dark:text-zinc-400 leading-snug">
+              Na escala 5x2: na semana com folga no <strong>domingo revezado</strong>, o motor prioriza a <strong>Opção 1 + Domingo</strong> (usando a Opção 2 se a Opção 1 lotar); na semana trabalhando no domingo, prioriza <strong>Opção 1 + Opção 2</strong>.
+            </p>
           </div>
 
           {/* Período de Contrato (Início e Término) */}
@@ -984,10 +1020,10 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
             <div className={`space-y-3 ${activeSection === 'all' ? 'pt-4 border-t border-slate-100 dark:border-zinc-800' : ''}`}>
               <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-zinc-100 uppercase tracking-wider">
                 <Icon name="schedule" className="text-orange-500 text-base" />
-                <span>Escala Base, Horário & Folga Semanal</span>
+                <span>Escala Base, Horário & Folgas Prioritárias</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Horário Base Padrão</label>
                   <select
@@ -1010,20 +1046,50 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Fixa Semanal (Preferência)</label>
+                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Prioritária • Opção 1</label>
                   <select
+                    aria-label="Folga Prioritária Opção 1"
                     disabled={isReadOnly}
-                    value={employee.preferredDayOff}
-                    onChange={(e) => onUpdateEmployee(employee.id, { preferredDayOff: e.target.value })}
+                    value={employee.preferredDayOff || ''}
+                    onChange={(e) => {
+                      const nextOpt1 = e.target.value;
+                      const patch: Partial<Employee> = { preferredDayOff: nextOpt1 };
+                      if (nextOpt1 && nextOpt1 === employee.preferredDayOff2) {
+                        patch.preferredDayOff2 = '';
+                      }
+                      onUpdateEmployee(employee.id, patch);
+                    }}
                     className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
                   >
-                    <option value="">Nenhuma folga fixa (Rotativa)</option>
+                    <option value="">Nenhuma (Rotativa)</option>
                     {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'].map(d => (
                       <option key={d} value={d}>{d}</option>
                     ))}
                   </select>
                 </div>
+
+                <div>
+                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Folga Prioritária • Opção 2</label>
+                  <select
+                    aria-label="Folga Prioritária Opção 2"
+                    disabled={isReadOnly}
+                    value={employee.preferredDayOff2 && employee.preferredDayOff2 !== 'Nenhum' ? employee.preferredDayOff2 : ''}
+                    onChange={(e) => onUpdateEmployee(employee.id, { preferredDayOff2: e.target.value || undefined })}
+                    className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Nenhuma (Livre)</option>
+                    {['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado']
+                      .filter(d => d !== employee.preferredDayOff)
+                      .map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                  </select>
+                </div>
               </div>
+
+              <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 leading-relaxed">
+                Na semana com folga no <strong>domingo revezado (1x1)</strong>, o motor tenta alocar a <strong>Opção 1 + Domingo</strong> (recorrendo à Opção 2 se a Opção 1 lotar); na semana trabalhando no domingo, tenta alocar <strong>Opção 1 + Opção 2</strong>.
+              </p>
 
               {/* Jovem Aprendiz */}
               <div className="p-3.5 bg-slate-50 dark:bg-zinc-800/80 rounded-2xl border border-slate-200 dark:border-zinc-700 space-y-3">
@@ -1937,10 +2003,20 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         <span>{emp.workPeriod || '10h às 19h24'}</span>
                       </div>
 
-                      {/* Folga Fixa */}
+                      {/* Folgas Prioritárias */}
                       <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
                         <Icon name="event_busy" className="text-xs text-rose-500 shrink-0" />
-                        <span>Folga: {emp.preferredDayOff ? emp.preferredDayOff.replace('-feira', '') : 'Sem folga fixa'}</span>
+                        <span>
+                          {emp.preferredDayOff && emp.preferredDayOff !== 'Nenhum'
+                            ? `Folgas: 1ª ${emp.preferredDayOff.replace('-feira', '')}${
+                                emp.preferredDayOff2 && emp.preferredDayOff2 !== 'Nenhum' && emp.preferredDayOff2 !== emp.preferredDayOff
+                                  ? ` • 2ª ${emp.preferredDayOff2.replace('-feira', '')}`
+                                  : ''
+                              }`
+                            : emp.preferredDayOff2 && emp.preferredDayOff2 !== 'Nenhum'
+                              ? `Folga: 2ª ${emp.preferredDayOff2.replace('-feira', '')}`
+                              : 'Folga: Rotativa (+ Dom 1x1)'}
+                        </span>
                       </div>
 
                       {/* Aniversário */}

@@ -184,3 +184,14 @@ export function mondayWeekStartIdxForDay(year: number, month: number, dayNum: nu
   const dow = new Date(year, month, dayNum).getDay();
   return prevAdjacent + (dayNum - 1) - mondayWeekIndex(dow);
 }
+
+/**
+ * Quantidade de dias no início do mês `(year, month)` que pertencem à semana
+ * Segunda–Domingo compartilhada com o final do mês anterior (0 quando o dia 1º
+ * cai numa Segunda-feira; 1..6 nos demais casos, ex.: Sex 01/01 a Dom 03/01 = 3).
+ */
+export function getLeadingCrossoverWeekDaysCount(year: number, month: number): number {
+  const firstDow = new Date(year, month, 1).getDay();
+  if (firstDow === 1) return 0;
+  return firstDow === 0 ? 1 : 8 - firstDow;
+}

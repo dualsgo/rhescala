@@ -7,6 +7,7 @@ import {
   SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE,
 } from '../config/schedule-constants';
 import { getMondayWeeksForMonth, getMondayWeekSlotsForMonth } from '../config/monday-weeks';
+import { isEmployeePreferredDayOff, isEmployeePreferredDayOff2 } from '../clt/clt-rules';
 import { isWorkingShift, resolveEffectiveShift } from '../shifts/shift-predicates';
 
 /**
@@ -673,16 +674,13 @@ export function buildScheduleSuggestions(
             const neighborRest =
               (idxInWeek > 0 && isJornadaRestShift(weekShifts[idxInWeek - 1].shift, lfCountsAsRest)) ||
               (idxInWeek < 6 && isJornadaRestShift(weekShifts[idxInWeek + 1].shift, lfCountsAsRest));
-            const isPreferred = Boolean(
-              emp.preferredDayOff &&
-              ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'][d.slot.dow] ===
-                emp.preferredDayOff
-            );
-            // Dia com equipe menor ganha mais com a retirada da folga.
+            const isPreferred1 = isEmployeePreferredDayOff(emp, d.slot.dow, false);
+            const isPreferred2 = isEmployeePreferredDayOff2(emp, d.slot.dow);
+            // Dia com equipe menor ganha mais com a retirada da folga; protege Opção 1 e Opção 2.
             const score =
               (breaksSunday ? -1000 : 0) +
               (neighborRest ? -120 : 0) +
-              (isPreferred ? -80 : 0) +
+              (isPreferred1 ? -80 : isPreferred2 ? -55 : 0) +
               (d.slot.isSunday ? -40 : 0) -
               workersAfter * 10;
             return { d, score, workersAfter, neighborRest, breaksSunday };
@@ -730,8 +728,11 @@ export function buildScheduleSuggestions(
               (idxInWeek > 0 && isJornadaRestShift(weekShifts[idxInWeek - 1].shift, lfCountsAsRest)) ||
               (idxInWeek < 6 && isJornadaRestShift(weekShifts[idxInWeek + 1].shift, lfCountsAsRest));
             const mandatory = metrics.get(d.slot.dateStr)?.mandatoryRest;
+            const isPreferred1 = isEmployeePreferredDayOff(emp, d.slot.dow, false);
+            const isPreferred2 = isEmployeePreferredDayOff2(emp, d.slot.dow);
             const score =
               (mandatory ? 500 : 0) +
+              (isPreferred1 ? 95 : isPreferred2 ? 70 : 0) +
               (neighborRest ? 120 : 0) + // dobradinha
               workersAfter * 10;
             return { d, score, workersAfter, floor, caixaAfter, neighborRest, mandatory };

@@ -106,7 +106,8 @@ export function buildSundayAssignments(
   protectedDays?: Record<number, number | ProtectedDayDetail> | number[],
   targetEmpId?: string,
   estoqueFixedSunday: boolean = true,
-  peakDaysForSeasonalPriority?: number[]
+  peakDaysForSeasonalPriority?: number[],
+  lockedSundayStatusByEmp?: Map<string, Map<number, 'work' | 'rest'>>
 ): { assignments: Map<string, Set<number>>, nextConsecutive: Map<string, number> } {
   const assignments = new Map<string, Set<number>>();
   const consecutive = new Map<string, number>();
@@ -167,10 +168,22 @@ export function buildSundayAssignments(
     const resting = new Set<string>();
     const working = new Set<string>();
 
+    // Respeita domingos da semana de virada já definidos/travados pelo gestor no mês anterior
+    if (lockedSundayStatusByEmp) {
+      available.forEach(emp => {
+        const locked = lockedSundayStatusByEmp.get(emp.id)?.get(sundayDayIdx);
+        if (locked === 'work') {
+          working.add(emp.id);
+        } else if (locked === 'rest') {
+          resting.add(emp.id);
+        }
+      });
+    }
+
     // Quando calculando avulso para um colaborador específico, leva em conta quem já trabalha no domingo
     if (targetEmpId) {
       activeRegular.forEach(emp => {
-        if (emp.id !== targetEmpId) {
+        if (emp.id !== targetEmpId && !working.has(emp.id) && !resting.has(emp.id)) {
           const shift = emp.shifts[monthKey]?.[sundayDayIdx];
           if (shift && isWorkingShift(shift)) {
             working.add(emp.id);
@@ -182,11 +195,13 @@ export function buildSundayAssignments(
     }
 
     if (isProtectedSunday && maxFolgas === 0 && (!mandatoryIds || mandatoryIds.length === 0)) {
-      available.forEach(emp => working.add(emp.id));
+      available.forEach(emp => {
+        if (!resting.has(emp.id)) working.add(emp.id);
+      });
     } else {
       if (mandatoryIds && mandatoryIds.length > 0) {
         available.forEach(emp => {
-          if (mandatoryIds.includes(emp.id)) {
+          if (mandatoryIds.includes(emp.id) && !resting.has(emp.id)) {
             working.add(emp.id);
           }
         });
@@ -209,8 +224,8 @@ export function buildSundayAssignments(
         dateStr,
         settings.rulesConfig?.maxConsecutiveSundays ?? 2
       );
-      const mustRest = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) >= maxSundays);
-      const canWork = available.filter(emp => !working.has(emp.id) && (consecutive.get(emp.id) ?? 0) < maxSundays);
+      const mustRest = available.filter(emp => !working.has(emp.id) && !resting.has(emp.id) && (consecutive.get(emp.id) ?? 0) >= maxSundays);
+      const canWork = available.filter(emp => !working.has(emp.id) && !resting.has(emp.id) && (consecutive.get(emp.id) ?? 0) < maxSundays);
 
       const isEstoque = (emp: Employee) => emp.cargo === 'Estoque' || emp.role === 'Estoque' || (emp.cargo as string) === 'Estoquista';
       const regularCanWork = estoqueFixedSunday ? canWork.filter(emp => !isEstoque(emp)) : canWork;
