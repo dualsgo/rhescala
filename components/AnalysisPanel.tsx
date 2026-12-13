@@ -287,14 +287,20 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
           if (slot.isHoliday) holidaysWorked++;
 
           const dailyH = (emp.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || emp.workPeriod || '';
-          const match = dailyH.match(/(\d+):?(\d*)?\s*-\s*(\d+):?(\d*)?/);
+          const match = dailyH.match(/(\d{1,2})(?:[h:](\d{2}))?\s*(?:às|-)\s*(\d{1,2})(?:[h:](\d{2}))?/i);
           if (match) {
             const h1 = parseInt(match[1], 10);
+            const m1 = match[2] ? parseInt(match[2], 10) : 0;
             const h2 = parseInt(match[3], 10);
-            const duration = (h2 >= h1 ? h2 - h1 : 24 - h1 + h2) - 1;
-            totalHours += Math.max(4, Math.min(8.8, duration));
+            const m2 = match[4] ? parseInt(match[4], 10) : 0;
+            const startMin = h1 * 60 + m1;
+            const endMin = h2 * 60 + m2;
+            const spanMin = endMin >= startMin ? endMin - startMin : 1440 - startMin + endMin;
+            const breakMin = emp.isYoungApprentice || slot.isHoliday || spanMin <= 375 ? 15 : 60;
+            const duration = (spanMin - breakMin) / 60;
+            totalHours += Math.max(4, Math.min(9.5, duration));
           } else {
-            totalHours += 7.33;
+            totalHours += 8.4;
           }
         } else if (s === 'LF' || s === 'N/A') {
           // Loja Fechada e Fora do Contrato interrompem sequência trabalhada mas não somam como folga semanal (F)
@@ -1455,25 +1461,23 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
                     : 'Folga';
 
     const cycleMetric = cycleMetrics.get(dateStr);
-    const alertTitle = [
-      isAdjacentMonth ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês' : null,
-      cycleMetric?.restLabel ? `${cycleMetric.restLabel} da semana Seg–Dom` : null,
-      cycleMetric?.mandatoryRest ? '⚠ Folga obrigatória para fechar o 5x2' : null,
-      cycleMetric?.weekImpossible ? '⚠ Semana sem fecho 5x2' : null,
-      cycleMetric?.sunday?.tooltip,
-    ].filter(Boolean).join(' • ') || undefined;
+    const cleanRestLabel =
+      cycleMetric?.restOrdinal && cycleMetric.restOrdinal <= 2
+        ? `${cycleMetric.restOrdinal}ª folga`
+        : null;
+    const cardTitle = isAdjacentMonth
+      ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês'
+      : cleanRestLabel
+        ? `${cleanRestLabel} da semana Seg–Dom`
+        : undefined;
 
     return (
       <div
         key={key}
         data-adjacent-month={isAdjacentMonth || undefined}
-        data-mandatory-rest={cycleMetric?.mandatoryRest || undefined}
-        data-week-impossible={cycleMetric?.weekImpossible || undefined}
-        data-rest-ordinal={cycleMetric?.restOrdinal || undefined}
-        title={alertTitle}
+        data-rest-ordinal={cycleMetric?.restOrdinal && cycleMetric.restOrdinal <= 2 ? cycleMetric.restOrdinal : undefined}
+        title={cardTitle}
         className={`group relative aspect-square sm:aspect-[4/3] rounded-2xl border transition-all p-2 sm:p-2.5 flex flex-col justify-between ${cellStyle.bg} ${cellStyle.border} ${
-          cycleMetric?.mandatoryRest ? 'mandatory-rest-cell' : ''
-        } ${cycleMetric?.weekImpossible ? 'week-impossible-cell' : ''} ${
           isAdjacentMonth ? 'opacity-65 saturate-50 border-dashed' : ''
         } ${cardCanEdit ? 'hover:shadow-md cursor-pointer' : ''}`}
       >
@@ -1504,39 +1508,14 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             {isSunday && !isHoliday && (
               <span className="text-[10px] font-black text-rose-500 dark:text-rose-400 uppercase">Dom</span>
             )}
-            {cycleMetric?.restOrdinal ? (
+            {cycleMetric?.restOrdinal && cycleMetric.restOrdinal <= 2 ? (
               <span
-                className={`px-1 py-0.2 rounded text-[9px] font-black ${cycleMetric.restOrdinal > 2 ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white'}`}
-                title={`${cycleMetric.restLabel} da semana Seg–Dom`}
+                className="px-1 py-0.2 rounded text-[9px] font-black bg-emerald-600 text-white"
+                title={`${cycleMetric.restOrdinal}ª folga da semana Seg–Dom`}
               >
                 {cycleMetric.restOrdinal}ª
               </span>
-            ) : isWorking && cycleMetric && cycleMetric.cycleLimit === 5 ? (
-              <span
-                className="px-1 py-0.2 rounded text-[9px] font-black bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
-                title={`Contador do ciclo 5x2: ${cycleMetric.cycleCounter}/${cycleMetric.cycleLimit} (pausa na 1ª folga)`}
-              >
-                {cycleMetric.cycleCounter}/{cycleMetric.cycleLimit}
-              </span>
             ) : null}
-            {(cycleMetric?.mandatoryRest || cycleMetric?.weekImpossible) && (
-              <span
-                className={`px-1 py-0.2 rounded text-[9px] font-black text-white ${cycleMetric.mandatoryRest ? 'bg-amber-500 animate-pulse' : 'bg-rose-600'}`}
-                title={cycleMetric.mandatoryRest ? 'Folga obrigatória para fechar o 5x2' : 'Semana sem fecho 5x2'}
-                role="status"
-                aria-label={cycleMetric.mandatoryRest ? 'Folga obrigatória para fechar o 5x2' : 'Semana sem fecho 5x2'}
-              >
-                ⚠
-              </span>
-            )}
-            {isSunday && cycleMetric?.sunday && (
-              <span
-                className={`px-1 py-0.2 rounded text-[9px] font-black text-white ${cycleMetric.sunday.breaksRotation ? 'bg-rose-600 animate-pulse' : cycleMetric.sunday.worked ? 'bg-zinc-700' : 'bg-emerald-600'}`}
-                title={cycleMetric.sunday.tooltip}
-              >
-                {cycleMetric.sunday.badgeText}
-              </span>
-            )}
           </div>
         </div>
 
@@ -1546,7 +1525,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             {mainBadgeLabel}
           </span>
           <span className="text-[9.5px] sm:text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tight line-clamp-1 text-center mt-0.5">
-            {cycleMetric?.restLabel ? `${subLabel} • ${cycleMetric.restLabel}` : subLabel}
+            {cleanRestLabel ? `${subLabel} • ${cleanRestLabel}` : subLabel}
           </span>
         </div>
 
@@ -1698,7 +1677,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
                 ? 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700'
                 : eval5x2.restCount >= 2
                   ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
-                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                  : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-zinc-700'
             }`}
           >
             {hasUncreatedAdj
@@ -1798,7 +1777,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
                         ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700'
                         : evalWin.restCount >= 2
                           ? 'bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                          : 'bg-amber-100/90 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-zinc-700'
                     }`}
                   >
                     {hasUncreatedAdj

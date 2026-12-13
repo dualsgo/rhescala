@@ -158,8 +158,8 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
     });
 
     const hourOrder = isHoliday ? ['12h às 18h', '13h às 19h', '14h às 20h', '15h às 21h'] : 
-                      isSunday ? ['12h às 20h', '13h às 21h'] :
-                      ['10h às 16h15', '10h às 18h20', '10h às 19h24', '12h às 20h20', '12h36 às 22h', '13h40 às 22h'];
+                      isSunday ? ['11h50 às 21h14', '12h às 20h', '13h às 21h'] :
+                      ['10h às 16h15', '10h às 19h24', '10h às 18h20', '12h às 20h20', '12h36 às 22h', '13h40 às 22h'];
 
     const sortedHours = Object.keys(initialGroups).sort((a, b) => {
       const idxA = hourOrder.indexOf(a);

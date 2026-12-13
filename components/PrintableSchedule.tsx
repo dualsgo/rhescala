@@ -773,8 +773,8 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     <span className="font-black">15h00–17h00 (16h00)</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Domingo • Ab. / Fech.</span>
-                    <span className="font-black">14h00–15h30 / 15h30–17h30</span>
+                    <span>Domingo • 11h50–21h14</span>
+                    <span className="font-black">14h00–17h30 (1h)</span>
                   </div>
                 </div>
                 <p className="text-[8px] text-gray-600 font-semibold mt-1.5 pt-1 border-t border-gray-200 leading-tight">
@@ -828,13 +828,13 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                 </h4>
                 <div className="text-[9.5px] font-bold space-y-1.5">
                   <div className="flex justify-between border-b border-gray-300 pb-1">
-                    <span>18h20</span> <span className="font-black">Saída Abertura</span>
+                    <span>19h24</span> <span className="font-black">Saída Abertura (10h)</span>
                   </div>
                   <div className="flex justify-between border-b border-gray-300 pb-1">
-                    <span>20h20</span> <span className="font-black">Saída Intermediário</span>
+                    <span>22h00</span> <span className="font-black">Saída Fechamento (12h36)</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>22h00</span> <span className="font-black">Saída Fechamento</span>
+                    <span>21h14</span> <span className="font-black">Saída Domingo (11h50)</span>
                   </div>
                 </div>
                 <div className="text-[8px] font-bold border border-black p-1 bg-gray-50 mt-2 text-center leading-tight">

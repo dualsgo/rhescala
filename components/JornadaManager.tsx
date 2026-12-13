@@ -54,7 +54,15 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
 
   const addShiftHour = (category: keyof JornadaSettings['shiftHours']) => {
     const current = localSettings.shiftHours[category] || [];
-    const newHours = [...current, '09h às 17h20'];
+    const defaultNewHour =
+      category === 'sunday'
+        ? '11h50 às 21h14'
+        : category === 'holiday'
+          ? '12h às 18h'
+          : category === 'apprentice'
+            ? '10h às 16h15'
+            : '10h às 19h24';
+    const newHours = [...current, defaultNewHour];
     setLocalSettings({
       ...localSettings,
       shiftHours: {

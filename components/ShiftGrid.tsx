@@ -2468,7 +2468,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                                  <div className="flex items-center justify-between gap-1 mt-1 pl-7">
                                    <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 font-medium truncate">
-                                     {emp.workPeriod || '10h às 18h20'}
+                                     {emp.workPeriod || '10h às 19h24'}
                                    </span>
                                    <div className="flex items-center gap-1 shrink-0">
                                      {filter === 'week' && active5x2Window && !isReadOnly && (() => {

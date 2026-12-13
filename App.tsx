@@ -606,7 +606,7 @@ const App: React.FC = () => {
     // Horário base explícito (escolhido no cadastro; aprendiz tem jornada fixa).
     const baseWorkPeriod = isYoung
       ? APPRENTICE_WORK_PERIOD
-      : (workPeriod || '10h às 18h20');
+      : (workPeriod || '10h às 19h24');
     const classification = getShiftClassification(baseWorkPeriod, false, migratedJornadaSettings);
     const shiftName = classification === 'N/A' ? 'Abertura' : classification;
 
@@ -617,7 +617,7 @@ const App: React.FC = () => {
       isYoungApprentice: isYoung,
       courseDay: isYoung ? courseDay : undefined,
       contractType: contractType || 'CLT',
-      jornada: jornada || '6x1',
+      jornada: jornada || '5x2',
       primaryRole: cargo,
       secondaryRole: secondaryRole || undefined,
       cargo,

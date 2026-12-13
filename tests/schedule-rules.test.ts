@@ -109,9 +109,9 @@ describe('Regras de Escala CLT (6x1, 5x2, Aprendiz, Afastamentos, Aniversários)
         const dow = date.getDay();
 
         if (dow === 0 || dow === 6) {
-          // Domingo ou Sábado = Folga
+          // Domingo ou Sábado = Folga (horário placeholder usa sunday[0] padrão)
           expect(shifts[dayIdx]).toBe('F');
-          expect(hours[dayIdx]).toBe('12h às 20h');
+          expect(hours[dayIdx]).toBe('11h50 às 21h14');
         } else if (dow === 3) {
           // Quarta-feira = Curso
           expect(shifts[dayIdx]).toBe('C');
@@ -119,7 +119,7 @@ describe('Regras de Escala CLT (6x1, 5x2, Aprendiz, Afastamentos, Aniversários)
         } else if (dayIdx === 11) {
           // 12 de Outubro = Feriado Nacional (N. Sra Aparecida)
           expect(shifts[dayIdx]).toBe('F');
-          expect(hours[dayIdx]).toBe('12h às 20h');
+          expect(hours[dayIdx]).toBe('11h50 às 21h14');
         } else if (dayIdx === 15) {
           // 16 de Outubro 2028 (3ª segunda-feira) = Dia do Comerciário RJ -> Loja Fechada (LF)
           expect(shifts[dayIdx]).toBe('LF');

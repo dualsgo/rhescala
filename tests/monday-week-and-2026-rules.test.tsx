@@ -69,40 +69,44 @@ describe('Semana Seg–Dom com dias do mês vizinho', () => {
   });
 });
 
-describe('Jornada 8h24 a partir de 16/12/2026', () => {
-  it('15/12 usa 7h20 e 16/12 usa abertura 10h–19h24 / fechamento 12h36–22h', () => {
-    expect(mapWorkPeriodForDate('10h às 18h20', '2026-12-15')).toBe('10h às 18h20');
-    expect(mapWorkPeriodForDate('10h às 18h20', '2026-12-16')).toBe('10h às 19h24');
-    expect(mapWorkPeriodForDate('13h40 às 22h', '2026-12-15')).toBe('13h40 às 22h');
-    expect(mapWorkPeriodForDate('13h40 às 22h', '2026-12-16')).toBe('12h36 às 22h');
-    expect(mapWorkPeriodForDate('13:40 às 22:00', '2026-12-16')).toBe('12h36 às 22h');
+describe('Jornada 8h24 a partir de 14/12/2026 (início da 5x2)', () => {
+  it('13/12 usa 7h20 e a partir de 14/12 usa abertura 10h–19h24 / fechamento 12h36–22h', () => {
+    expect(mapWorkPeriodForDate('10h às 18h20', '2026-12-12')).toBe('10h às 18h20');
+    expect(mapWorkPeriodForDate('10h às 18h20', '2026-12-14')).toBe('10h às 19h24');
+    expect(mapWorkPeriodForDate('13h40 às 22h', '2026-12-12')).toBe('13h40 às 22h');
+    expect(mapWorkPeriodForDate('13h40 às 22h', '2026-12-14')).toBe('12h36 às 22h');
+    expect(mapWorkPeriodForDate('13:40 às 22:00', '2026-12-14')).toBe('12h36 às 22h');
     // Intermediário e horários customizados não são inventados.
-    expect(mapWorkPeriodForDate('12h às 20h20', '2026-12-16')).toBe('12h às 20h20');
+    expect(mapWorkPeriodForDate('12h às 20h20', '2026-12-14')).toBe('12h às 20h20');
   });
 
-  it('classificação: 12h36–22h é Fechamento, 10h–19h24 é Abertura', () => {
+  it('classificação: 12h36–22h é Fechamento, 10h–19h24 e domingo 11h50–21h14 são Abertura', () => {
     expect(getShiftClassification('12h36 às 22h')).toBe('Fechamento');
     expect(getShiftClassification('10h às 19h24')).toBe('Abertura');
+    expect(getShiftClassification('11h50 às 21h14', true)).toBe('Abertura');
     expect(getShiftClassification('12h às 20h20')).toBe('Intermediário');
   });
 
-  it('domingo e feriado mantêm horários atuais; aprendiz não muda', () => {
-    const fech = createTestEmployee({ workPeriod: '13h40 às 22h' });
-    expect(getTargetHours(fech, 0, false, DEFAULT_JORNADA_SETTINGS, '2026-12-20')).toBe('13h às 21h');
+  it('domingo usa 11h50 às 21h14 na 5x2 (e 13h–21h antes de 14/12); feriado e aprendiz não mudam', () => {
+    const fech = createTestEmployee({ workPeriod: '12h36 às 22h' });
+    expect(getTargetHours(fech, 0, false, DEFAULT_JORNADA_SETTINGS, '2026-12-13')).toBe('13h às 21h');
+    expect(getTargetHours(fech, 0, false, DEFAULT_JORNADA_SETTINGS, '2026-12-20')).toBe('11h50 às 21h14');
     expect(getTargetHours(fech, 4, true, DEFAULT_JORNADA_SETTINGS, '2026-12-17')).toBe('15h às 21h');
-    expect(getDefaultHourForDay(fech, false, true, '2026-12-20')).toBe('13h às 21h');
+    expect(getDefaultHourForDay(fech, false, true, '2026-12-20')).toBe('11h50 às 21h14');
     const apprentice = createTestEmployee({ isYoungApprentice: true, workPeriod: '10h às 16h15' });
     expect(getTargetHours(apprentice, 3, false, DEFAULT_JORNADA_SETTINGS, '2026-12-16')).toBe('10h às 16h15');
   });
 
-  it('geração de dezembro/2026 cruza os dois regimes nos dailyHours', () => {
-    const abertura = createTestEmployee({ id: 'ab', workPeriod: '10h às 18h20', shiftName: 'Abertura' });
-    const fechamento = createTestEmployee({ id: 'fe', workPeriod: '13h40 às 22h', shiftName: 'Fechamento' });
+  it('geração de dezembro/2026 cruza os dois regimes nos dailyHours (virada em 14/12 e domingos 20/27 em 11h50–21h14)', () => {
+    const abertura = createTestEmployee({ id: 'ab', workPeriod: '10h às 19h24', shiftName: 'Abertura' });
+    const fechamento = createTestEmployee({ id: 'fe', workPeriod: '12h36 às 22h', shiftName: 'Fechamento' });
     const res = applyMonthUpdate([abertura, fechamento], 2026, 11, [], [], DEFAULT_JORNADA_SETTINGS, undefined, 'all_working');
-    expect(res['ab'].hours[14]).toBe('10h às 18h20'); // 15/12
-    expect(res['ab'].hours[15]).toBe('10h às 19h24'); // 16/12
-    expect(res['fe'].hours[14]).toBe('13h40 às 22h');
-    expect(res['fe'].hours[15]).toBe('12h36 às 22h');
+    expect(res['ab'].hours[11]).toBe('10h às 18h20'); // Sáb 12/12
+    expect(res['ab'].hours[13]).toBe('10h às 19h24'); // Seg 14/12
+    expect(res['fe'].hours[11]).toBe('13h40 às 22h'); // Sáb 12/12
+    expect(res['fe'].hours[13]).toBe('12h36 às 22h'); // Seg 14/12
+    expect(res['ab'].hours[19]).toBe('11h50 às 21h14'); // Dom 20/12
+    expect(res['fe'].hours[19]).toBe('11h50 às 21h14'); // Dom 20/12
   });
 });
 

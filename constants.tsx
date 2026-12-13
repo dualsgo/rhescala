@@ -139,12 +139,13 @@ export const PLACEHOLDER_EMPLOYEE: Employee = {
   id: PLACEHOLDER_EMPLOYEE_ID,
   name: 'Colaborador',
   isYoungApprentice: false,
+  jornada: '5x2',
   status: 'active',
   statusColor: '#94a3b8',
   shifts: {},
   dailyHours: {},
   tacticalPositions: {},
-  workPeriod: '10h às 18h20',
+  workPeriod: '10h às 19h24',
   preferredDayOff: 'Segunda-feira',
   shiftName: 'Abertura',
   hiredAt: (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })(),
@@ -248,11 +249,12 @@ const daysOff = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira'
 
 export const MOCK_EMPLOYEES: Employee[] = names.map((name, i) => {
   const isYA = i > 12;
-  const defaultHour = isYA ? APPRENTICE_WORK_PERIOD : (i < 7 ? '10h às 18h20' : (i < 10 ? '12h às 20h20' : '13h40 às 22h'));
+  const defaultHour = isYA ? APPRENTICE_WORK_PERIOD : (i < 8 ? '10h às 19h24' : '12h36 às 22h');
   return {
     id: (i + 1).toString(),
     name,
     isYoungApprentice: isYA,
+    jornada: '5x2',
     courseDay: isYA ? 'Quarta-feira' : undefined,
     status: 'active',
     statusColor: i % 2 === 0 ? '#ff8400' : '#3b82f6',
@@ -261,6 +263,6 @@ export const MOCK_EMPLOYEES: Employee[] = names.map((name, i) => {
     tacticalPositions: {},
     workPeriod: defaultHour,
     preferredDayOff: daysOff[i % daysOff.length],
-    shiftName: i < 7 ? 'Abertura' : (i < 10 ? 'Intermediário' : 'Fechamento'),
+    shiftName: isYA || i < 8 ? 'Abertura' : 'Fechamento',
   };
 });

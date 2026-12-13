@@ -1,5 +1,12 @@
 import { Employee, JornadaSettings, MonthGuidelines, normalizeEmployeeRole, normalizeShiftCode } from '../../types';
-import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES } from '../engine/config/schedule-constants';
+import {
+  DEFAULT_JORNADA_SETTINGS,
+  DEFAULT_SCHEDULE_RULES,
+  NEW_JORNADA_EFFECTIVE_DATE,
+  SUNDAY_SHIFT_8H24,
+  WEEKDAY_SHIFT_7H20,
+  WEEKDAY_SHIFT_8H24,
+} from '../engine/config/schedule-constants';
 import { getLegalOverride } from '../engine/clt/legal-overrides';
 import { isWorkingShift } from '../engine/shifts/shift-predicates';
 import { getEffectiveShiftsForMonth, normalizeDecisionReasonsForMonth } from '../engine/shifts/effective-shift';
@@ -23,10 +30,28 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
   const migratedEmployees = employees.map(emp => {
     let empChanged = false;
 
-    // 1. Normalização do cargo/função
+    // 1. Normalização do cargo/função, jornada padrão 5x2 e horário base 8h24
     const normalizedCargo = normalizeEmployeeRole(emp.cargo || emp.role);
     if (emp.cargo !== normalizedCargo || emp.role !== normalizedCargo) {
       empChanged = true;
+    }
+
+    const targetJornada: '5x2' = '5x2';
+    if (emp.jornada !== targetJornada) {
+      empChanged = true;
+    }
+
+    let targetWorkPeriod = emp.workPeriod;
+    if (!emp.isYoungApprentice) {
+      const canonWp = (emp.workPeriod || '').replace(/(\d):(\d)/g, '$1h$2').replace(/h00\b/g, 'h');
+      if (!emp.workPeriod || canonWp === WEEKDAY_SHIFT_7H20.ABERTURA) {
+        targetWorkPeriod = WEEKDAY_SHIFT_8H24.ABERTURA;
+      } else if (canonWp === WEEKDAY_SHIFT_7H20.FECHAMENTO) {
+        targetWorkPeriod = WEEKDAY_SHIFT_8H24.FECHAMENTO;
+      }
+      if (targetWorkPeriod !== emp.workPeriod) {
+        empChanged = true;
+      }
     }
 
     // 2. Migração em shifts (converte códigos transitórios legados P1..P4 em 'T'
@@ -59,6 +84,55 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
       }
     });
 
+    // 2.5 Migração de horários diários a partir da vigência 5x2 (14/12/2026)
+    let newDailyHours = emp.dailyHours;
+    if (!emp.isYoungApprentice && emp.dailyHours) {
+      let hoursMapChanged = false;
+      const updatedHours: Record<string, string[]> = { ...emp.dailyHours };
+      Object.keys(updatedHours).forEach(key => {
+        const hRow = updatedHours[key];
+        if (!Array.isArray(hRow)) return;
+        const [yStr, mStr] = key.split('-');
+        const year = Number(yStr);
+        const month = Number(mStr) - 1;
+        if (!year || month < 0 || month > 11) return;
+
+        let hRowChanged = false;
+        const nextHRow = hRow.map((h, idx) => {
+          if (!h) return h;
+          const dateStr = `${key}-${String(idx + 1).padStart(2, '0')}`;
+          if (dateStr < NEW_JORNADA_EFFECTIVE_DATE) return h;
+          const dow = new Date(year, month, idx + 1).getDay();
+          if (dow === 0) {
+            if (h === '12h às 20h' || h === '13h às 21h') {
+              hRowChanged = true;
+              return SUNDAY_SHIFT_8H24;
+            }
+            return h;
+          }
+          const canonH = h.replace(/(\d):(\d)/g, '$1h$2').replace(/h00\b/g, 'h');
+          if (canonH === WEEKDAY_SHIFT_7H20.ABERTURA) {
+            hRowChanged = true;
+            return WEEKDAY_SHIFT_8H24.ABERTURA;
+          }
+          if (canonH === WEEKDAY_SHIFT_7H20.FECHAMENTO) {
+            hRowChanged = true;
+            return WEEKDAY_SHIFT_8H24.FECHAMENTO;
+          }
+          return h;
+        });
+
+        if (hRowChanged) {
+          updatedHours[key] = nextHRow;
+          hoursMapChanged = true;
+        }
+      });
+      if (hoursMapChanged) {
+        newDailyHours = updatedHours;
+        empChanged = true;
+      }
+    }
+
     // 3. Normalização dos motivos (DecisionReason) contra o turno EFETIVO do
     // dia: corrige só os contraditórios (ex.: "Folga obrigatória..." num dia
     // de trabalho, ou "Trabalho regular escalado" num dia de folga/atestado),
@@ -88,9 +162,12 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
       hasChanged = true;
       return {
         ...emp,
+        jornada: targetJornada,
+        workPeriod: targetWorkPeriod,
         cargo: normalizedCargo,
         role: normalizedCargo,
         shifts: newShifts,
+        dailyHours: newDailyHours,
         decisionReasons: newDecisionReasons,
       };
     }
@@ -111,11 +188,37 @@ export function migrateLegacyEmployeeData(employees: Employee[]): MigrationResul
 export function migrateJornadaSettings(raw?: Partial<JornadaSettings> | null): JornadaSettings {
   const base = DEFAULT_JORNADA_SETTINGS;
   const savedRules = raw?.rulesConfig;
+  const rawShiftHours = raw?.shiftHours;
+
+  const isLegacyDefaultSunday =
+    Array.isArray(rawShiftHours?.sunday) &&
+    rawShiftHours.sunday.length === 2 &&
+    rawShiftHours.sunday[0] === '12h às 20h' &&
+    rawShiftHours.sunday[1] === '13h às 21h';
+
+  const migratedSundayHours =
+    !rawShiftHours?.sunday || rawShiftHours.sunday.length === 0 || isLegacyDefaultSunday
+      ? [...base.shiftHours.sunday]
+      : rawShiftHours.sunday;
+
+  const migratedWeekdayHours =
+    !rawShiftHours?.weekday || rawShiftHours.weekday.length === 0
+      ? [...base.shiftHours.weekday]
+      : Array.from(
+          new Set([
+            WEEKDAY_SHIFT_8H24.ABERTURA,
+            WEEKDAY_SHIFT_8H24.FECHAMENTO,
+            ...rawShiftHours.weekday,
+          ])
+        );
+
   return {
     minSundayWorkers: typeof raw?.minSundayWorkers === 'number' ? raw.minSundayWorkers : base.minSundayWorkers,
     shiftHours: {
       ...base.shiftHours,
-      ...(raw?.shiftHours || {}),
+      ...(rawShiftHours || {}),
+      weekday: migratedWeekdayHours,
+      sunday: migratedSundayHours,
     },
     lunchRules: {
       ...base.lunchRules,

@@ -8,6 +8,7 @@ import {
 import {
     DEFAULT_JORNADA_SETTINGS,
     buildHolidaySet,
+    getEffectiveJornadaOnDate,
     getEffectiveStoreClosedDates,
     normalizeProtectedDaysDetails,
     isEmployeeHiddenInMonth
@@ -206,7 +207,7 @@ export function optimizeProtectedDays(
     // 2. Processa Colaboradores Regulares com Arquitetura de Cenário Ideal (4 Grupos Balanceados)
     activeRegular.forEach((emp, empIdx) => {
         const shifts: ShiftType[] = Array(daysInMonth).fill('T');
-        const is5x2 = emp.jornada === '5x2';
+        const is5x2 = getEffectiveJornadaOnDate(emp, `${monthKey}-${String(daysInMonth).padStart(2, '0')}`) === '5x2';
         const maxStreak = is5x2 ? 5 : 6;
         const restSundays = sundayAssignments.get(emp.id) ?? new Set<number>();
 

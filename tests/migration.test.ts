@@ -31,17 +31,20 @@ describe('scheduleMigrationService - migrateLegacyEmployeeData', () => {
     const migrated = result.employees[0];
     expect(migrated.cargo).toBe('Estoque');
     expect(migrated.role).toBe('Estoque');
+    expect(migrated.jornada).toBe('5x2');
+    expect(migrated.workPeriod).toBe('10h às 19h24');
     expect(migrated.shifts['2026-10'][0]).toBe('T');
     expect(migrated.shifts['2026-10'][1]).toBe('T');
     expect(migrated.shifts['2026-10'][2]).toBe('F');
   });
 
-  it('não deve alterar colaboradores sem dados legados e manter hasChanged false', () => {
+  it('não deve alterar colaboradores já migrados no padrão 5x2 e manter hasChanged false', () => {
     const cleanEmp: Employee = {
       id: 'emp-2',
       name: 'Maria Vendedora',
       cargo: 'Vendas',
       role: 'Vendas',
+      jornada: '5x2',
       isYoungApprentice: false,
       status: 'active',
       statusColor: '#000',
@@ -49,9 +52,9 @@ describe('scheduleMigrationService - migrateLegacyEmployeeData', () => {
         '2026-10': ['T', 'F', 'T'],
       },
       dailyHours: {},
-      workPeriod: '10h às 18h20',
+      workPeriod: '10h às 19h24',
       preferredDayOff: 'Segunda-feira',
-      shiftName: 'Fechamento',
+      shiftName: 'Abertura',
     };
 
     const result = migrateLegacyEmployeeData([cleanEmp]);

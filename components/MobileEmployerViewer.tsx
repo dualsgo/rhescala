@@ -168,7 +168,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
     const isOut = !isEmployeeActiveOnDay(currentEmp, dateStr, monthKey, currentDayIdx);
     const shift = isOut ? 'N/A' : ((currentEmp.shifts[monthKey] || [])[currentDayIdx] || 'T');
     const isWorking = isWorkingShift(shift);
-    const hour = (currentEmp.dailyHours[monthKey] || [])[currentDayIdx] || currentEmp.workPeriod || '10h às 18h20';
+    const hour = (currentEmp.dailyHours[monthKey] || [])[currentDayIdx] || currentEmp.workPeriod || '10h às 19h24';
     const classification = getShiftClassification(hour, isSunday, jornadaSettings);
     const assignedRole = currentEmp.dailyAssignedRoles?.[monthKey]?.[currentDayIdx] || normalizeEmployeeRole(currentEmp.primaryRole || currentEmp.cargo || currentEmp.role);
     const primaryRoleNorm = normalizeEmployeeRole(currentEmp.primaryRole || currentEmp.cargo || currentEmp.role);
@@ -225,7 +225,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
       const isOut = !isEmployeeActiveOnDay(emp, dateStr, monthKey, currentDayIdx);
       const shift = isOut ? 'N/A' : ((emp.shifts[monthKey] || [])[currentDayIdx] || 'T');
       if (isOut || shift === 'N/A') return;
-      const hour = (emp.dailyHours[monthKey] || [])[currentDayIdx] || emp.workPeriod || '10h às 18h20';
+      const hour = (emp.dailyHours[monthKey] || [])[currentDayIdx] || emp.workPeriod || '10h às 19h24';
       const isWorking = isWorkingShift(shift);
       const classification = getShiftClassification(hour, isSunday, jornadaSettings);
       const role = normalizeEmployeeRole(emp.cargo || emp.role);
@@ -321,7 +321,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
       const isSunday = dow === 0;
       const isOut = !isEmployeeActiveOnDay(currentEmp, dateStr, monthKey, i);
       const shift = isOut ? 'N/A' : ((currentEmp.shifts[monthKey] || [])[i] || 'T');
-      const hour = (currentEmp.dailyHours[monthKey] || [])[i] || currentEmp.workPeriod || '10h às 18h20';
+      const hour = (currentEmp.dailyHours[monthKey] || [])[i] || currentEmp.workPeriod || '10h às 19h24';
       const isWorking = isWorkingShift(shift);
 
       list.push({
@@ -559,7 +559,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                       {emp.name}
                     </span>
                     <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium tabular-nums block mt-0.5">
-                      {emp.workPeriod || '10h às 18h20'} • {emp.jornada || '6x1'}
+                      {emp.workPeriod || '10h às 19h24'} • {emp.jornada || '5x2'}
                     </span>
                   </div>
                 </div>
@@ -1224,7 +1224,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
               const shift = isOut ? 'N/A' : ((currentEmp.shifts[monthKey] || [])[i] || 'T');
               const isWorking = isWorkingShift(shift);
               const isToday = isCurrentMonth && i === todayDayIdx;
-              const hour = (currentEmp.dailyHours[monthKey] || [])[i] || currentEmp.workPeriod || '10h às 18h20';
+              const hour = (currentEmp.dailyHours[monthKey] || [])[i] || currentEmp.workPeriod || '10h às 19h24';
               const lunchSlot = monthLunches[i];
 
               return (

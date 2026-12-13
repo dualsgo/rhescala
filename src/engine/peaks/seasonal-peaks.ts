@@ -44,7 +44,7 @@ export function optimizeOctoberPeak(
 
     activeRegular.forEach((emp, empIdx) => {
         const shifts = [...(emp.shifts[monthKey] || Array(daysInMonth).fill('T'))];
-        const is5x2 = emp.jornada === '5x2';
+        const is5x2 = getEffectiveJornadaOnDate(emp, `${monthKey}-15`) === '5x2';
         const maxStreak = is5x2 ? 5 : 6;
 
         // Status protegidos que nunca são sobrescritos (Férias, Atestado, Aniversário, Não-admitido)

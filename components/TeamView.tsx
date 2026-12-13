@@ -188,8 +188,8 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
   const [newHiredAt, setNewHiredAt] = useState('');
   const [newFiredAt, setNewFiredAt] = useState('');
   const [newContractType, setNewContractType] = useState<'CLT' | 'Sazonal'>('CLT');
-  const [newJornada, setNewJornada] = useState<'6x1' | '5x2'>('6x1');
-  const [newWorkPeriod, setNewWorkPeriod] = useState('10h às 18h20');
+  const [newJornada, setNewJornada] = useState<'6x1' | '5x2'>('5x2');
+  const [newWorkPeriod, setNewWorkPeriod] = useState('10h às 19h24');
   const [newPreferredDayOff, setNewPreferredDayOff] = useState('Segunda-feira');
   const { showDialog } = useDialog();
 
@@ -336,8 +336,8 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
                 onChange={(e) => setNewJornada(e.target.value as '6x1' | '5x2')}
                 className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
               >
+                <option value="5x2">5x2 (Padrão)</option>
                 <option value="6x1">6x1</option>
-                <option value="5x2">5x2</option>
               </select>
             </div>
           </div>
@@ -606,7 +606,7 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                 )}
                 <span className="text-[11px] text-zinc-400">•</span>
                 <span className="text-[11px] font-bold text-zinc-400">
-                  {employee.workPeriod || '10h às 18h20'}
+                  {employee.workPeriod || '10h às 19h24'}
                 </span>
               </div>
             </div>
@@ -854,12 +854,12 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                   <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Jornada Semanal</label>
                   <select
                     disabled={isReadOnly}
-                    value={employee.jornada || '6x1'}
+                    value={employee.jornada || '5x2'}
                     onChange={(e) => onUpdateEmployee(employee.id, { jornada: e.target.value as '6x1' | '5x2' })}
                     className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
                   >
+                    <option value="5x2">5x2 (Padrão • Máx. 5 dias seguidos)</option>
                     <option value="6x1">6x1 (Máx. 6 dias seguidos)</option>
-                    <option value="5x2">5x2 (Máx. 5 dias seguidos)</option>
                   </select>
                 </div>
 
@@ -1934,7 +1934,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       {/* Horário Base */}
                       <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
                         <Icon name="schedule" className="text-xs text-orange-500 shrink-0" />
-                        <span>{emp.workPeriod || '10h às 18h20'}</span>
+                        <span>{emp.workPeriod || '10h às 19h24'}</span>
                       </div>
 
                       {/* Folga Fixa */}

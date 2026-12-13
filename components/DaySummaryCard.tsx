@@ -89,9 +89,9 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
             else if (hForDay.includes('14h')) { counts.interm2++; names.interm2.push(getShortName(e.name, employees)); }
             else if (hForDay.includes('15h')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
           } else {
-            // Fechamento antes do intermediário: 12h36 (8h24) contém '12h'.
-            if (hForDay.includes('13h40') || hForDay.includes('12h36')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
-            else if (hForDay.includes('10h')) { counts.abertura++; names.abertura.push(getShortName(e.name, employees)); }
+            // Fechamento antes do intermediário: 12h36 (8h24) contém '12h'; 11h50 (domingo 5x2) entra como abertura/turno único.
+            if (hForDay.includes('13h40') || hForDay.includes('12h36') || hForDay.includes('13h às 21h')) { counts.fechamento++; names.fechamento.push(getShortName(e.name, employees)); }
+            else if (hForDay.includes('10h') || hForDay.includes('11h50') || hForDay.includes('12h às 20h')) { counts.abertura++; names.abertura.push(getShortName(e.name, employees)); }
             else if (hForDay.includes('12h')) { counts.intermediario++; names.intermediario.push(getShortName(e.name, employees)); }
           }
         }
@@ -175,13 +175,16 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
       if (names.interm1.length > 0) b[`INTERM. 1 (${HOLIDAY_LUNCH_CONFIG.interm1.range})`] = names.interm1;
       if (names.interm2.length > 0) b[`INTERM. 2 (${HOLIDAY_LUNCH_CONFIG.interm2.range})`] = names.interm2;
       if (names.fechamento.length > 0) b[`FECHAMENTO (${HOLIDAY_LUNCH_CONFIG.fechamento.range})`] = names.fechamento;
+    } else if (isSun) {
+      if (names.abertura.length > 0) b[`DOMINGO (${dateStr >= NEW_JORNADA_EFFECTIVE_DATE ? '11h50–21h14' : '12h–20h'})`] = names.abertura;
+      if (names.fechamento.length > 0) b['DOMINGO FECH. (13h–21h)'] = names.fechamento;
     } else {
       if (names.abertura.length > 0) b[`ABERTURA (${dateStr >= NEW_JORNADA_EFFECTIVE_DATE ? '10h–19h24' : LUNCH_CONFIG.abertura.range})`] = names.abertura;
       if (names.intermediario.length > 0) b[`INTERMEDIÁRIO (${LUNCH_CONFIG.intermediario.range})`] = names.intermediario;
       if (names.fechamento.length > 0) b[`FECHAMENTO (${dateStr >= NEW_JORNADA_EFFECTIVE_DATE ? '12h36–22h' : LUNCH_CONFIG.fechamento.range})`] = names.fechamento;
     }
     return b;
-  }, [isHoliday, names]);
+  }, [isHoliday, isSun, dateStr, names]);
 
   return (
     <div className="bg-white  rounded-2xl border border-slate-200  shadow-sm p-3 flex flex-col h-full hover:shadow-md transition-all group overflow-hidden">

@@ -361,9 +361,13 @@ export function calculateDetailedLunches(
       }
     } else if (isSunday) {
       // Domingo:
-      // Abertura (entra às 12h): janela preferencial 14h00 - 15h30 (evita sair às 13h após apenas 1h de trabalho)
-      // Fechamento (entra às 13h): janela preferencial 15h30 - 17h30
-      if (cand.classification === 'Abertura') {
+      // - Turno único 5x2 (11h50 às 21h14): janela completa 14h00 - 17h30 para serialização de toda a equipe
+      // - Legado Abertura (12h às 20h): janela preferencial 14h00 - 15h30
+      // - Legado Fechamento (13h às 21h): janela preferencial 15h30 - 17h30
+      if (cand.startMin < 12 * 60 && cand.endMin >= 21 * 60) {
+        searchStart = 14 * 60;
+        searchEnd = 17 * 60 + 30;
+      } else if (cand.classification === 'Abertura') {
         searchStart = 14 * 60;
         searchEnd = 15 * 60 + 30;
       } else {

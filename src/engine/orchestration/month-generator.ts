@@ -16,6 +16,7 @@ import {
     normalizeProtectedDaysDetails,
     normalizeProtectedDaysConfig,
     isEmployeeHiddenInMonth,
+    FIVE_BY_TWO_EFFECTIVE_DATE,
     getEffectiveJornadaOnDate,
     getEffectiveStoreClosedDates,
     getStoreClosedDatesForYear,
@@ -91,9 +92,10 @@ export function assignSundayAndHolidayHours(
     settings: JornadaSettings = DEFAULT_JORNADA_SETTINGS
 ): void {
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const sundaySlots = settings.shiftHours.sunday.length >= 2
+    const configuredSundaySlots = settings.shiftHours.sunday.length >= 2
         ? [settings.shiftHours.sunday[0], settings.shiftHours.sunday[settings.shiftHours.sunday.length - 1]]
-        : [settings.shiftHours.sunday[0] || '12h às 20h', '13h às 21h'];
+        : [settings.shiftHours.sunday[0] || '11h50 às 21h14', settings.shiftHours.sunday[0] || '11h50 às 21h14'];
+    const legacySundaySlots = ['12h às 20h', '13h às 21h'];
     const holidaySlots = settings.shiftHours.holiday.length >= 4
         ? settings.shiftHours.holiday.slice(0, 4)
         : ['12h às 18h', '13h às 19h', '14h às 20h', '15h às 21h'];
@@ -107,6 +109,8 @@ export function assignSundayAndHolidayHours(
         const isSunday = dow === 0;
         const isHoliday = holidaySet.has(dateStr) && !isSunday;
         if (!isSunday && !isHoliday) continue;
+
+        const sundaySlots = dateStr < FIVE_BY_TWO_EFFECTIVE_DATE ? legacySundaySlots : configuredSundaySlots;
 
         const workingRegular = employees.filter(emp => {
             if (emp.isYoungApprentice || emp.status !== 'active') return false;
@@ -551,7 +555,7 @@ export function applyMonthUpdateWithReport(
             }
 
             // 3.6 Para 5x2 já cadastrado sem dia preferido (em geração individual sem otimizador coletivo), sugere sábado
-            if (emp.jornada === '5x2' && (!emp.preferredDayOff || emp.preferredDayOff === 'Nenhum') && dow === 6 && targetEmpId) {
+            if (effectiveJornada === '5x2' && (!emp.preferredDayOff || emp.preferredDayOff === 'Nenhum') && dow === 6 && targetEmpId) {
                 shifts[dayIdx] = 'F';
                 decisionReasons[dayIdx] = 'PREFERRED_DAY_OFF';
                 currentStreak = 0;
@@ -697,7 +701,8 @@ export function applyMonthUpdateWithReport(
                     const candData = result[candidate.id];
                     if (!candData) continue;
 
-                    const maxStreak = candidate.jornada === '5x2' ? 5 : 6;
+                    const dateStrCurrent = `${year}-${String(month + 1).padStart(2, '0')}-${String(d + 1).padStart(2, '0')}`;
+                    const maxStreak = getEffectiveJornadaOnDate(candidate, dateStrCurrent) === '5x2' ? 5 : 6;
                     const neighborOffsets = [1, -1, 2, -2];
 
                     for (const offset of neighborOffsets) {

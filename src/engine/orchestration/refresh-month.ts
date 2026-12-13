@@ -300,6 +300,16 @@ export function applyMonthRefresh(
           nextHours[d] = expectedHour;
           changed = true;
         } else if (
+          dow === 0 &&
+          !holidaySet.has(dateStr) &&
+          expectedHour &&
+          nextHours[d] !== expectedHour &&
+          ['12h às 20h', '13h às 21h', '11h50 às 21h14'].includes(nextHours[d]) &&
+          !emp.isYoungApprentice
+        ) {
+          nextHours[d] = expectedHour;
+          changed = true;
+        } else if (
           emp.workPeriod &&
           dow !== 0 &&
           !holidaySet.has(dateStr) &&

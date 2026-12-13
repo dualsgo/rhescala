@@ -1,5 +1,5 @@
 import { Employee, ShiftType, Holiday, JornadaSettings } from '../../../types';
-import { DEFAULT_JORNADA_SETTINGS, APPRENTICE_WORK_PERIOD, buildHolidaySet, getStoreClosedDatesForYear, mapWorkPeriodForDate, WEEKDAY_SHIFT_8H24 } from '../config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, APPRENTICE_WORK_PERIOD, buildHolidaySet, getStoreClosedDatesForYear, mapSundayHourForDate, mapWorkPeriodForDate, SHIFT_HOURS, WEEKDAY_SHIFT_8H24 } from '../config/schedule-constants';
 import { isEmployeeOnAtestado } from '../../utils/atestado';
 import { addDaysToISODate } from '../../utils/date';
 
@@ -57,16 +57,14 @@ export function getTargetHours(
     return holidaySlots[0];
   }
 
-  // Domingos
+  // Domingos: 11h50 às 21h14 a partir de 14/12/2026 (12h–20h / 13h–21h antes do corte)
   if (dow === 0) {
-    const sundaySlots = settings.shiftHours.sunday;
-    if (wp === WEEKDAY_SHIFT_8H24.FECHAMENTO || wp.startsWith('13h')) return sundaySlots[sundaySlots.length - 1] ?? sundaySlots[0];
-    return sundaySlots[0];
+    return mapSundayHourForDate(wp, dateStr, settings.shiftHours.sunday);
   }
 
-  // Dias de semana normais: 7h20 até 15/12/2026, 8h24 de 16/12/2026
+  // Dias de semana normais: 7h20 até 13/12/2026, 8h24 a partir de 14/12/2026
   // (abertura 10h–19h24, fechamento 12h36–22h, almoço de 1h).
-  return mapWorkPeriodForDate(emp.workPeriod, dateStr);
+  return mapWorkPeriodForDate(emp.workPeriod || SHIFT_HOURS.WEEKDAY[0], dateStr);
 }
 
 export function getPrevMonthWorkStreak(
