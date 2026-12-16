@@ -157,8 +157,9 @@ describe('Transição Híbrida 6x1 -> 5x2 em 14/12/2026 (Semanas Seg–Dom)', ()
     });
 
     const text = container.textContent || '';
-    // Até 13/12: denominador /6 (5/6 no dia 13/12)
-    expect(text).toContain('5/6');
+    // Grade 100% migrada para badges 5x2 (sem resquício de denominador /6 na UI)
+    expect(text).toContain('5/5');
+    expect(text).not.toContain('5/6');
     // Em 14/12 (marco zero do 5x2): badge 1/5, sem herdar o 6x1
     // (e sem virar 7º no contador do ciclo)
     expect(text).toContain('1/5');

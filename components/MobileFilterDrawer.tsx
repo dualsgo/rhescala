@@ -203,11 +203,11 @@ export const MobileFilterDrawer: React.FC<MobileFilterDrawerProps> = ({
 
 
 
-          {/* Indicadores de Ciclo (6x1 e Domingos) */}
+          {/* Indicadores de Ciclo (5x2 e Domingos) */}
           {setCycleBadgesMode && (
             <div>
               <label className="text-xs font-black uppercase text-slate-400 tracking-wider block mb-2">
-                Indicadores de Ciclo (6x1 & Domingos)
+                Indicadores de Ciclo (5x2 & Domingos)
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[

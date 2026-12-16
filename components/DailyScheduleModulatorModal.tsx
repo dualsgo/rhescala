@@ -14,6 +14,7 @@ import {
 import { isWorkingShift, getShiftClassification } from '../src/engine/shifts/shift-predicates';
 import { resolveTacticalDay } from '../hooks/useScheduleEngine';
 import { modulateDailyLunches } from '../src/engine/tactical/modulator-lunches';
+import { findSeasonalPeriodForDate, resolveSeasonalHourForShift } from '../src/engine/config/schedule-constants';
 
 interface DailyScheduleModulatorModalProps {
   isOpen: boolean;
@@ -146,7 +147,16 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
 
       if (!isWorkingShift(shift)) return;
 
-      const hour = e.dailyHours?.[monthKey]?.[dayIdx] || getDefaultHourForDay(e, isHoliday, isSunday, `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`);
+      const dayDateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(dayIdx + 1).padStart(2, '0')}`;
+      const baseHour = e.dailyHours?.[monthKey]?.[dayIdx] || getDefaultHourForDay(e, isHoliday, isSunday, dayDateStr);
+      const baseShiftName = getShiftClassification(baseHour, isSunday, jornadaSettings);
+      const { hour } = resolveSeasonalHourForShift(
+        dayDateStr,
+        baseShiftName,
+        baseHour,
+        jornadaSettings,
+        e.isYoungApprentice
+      );
       const savedPos = e.tacticalPositions?.[monthKey]?.[dayIdx];
       const pos = savedPos && savedPos !== 'AUTO'
         ? normalizeEmployeeRole(savedPos)
@@ -197,7 +207,7 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
       const shiftName = getShiftClassification(hour, isSunday, jornadaSettings);
 
       members.forEach((m) => {
-        const lunchTime = lunchesById[m.id] || '14h';
+        const lunchTime = isHoliday ? '' : (lunchesById[m.id] || '');
         initialItems.push({
           id: m.id,
           name: m.name,
@@ -428,9 +438,13 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
   const generatedText = useMemo(() => {
     if (isFreeTextMode) return manualText;
 
-    const { weekdayName, dateFormatted, isHoliday } = dateInfo;
+    const { weekdayName, dateFormatted, isHoliday, dateStr } = dateInfo;
+    const activeSeasonal = findSeasonalPeriodForDate(dateStr, jornadaSettings);
 
     let text = `📅 *Escala ${weekdayName} ${dateFormatted}*\n`;
+    if (activeSeasonal) {
+      text += `✨ *Horário Sazonal: ${activeSeasonal.name}*\n`;
+    }
     if (isHoliday) {
       text += `⏱️ Jornada 5h45 + 15 min. pausa\n`;
     }
@@ -465,7 +479,7 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
       text += `⏰ *${shiftName} ${hour}*\n`;
       members.forEach(m => {
         const posStr = showPositions ? `${m.posEmoji} ` : '';
-        const lunchStr = showLunches && m.lunch ? ` (almoço ${m.lunch})` : '';
+        const lunchStr = !isHoliday && showLunches && m.lunch ? ` (almoço ${m.lunch})` : '';
         text += `${posStr}${m.firstName}${lunchStr}\n`;
       });
       text += '\n';
@@ -528,7 +542,7 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
   }, [
     items, folgas, atestados, digital1Id, digital2Id, retirada1Id, retirada2Id,
     showLunches, showPositions, showFolgas, showAtestados, showDigital, showRetiradas,
-    showHolidayNotice, showLegend, customNote, isFreeTextMode, manualText, dateInfo
+    showHolidayNotice, showLegend, customNote, isFreeTextMode, manualText, dateInfo, jornadaSettings
   ]);
 
   // Keep manual text in sync when switching to free text
@@ -663,10 +677,10 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-xs font-black uppercase tracking-wider block">
-                    Modulação Inteligente (Troca 14h • Máx. 2/h)
+                    Distribuição Proporcional (12,5% • 25% • 25% • 25% • 12,5%)
                   </span>
                   <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 block mt-0.5">
-                    Aprendiz fixo 12h45 • Estoquista flexível • Mín. 3 no salão até 14h • Fechamento máx. 2/h.
+                    Horários 13h, 14h, 15h, 16h e 17h • Aprendiz fixo 12h45 • Feriados sem escala de almoço (15 min).
                   </span>
                 </div>
               </div>

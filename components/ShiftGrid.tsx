@@ -400,8 +400,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       { code: 'DO', label: 'Aniversário / Day Off', color: 'bg-purple-500' },
       { code: 'C', label: 'Curso Aprendiz (C)', color: 'bg-indigo-500' },
       { code: 'AT', label: 'Atestado Médico (AT)', color: 'bg-amber-500' },
-      { code: '1/6..6/6', label: 'Dias Seguidos 6x1', color: 'bg-zinc-600' },
-      { code: '7º', label: '7º Dia: Violação 6x1', color: 'bg-rose-600' },
+      { code: '1/5..5/5', label: 'Dias Trabalhados na Semana 5x2', color: 'bg-zinc-600' },
+      { code: '6º+', label: 'Acima de 5 dias (Violação 5x2 / CLT)', color: 'bg-rose-600' },
       { code: '1ª / 2ª', label: 'Folga da Semana 5x2 (Seg–Dom)', color: 'bg-emerald-600' },
       { code: '⚠', label: 'Folga Obrigatória p/ Fechar o 5x2', color: 'bg-amber-500' },
       { code: '1x1', label: 'Domingo de Trabalho (Revezamento 1x1)', color: 'bg-zinc-700' },
@@ -476,7 +476,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       const saved = localStorage.getItem('rhescala_5x2_display_mode');
       if (saved === 'highlight' || saved === 'isolate') return saved;
     } catch {}
-    return 'isolate';
+    return 'highlight';
   });
 
   const handleSetFiveByTwoDisplayMode = useCallback((mode: 'isolate' | 'highlight') => {
@@ -495,6 +495,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       if (prev !== null && fiveByTwoWindows.some(w => w.cycleIndex === prev)) {
         return prev;
       }
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const containingToday = fiveByTwoWindows.find(w => todayIso >= w.startDate && todayIso <= w.endDate);
+      if (containingToday) return containingToday.cycleIndex;
       const selDate = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(safeSelectedDayIdx + 1).padStart(2, '0')}`;
       const containing = fiveByTwoWindows.find(w => selDate >= w.startDate && selDate <= w.endDate);
       return (containing || fiveByTwoWindows[0]).cycleIndex;
@@ -1467,7 +1471,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               title={
                 densityMode === 'audit'
                   ? 'Modo Auditoria: Exibindo todos os indicadores e ciclos completos. Clique para voltar à Visão Limpa.'
-                  : 'Visão Limpa: Exibindo apenas alertas críticos de violação (6/6, 7º, ⚠ folga obrigatória, 1x1!, diffs). Clique para ver Auditoria completa.'
+                  : 'Visão Limpa: Exibindo apenas alertas críticos de violação (5/5, 6º+, ⚠ folga obrigatória, 1x1!, diffs). Clique para ver Auditoria completa.'
               }
             >
               <Icon name={densityMode === 'audit' ? 'troubleshoot' : 'visibility'} className="text-xs" />
@@ -2538,11 +2542,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                               //   semana Seg–Dom (3ª+ = excedente);
                               // - 6x1: sequência consecutiva x/6, como antes.
                               const isWorkingDay = isWorkingShift(shift); // AT/C não contam como trabalho
-                              const effectiveJornada = getEffectiveJornadaOnDate(emp, fullDate);
-                              const maxStreak = effectiveJornada === '5x2' ? 5 : 6;
-                              const cycleCounter = effectiveJornada === '5x2'
-                                ? (cycleMetric?.cycleCounter ?? streak)
-                                : streak;
+                              const maxStreak = 5;
+                              const cycleCounter = cycleMetric?.cycleCounter ?? streak;
                               let sixByOneBadge: { text: string; className: string; title: string; isHoverOnly?: boolean } | null = null;
 
                               if (!isReadOnly && shift !== 'N/A' && isWorkingDay) {
@@ -2556,35 +2557,27 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   sixByOneBadge = {
                                     text: `${cycleCounter}/${maxStreak}`,
                                     className: 'bg-orange-500 text-white shadow-sm ring-1 ring-white dark:ring-zinc-900',
-                                    title: effectiveJornada === '5x2'
-                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2: já são ${cycleCounter} dias trabalhados nesta semana Seg–Dom, acima dos 5 da jornada. Folga obrigatória para fechar a jornada.`
-                                      : `${cycleCounter}º dia no ciclo 6x1: acima do limite, o próximo dia deve ser folga.`
+                                    title: `${cycleCounter}/${maxStreak} no ciclo 5x2: já são ${cycleCounter} dias trabalhados nesta semana Seg–Dom, acima dos 5 da jornada. Folga obrigatória para fechar a jornada.`
                                   };
                                 } else if (cycleCounter === maxStreak) {
                                   sixByOneBadge = {
                                     text: `${cycleCounter}/${maxStreak}`,
                                     className: 'bg-amber-500 text-white shadow-xs ring-1 ring-white dark:ring-zinc-900',
-                                    title: effectiveJornada === '5x2'
-                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2: limite da jornada na semana Seg–Dom (faltam ${cycleMetric?.missingRestsInWeek ?? 0} folga(s) nesta semana).`
-                                      : `${streak}º dia consecutivo de trabalho: LIMITE DO CICLO 6x1! O próximo dia DEVE ser folga!`,
+                                    title: `${cycleCounter}/${maxStreak} no ciclo 5x2: limite da jornada na semana Seg–Dom (faltam ${cycleMetric?.missingRestsInWeek ?? 0} folga(s) nesta semana).`,
                                     isHoverOnly: densityMode === 'clean' && !mandatoryRest
                                   };
                                 } else if (cycleCounter === maxStreak - 1) {
                                   sixByOneBadge = {
                                     text: `${cycleCounter}/${maxStreak}`,
                                     className: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800 shadow-2xs',
-                                    title: effectiveJornada === '5x2'
-                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2. O contador pausa na 1ª folga e continua no próximo dia trabalhado.`
-                                      : `${streak}º dia consecutivo de trabalho (${streak}/${maxStreak}): penúltimo dia antes do descanso semanal.`,
+                                    title: `${cycleCounter}/${maxStreak} no ciclo 5x2. O contador pausa na 1ª folga e continua no próximo dia trabalhado.`,
                                     isHoverOnly: densityMode === 'clean' && !mandatoryRest
                                   };
                                 } else if (cycleCounter >= 1) {
                                   sixByOneBadge = {
                                     text: `${cycleCounter}/${maxStreak}`,
                                     className: 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 shadow-2xs opacity-55 group-hover/row:opacity-100',
-                                    title: effectiveJornada === '5x2'
-                                      ? `${cycleCounter}/${maxStreak} no ciclo 5x2 (semana Seg–Dom com ${cycleMetric?.restsInWeek ?? 0}/${cycleMetric?.requiredRests ?? 2} folgas).`
-                                      : `${streak}º dia consecutivo de trabalho no ciclo ${effectiveJornada}.`,
+                                    title: `${cycleCounter}/${maxStreak} no ciclo 5x2 (semana Seg–Dom com ${cycleMetric?.restsInWeek ?? 0}/${cycleMetric?.requiredRests ?? 2} folgas).`,
                                     isHoverOnly: densityMode === 'clean' && !mandatoryRest
                                   };
                                 }
@@ -3281,7 +3274,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                                           {isWorkingDay && (
                                             <div className="flex items-start justify-between gap-2">
-                                              <span className="text-zinc-400 font-medium">Ciclo {effectiveJornada}:</span>
+                                              <span className="text-zinc-400 font-medium">Ciclo 5x2:</span>
                                               <span className={`font-semibold tabular-nums text-right ${cycleCounter > maxStreak ? 'text-rose-400 font-black' : 'text-zinc-200'}`}>
                                                 {streak > 6 ? `⚠️ ${streak}º dia seguido (Violação CLT)` : `${cycleCounter}/${maxStreak}${mandatoryRest ? ' • ⚠ folga obrigatória' : ''}`}
                                               </span>

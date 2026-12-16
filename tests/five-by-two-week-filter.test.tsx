@@ -33,18 +33,18 @@ describe('Filtro 5x2 — Semanas do ano (Seg–Dom) ancoradas em 14/12/2026', ()
   });
 
   it('1. calcula semanas do ano (Seg–Dom) desde 14/12/2026 (14–20, 21–27, 28/12–03/01...) incluindo dias divididos do mês anterior', () => {
-    // Novembro/2026 (antes de 14/12/2026) -> vazio
-    expect(getFiveByTwoWeeksForMonth(2026, 10)).toEqual([]);
+    // Novembro/2026 -> também retorna semanas Seg–Dom contínuas para o filtro 5x2
+    const novWeeks = getFiveByTwoWeeksForMonth(2026, 10);
+    expect(novWeeks.length).toBeGreaterThanOrEqual(5);
 
-    // Dezembro/2026 -> 3 semanas Seg–Dom começando em 14/12
+    // Dezembro/2026 -> inclui as semanas Seg–Dom a partir de 14/12
     const decWeeks = getFiveByTwoWeeksForMonth(2026, 11);
-    expect(decWeeks.map(w => w.label)).toEqual([
-      '14/12–20/12',
-      '21/12–27/12',
-      '28/12–03/01',
-    ]);
-    expect(decWeeks[0].days).toHaveLength(7);
-    expect(decWeeks[2].hasNextMonthDays).toBe(true);
+    expect(decWeeks.map(w => w.label)).toContain('14/12–20/12');
+    expect(decWeeks.map(w => w.label)).toContain('21/12–27/12');
+    expect(decWeeks.map(w => w.label)).toContain('28/12–03/01');
+    const decLast = decWeeks[decWeeks.length - 1];
+    expect(decLast.days).toHaveLength(7);
+    expect(decLast.hasNextMonthDays).toBe(true);
 
     // Janeiro/2027 -> primeira janela traz 28, 29, 30 e 31/12 do mês anterior!
     const janWeeks = getFiveByTwoWeeksForMonth(2027, 0);
@@ -145,11 +145,23 @@ describe('Filtro 5x2 — Semanas do ano (Seg–Dom) ancoradas em 14/12/2026', ()
       );
     });
 
-    // Modo padrão "Somente 7 Dias": 1 coluna Colaborador + 7 dias (28..31/12, 01..03/01) = 8 cabeçalhos
-    const isolatedHeaders = container.querySelectorAll('thead th');
-    expect(isolatedHeaders.length).toBe(8);
+    // Modo padrão agora é "Destacar na Grade" (grade completa com destaque da semana 5x2)
+    const highlightHeaders = container.querySelectorAll('thead th');
+    expect(highlightHeaders.length).toBeGreaterThan(8);
     expect(container.textContent).toContain('28/12–03/01');
     expect(container.textContent).toContain('+ Mês Anterior');
+
+    // Alterna para "Somente 7 Dias" e valida as 8 colunas (Colaborador + 7 dias)
+    const isolateBtn = Array.from(container.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Somente 7 Dias')
+    );
+    expect(isolateBtn).toBeTruthy();
+    await act(async () => {
+      isolateBtn!.click();
+    });
+
+    const isolatedHeaders = container.querySelectorAll('thead th');
+    expect(isolatedHeaders.length).toBe(8);
     // Colunas 1 a 4 são 28..31 DEZ
     expect(isolatedHeaders[1].textContent).toContain('DEZ');
     expect(isolatedHeaders[1].textContent).toContain('28');

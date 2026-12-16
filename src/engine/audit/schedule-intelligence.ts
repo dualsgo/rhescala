@@ -158,21 +158,17 @@ export function computeCycleMetrics(
   const weeks = new Map<string, WeekInfo>();
   for (const day of days) {
     const key = mondayOf(day.dateStr);
-    const jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
+    // Preserva auditoria histórica de meses concluídos (< 14/12/2026) sem gerar falsos déficits retroativos
+    const jornada: '6x1' | '5x2' = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
     let info = weeks.get(key);
     if (!info) {
       info = { rests: 0, workDays: 0, required: requiredRestsFor(jornada), jornada };
       weeks.set(key, info);
     }
-    // A semana da transição (14/12) é 5x2 mesmo contendo dias 6x1 na
-    // leitura de quem veio do regime anterior? Não: cada semana usa a
-    // jornada do seu domingo (fechamento da semana). Corrigido abaixo.
     if (day.hasData === false) continue;
     if (isJornadaRestShift(day.shift, lfCountsAsRest)) info.rests++;
     else if (isWorkingShift(day.shift)) info.workDays++;
   }
-  // Jornada da semana = jornada do domingo que a fecha (semana da
-  // transição 07–13/12 fecha em 6x1; 14–20/12 fecha em 5x2).
   for (const day of days) {
     const key = mondayOf(day.dateStr);
     const info = weeks.get(key)!;
@@ -195,21 +191,14 @@ export function computeCycleMetrics(
     const day = days[i];
     const weekKey = mondayOf(day.dateStr);
     const week = weeks.get(weekKey)!;
-    const jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
+    const jornada: '6x1' | '5x2' = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
     const cycleLimit = jornada === '5x2' ? 5 : 6;
 
     if (weekKey !== currentWeekKey) {
       if (week.jornada === '5x2') {
-        // Semana 5x2 nova, contador novo: x/5 conta só os dias
-        // trabalhados desta semana Seg–Dom. Não herda a sequência
-        // do 6x1 (marco zero em 14/12/2026) nem o excesso de uma
-        // semana anterior que não completou as folgas — quem sinaliza
-        // a folga faltante é a auditoria semanal, não o contador.
         cycle = 0;
       } else if (currentWeekKey !== null) {
         const prevWeek = weeks.get(currentWeekKey)!;
-        // No 6x1, só zera na virada se a semana anterior completou
-        // a folga da jornada.
         if (prevWeek.jornada === '6x1' && prevWeek.rests >= 1) {
           cycle = 0;
         }

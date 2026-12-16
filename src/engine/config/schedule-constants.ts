@@ -1,4 +1,4 @@
-import { Employee, Holiday, JornadaSettings, ProtectedDayDetail, ScheduleRulesConfig } from '../../../types';
+import { Employee, Holiday, JornadaSettings, ProtectedDayDetail, ScheduleRulesConfig, SeasonalShiftPeriod } from '../../../types';
 
 export const APPRENTICE_WORK_PERIOD = '10h às 16h15'; // Jornada fixa do Jovem Aprendiz (pausa 15 min)
 
@@ -9,16 +9,17 @@ export const APPRENTICE_WORK_PERIOD = '10h às 16h15'; // Jornada fixa do Jovem 
 export const FIVE_BY_TWO_EFFECTIVE_DATE = '2026-12-14';
 
 /**
- * Retorna a jornada efetiva ('6x1' ou '5x2') de um colaborador em uma data YYYY-MM-DD,
- * considerando a data de corte oficial da transição para 5x2.
+ * Retorna a jornada efetiva de um colaborador em uma data YYYY-MM-DD.
+ * Toda a operação vigente e futura (a partir de 14/12/2026) é 100% 5x2;
+ * datas anteriores a 14/12/2026 são preservadas como histórico concluído para não gerar alertas falsos retroativos.
  */
 export function getEffectiveJornadaOnDate(
-  emp: Pick<Employee, 'jornada' | 'isYoungApprentice'> | undefined | null,
-  dateStr: string,
+  emp?: Pick<Employee, 'jornada' | 'isYoungApprentice'> | undefined | null,
+  dateStr?: string,
   effectiveDate: string = FIVE_BY_TWO_EFFECTIVE_DATE
 ): '6x1' | '5x2' {
   if (emp?.isYoungApprentice) return '5x2';
-  if (dateStr < effectiveDate) return '6x1';
+  if (dateStr && dateStr < effectiveDate) return '6x1';
   return '5x2';
 }
 
@@ -131,6 +132,61 @@ export function getWeekdayShiftOptionsForDate(dateStr?: string): string[] {
     return [WEEKDAY_SHIFT_8H24.ABERTURA, WEEKDAY_SHIFT_8H24.FECHAMENTO];
   }
   return [WEEKDAY_SHIFT_7H20.ABERTURA, WEEKDAY_SHIFT_7H20.INTERMEDIARIO, WEEKDAY_SHIFT_7H20.FECHAMENTO];
+}
+
+/**
+ * Localiza um período de turno sazonal configurado que inclua `dateStr` (YYYY-MM-DD).
+ * Aceita períodos com datas completas (YYYY-MM-DD) ou recorrentes (MM-DD).
+ */
+export function findSeasonalPeriodForDate(
+  dateStr: string,
+  settings?: JornadaSettings
+): SeasonalShiftPeriod | null {
+  const periods = settings?.seasonalPeriods;
+  if (!dateStr || !Array.isArray(periods) || periods.length === 0) return null;
+  const mmdd = dateStr.slice(5, 10);
+
+  for (const period of periods) {
+    if (!period.startDate) continue;
+    const start = period.startDate.trim();
+    const end = (period.endDate || period.startDate).trim();
+
+    if (start.length === 5 && end.length === 5) {
+      if (start <= end ? (mmdd >= start && mmdd <= end) : (mmdd >= start || mmdd <= end)) {
+        return period;
+      }
+    } else if (dateStr >= start && dateStr <= end) {
+      return period;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve o horário efetivo de um colaborador considerando períodos sazonais cadastrados
+ * (mantendo Jovem Aprendiz em sua jornada legal fixa).
+ */
+export function resolveSeasonalHourForShift(
+  dateStr: string,
+  shiftName: string,
+  fallbackHour: string,
+  settings?: JornadaSettings,
+  isApprentice?: boolean
+): { hour: string; seasonalPeriod: SeasonalShiftPeriod | null } {
+  if (isApprentice) return { hour: fallbackHour, seasonalPeriod: null };
+  const period = findSeasonalPeriodForDate(dateStr, settings);
+  if (!period) return { hour: fallbackHour, seasonalPeriod: null };
+
+  if (shiftName === 'Fechamento' && period.fechamentoHour?.trim()) {
+    return { hour: period.fechamentoHour.trim(), seasonalPeriod: period };
+  }
+  if (shiftName === 'Intermediário' && period.intermediarioHour?.trim()) {
+    return { hour: period.intermediarioHour.trim(), seasonalPeriod: period };
+  }
+  if (period.aberturaHour?.trim()) {
+    return { hour: period.aberturaHour.trim(), seasonalPeriod: period };
+  }
+  return { hour: fallbackHour, seasonalPeriod: period };
 }
 
 export const SHIFT_HOURS = {

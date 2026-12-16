@@ -1,11 +1,39 @@
 import { useState, useEffect, useRef } from 'react';
 import { SyncState, SyncStatus, SyncHistoryItem } from '../types';
 import { apiStore } from '../src/gas-api';
+import { formatDateTimeBr } from '../src/services/saveChangeTracker';
+import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
 
+const LAST_SYNC_STORAGE_KEY = 'rhescala_last_sync_at';
+
+function readPersistedLastSync(): string | undefined {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    try {
+        return window.localStorage.getItem(LAST_SYNC_STORAGE_KEY) || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function persistLastSync(val: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+        window.localStorage.setItem(LAST_SYNC_STORAGE_KEY, val);
+    } catch {
+        // ignora erro de cota
+    }
+}
+
+// Registro opcional de guarda para impedir sobrescrita silenciosa de colaboradores vindos da nuvem
+let cloudEmployeesGuardEnabled = false;
+export function setCloudEmployeesGuardEnabled(enabled: boolean): void {
+    cloudEmployeesGuardEnabled = enabled;
+}
 
 // Global state for sync status tracking
 const GLOBAL_SYNC_STATUS: SyncStatus = {
     state: 'idle',
+    lastSync: readPersistedLastSync(),
     history: []
 };
 
@@ -40,11 +68,13 @@ export function updateGlobalSync(state: SyncState, key: string, message?: string
     GLOBAL_SYNC_STATUS.state = state;
     GLOBAL_SYNC_STATUS.isSilent = isSilent;
     if (state === 'synced') {
-        GLOBAL_SYNC_STATUS.lastSync = new Date().toLocaleTimeString('pt-BR');
+        const formatted = formatDateTimeBr(new Date());
+        GLOBAL_SYNC_STATUS.lastSync = formatted;
+        persistLastSync(formatted);
     }
 
     const newItem: SyncHistoryItem = {
-        timestamp: new Date().toLocaleTimeString('pt-BR'),
+        timestamp: formatDateTimeBr(new Date()),
         state,
         key,
         message,
@@ -166,7 +196,42 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                                 key,
                                 resolve: (useCloud: boolean) => {
                                     if (useCloud) {
+                                        // Mecanismo de prevenção: nunca sobrescreve silenciosamente a escala de colaboradores
+                    // quando há divergência real entre o que está aberto localmente e a planilha remota.
+                    if (
+                        key === STORAGE_KEYS.employees &&
+                        cloudEmployeesGuardEnabled &&
+                        !force &&
+                        dataStr !== localStr &&
+                        Array.isArray(storedValueRef.current) &&
+                        storedValueRef.current.length > 0
+                    ) {
+                        window.dispatchEvent(new CustomEvent('sync-employees-guard', {
+                            detail: {
+                                localData: storedValueRef.current,
+                                cloudData,
+                                resolve: (useCloud: boolean) => {
+                                    if (useCloud) {
                                         setStoredValue(cloudData);
+                                        lastCloudValue.current = dataStr;
+                                        isDirty.current = false;
+                                        markKeyDirty(key, false);
+                                        safeWriteLocalStorage(key, dataStr);
+                                        safeBroadcast(key, cloudData);
+                                        updateGlobalSync('synced', key, 'Planilha Aplicada', false);
+                                    } else {
+                                        lastCloudValue.current = dataStr;
+                                        isDirty.current = true;
+                                        markKeyDirty(key, true);
+                                        updateGlobalSync('synced', key, 'Escala Local Mantida', true);
+                                    }
+                                }
+                            }
+                        }));
+                        return;
+                    }
+
+                    setStoredValue(cloudData);
                                         lastCloudValue.current = dataStr;
                                         isDirty.current = false;
                                         markKeyDirty(key, false);
@@ -179,6 +244,41 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                                         isDirty.current = true;
                                         markKeyDirty(key, true);
                                         updateGlobalSync('error', key, 'Alterações Locais Preservadas', false);
+                                    }
+                                }
+                            }
+                        }));
+                        return;
+                    }
+
+                    // Mecanismo de prevenção: nunca sobrescreve silenciosamente a escala de colaboradores
+                    // quando há divergência real entre o que está aberto localmente e a planilha remota.
+                    if (
+                        key === STORAGE_KEYS.employees &&
+                        cloudEmployeesGuardEnabled &&
+                        !force &&
+                        dataStr !== localStr &&
+                        Array.isArray(storedValueRef.current) &&
+                        storedValueRef.current.length > 0
+                    ) {
+                        window.dispatchEvent(new CustomEvent('sync-employees-guard', {
+                            detail: {
+                                localData: storedValueRef.current,
+                                cloudData,
+                                resolve: (useCloud: boolean) => {
+                                    if (useCloud) {
+                                        setStoredValue(cloudData);
+                                        lastCloudValue.current = dataStr;
+                                        isDirty.current = false;
+                                        markKeyDirty(key, false);
+                                        safeWriteLocalStorage(key, dataStr);
+                                        safeBroadcast(key, cloudData);
+                                        updateGlobalSync('synced', key, 'Planilha Aplicada', false);
+                                    } else {
+                                        lastCloudValue.current = dataStr;
+                                        isDirty.current = true;
+                                        markKeyDirty(key, true);
+                                        updateGlobalSync('synced', key, 'Escala Local Mantida', true);
                                     }
                                 }
                             }
@@ -268,6 +368,11 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                     retryCount.current = 0;
                     updateGlobalSync('synced', key, 'Salvo na Planilha', true);
                     safeBroadcast(key, parsedPayload);
+                    if (key === STORAGE_KEYS.employees) {
+                        window.dispatchEvent(new CustomEvent('sync-employees-saved', {
+                            detail: { employees: parsedPayload, source: 'auto_sync' }
+                        }));
+                    }
                 } catch (err) {
                     console.error('Sync failure:', err);
 

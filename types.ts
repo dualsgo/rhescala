@@ -355,6 +355,16 @@ export interface AllocationReport {
   peakRestSummary?: PeakRestSummary;
 }
 
+export interface SeasonalShiftPeriod {
+  id: string;
+  name: string;
+  startDate: string; // "YYYY-MM-DD" ou "MM-DD"
+  endDate: string;   // "YYYY-MM-DD" ou "MM-DD" (igual a startDate para data única, ex. 31/12)
+  aberturaHour: string;
+  fechamentoHour: string;
+  intermediarioHour?: string;
+}
+
 export interface JornadaSettings {
   minSundayWorkers: number;
   shiftHours: {
@@ -373,6 +383,7 @@ export interface JornadaSettings {
     apprentice: string;
   };
   rulesConfig?: ScheduleRulesConfig;
+  seasonalPeriods?: SeasonalShiftPeriod[];
 }
 
 export interface OfficialScheduleSnapshot {

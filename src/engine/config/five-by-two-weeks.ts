@@ -92,11 +92,6 @@ export function getFiveByTwoWeeksForMonth(
   const monthEnd = new Date(year, month, daysInMonth, 12, 0, 0, 0);
   const viewedMonthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
 
-  // Se o mês inteiro termina antes do início do 5x2 (14/12/2026), não há janelas 5x2 vigentes
-  if (diffDaysNoon(monthEnd, anchor) < 0) {
-    return [];
-  }
-
   // Cache de feriados por ano (cobre viradas de Dez -> Jan)
   const holidayCache = new Map<number, Set<string>>();
   const holidayNameMap = new Map<string, string>();
@@ -113,9 +108,9 @@ export function getFiveByTwoWeeksForMonth(
     return set;
   };
 
-  // Encontra o primeiro ciclo k >= 0 cujo término (anchor + 7k + 6) alcança monthStart
+  // Encontra o primeiro ciclo cujo término (anchor + 7k + 6) alcança monthStart
   const daysFromAnchorToMonthStart = diffDaysNoon(monthStart, anchor);
-  const firstCycle = Math.max(0, Math.floor(daysFromAnchorToMonthStart / 7));
+  const firstCycle = Math.floor(daysFromAnchorToMonthStart / 7);
 
   const windows: FiveByTwoWeekWindow[] = [];
   for (let cycle = firstCycle; ; cycle++) {

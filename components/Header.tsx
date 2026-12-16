@@ -64,6 +64,8 @@ interface HeaderProps {
   onClearFilters?: () => void;
   densityMode?: 'clean' | 'audit';
   onToggleDensityMode?: () => void;
+  pendingSaveChangesCount?: number;
+  onOpenSaveHistory?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -126,6 +128,8 @@ export const Header: React.FC<HeaderProps> = ({
   onClearFilters,
   densityMode = 'clean',
   onToggleDensityMode,
+  pendingSaveChangesCount = 0,
+  onOpenSaveHistory,
 }) => {
   const [showConfigMenu, setShowConfigMenu] = useState(false); // Mantido por compatibilidade interna (Rotinas)
   const [showRoutinesMenu, setShowRoutinesMenu] = useState(false);
@@ -501,17 +505,35 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Indicador Discreto de Status de Sincronização na Nuvem */}
-          <div 
-            className="hidden sm:flex items-center px-2 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/50 dark:border-zinc-700/50 shrink-0"
-            title={`Sincronização Nuvem: ${syncStatus.state}`}
+          {/* Indicador de Status de Sincronização + Data/Hora da Última Atualização */}
+          <button
+            type="button"
+            onClick={!isReadOnly && onOpenSaveHistory ? onOpenSaveHistory : undefined}
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 shrink-0 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 transition-colors ${
+              !isReadOnly && onOpenSaveHistory ? 'hover:bg-zinc-200/80 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'
+            }`}
+            title={
+              syncStatus.lastSync
+                ? `Última atualização: ${syncStatus.lastSync} (${syncStatus.state})${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico de mudanças' : ''}`
+                : `Sincronização Nuvem: ${syncStatus.state}`
+            }
           >
-            <div className={`w-2 h-2 rounded-full ${
+            <div className={`w-2 h-2 rounded-full shrink-0 ${
               syncStatus.state === 'idle' || syncStatus.state === 'synced' ? 'bg-emerald-500' :
               syncStatus.state === 'syncing' ? 'bg-amber-500 animate-pulse' :
               syncStatus.state === 'error' ? 'bg-rose-500' : 'bg-zinc-400'
             }`} />
-          </div>
+            {syncStatus.lastSync && (
+              <span className="hidden xl:inline tabular-nums whitespace-nowrap">
+                {syncStatus.lastSync}
+              </span>
+            )}
+            {!isReadOnly && pendingSaveChangesCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black tabular-nums">
+                {pendingSaveChangesCount}
+              </span>
+            )}
+          </button>
 
           {/* Status Oficial vs Rascunho (Regra do Pico-Fim + Ação Secundária) */}
           <button
@@ -797,13 +819,21 @@ export const Header: React.FC<HeaderProps> = ({
         {/* ============================================================== */}
         {isReadOnly ? (
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Indicador de Nuvem / Sync */}
-            <div className="flex items-center px-2 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/50 dark:border-zinc-700/50">
-              <div className={`w-2 h-2 rounded-full ${
+            {/* Indicador de Nuvem / Sync + Última Atualização */}
+            <div
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/50 dark:border-zinc-700/50 text-[11px] font-bold text-zinc-600 dark:text-zinc-300"
+              title={syncStatus.lastSync ? `Última atualização: ${syncStatus.lastSync}` : `Sincronização Nuvem: ${syncStatus.state}`}
+            >
+              <div className={`w-2 h-2 rounded-full shrink-0 ${
                 syncStatus.state === 'idle' || syncStatus.state === 'synced' ? 'bg-emerald-500' :
                 syncStatus.state === 'syncing' ? 'bg-amber-500 animate-pulse' :
                 syncStatus.state === 'error' ? 'bg-rose-500' : 'bg-zinc-400'
-              }`} title={`Sincronização Nuvem: ${syncStatus.state}`} />
+              }`} />
+              {syncStatus.lastSync && (
+                <span className="hidden md:inline tabular-nums whitespace-nowrap">
+                  {syncStatus.lastSync}
+                </span>
+              )}
             </div>
 
             {/* Menu de Filtros (Colaborador) */}
@@ -963,7 +993,7 @@ export const Header: React.FC<HeaderProps> = ({
                     ? 'bg-zinc-800 text-white'
                     : 'bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 border border-zinc-200/80 dark:border-zinc-700/80'
                 }`}
-                title="Preparar Escala: Gerar Mês, Sortear Domingos, Folgas 6x1, Presets e Oficializar"
+                title="Preparar Escala: Gerar Mês, Sortear Domingos, Folgas 5x2, Presets e Oficializar"
               >
                 <Icon name="auto_fix_high" className="text-sm shrink-0" />
                 <span className="hidden 2xl:inline">Preparar Escala</span>
@@ -1042,7 +1072,7 @@ export const Header: React.FC<HeaderProps> = ({
                         <Icon name="event_available" className="text-sm" />
                       </div>
                       <div className="flex flex-col">
-                        <span className="font-black uppercase text-[11px]">Aplicar Folgas 6x1</span>
+                        <span className="font-black uppercase text-[11px]">Aplicar Folgas 5x2</span>
                         <span className="text-[10px] text-zinc-400">Distribuição com preferências de equipe</span>
                       </div>
                     </button>
@@ -1495,7 +1525,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80 text-zinc-700 dark:text-zinc-200 flex items-center gap-2 text-xs font-bold text-left"
                     >
                       <Icon name="event_available" className="text-sm text-emerald-500 shrink-0" />
-                      <span className="truncate">Folgas 6x1</span>
+                      <span className="truncate">Folgas 5x2</span>
                     </button>
 
                     {onOpenProtectedDaysModal && (

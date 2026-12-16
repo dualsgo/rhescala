@@ -891,7 +891,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                               className="px-1 py-0.2 rounded text-[10px] font-black bg-rose-500 text-white shrink-0 animate-pulse"
                               title={`Alerta CLT: ${s.cltAlertReasons.join('; ')}`}
                             >
-                              {s.maxStreak > 6 ? '7º' : 'CLT'}
+                              {s.maxStreak > 5 ? '6º+' : 'CLT'}
                             </span>
                           )}
                         </div>

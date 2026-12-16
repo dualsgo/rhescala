@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { JornadaSettings, ScheduleRulesConfig } from '../types';
+import { JornadaSettings, ScheduleRulesConfig, SeasonalShiftPeriod } from '../types';
 import { DEFAULT_SCHEDULE_RULES } from '../src/engine/config/schedule-constants';
 import { resolveRulesConfig } from '../src/engine/config/guidelines';
 import { Icon } from './Icon';
@@ -31,6 +31,41 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
         ...resolveRulesConfig(prev),
         ...patch,
       },
+    }));
+  };
+
+  const seasonalPeriods = localSettings.seasonalPeriods || [];
+
+  const addSeasonalPeriod = () => {
+    const year = new Date().getFullYear();
+    const newPeriod: SeasonalShiftPeriod = {
+      id: `seasonal-${Date.now()}`,
+      name: 'Horário Especial',
+      startDate: `${year}-12-18`,
+      endDate: `${year}-12-24`,
+      aberturaHour: '09h às 18h24',
+      fechamentoHour: '13h36 às 23h',
+      intermediarioHour: '',
+    };
+    setLocalSettings(prev => ({
+      ...prev,
+      seasonalPeriods: [...(prev.seasonalPeriods || []), newPeriod],
+    }));
+  };
+
+  const updateSeasonalPeriod = (id: string, patch: Partial<SeasonalShiftPeriod>) => {
+    setLocalSettings(prev => ({
+      ...prev,
+      seasonalPeriods: (prev.seasonalPeriods || []).map(p =>
+        p.id === id ? { ...p, ...patch } : p
+      ),
+    }));
+  };
+
+  const removeSeasonalPeriod = (id: string) => {
+    setLocalSettings(prev => ({
+      ...prev,
+      seasonalPeriods: (prev.seasonalPeriods || []).filter(p => p.id !== id),
     }));
   };
 
@@ -425,7 +460,7 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
               <label className="flex items-center justify-between gap-3 cursor-pointer pt-3 border-t border-slate-200/70 dark:border-slate-700/70">
                 <div>
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
-                    Loja Fechada (LF) conta como folga na janela 5x2/6x1?
+                    Loja Fechada (LF) conta como folga na janela 5x2?
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Padrão: NÃO (25/12 e outros LF não substituem folga semanal, apenas zeram o streak).
@@ -509,6 +544,128 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
                 </div>
               </div>
             </div>
+          </section>
+
+          {/* Turnos Sazonais (Escala WhatsApp) */}
+          <section>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 bg-amber-100 dark:bg-amber-900/30 text-amber-600 rounded-lg flex items-center justify-center">
+                  <Icon name="calendar_month" className="text-lg" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">Turnos Sazonais (Escala WhatsApp)</h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Cadastre datas ou intervalos com horário especial (ex.: 18/12 a 24/12, 31/12). O modulador diário e o texto do WhatsApp aplicam automaticamente.
+                  </p>
+                </div>
+              </div>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={addSeasonalPeriod}
+                  className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all shrink-0"
+                >
+                  <Icon name="add" className="text-sm" />
+                  <span>Adicionar Período</span>
+                </button>
+              )}
+            </div>
+
+            {seasonalPeriods.length === 0 ? (
+              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-6 border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                Nenhum turno sazonal cadastrado. Clique em <strong>Adicionar Período</strong> para configurar horários especiais (ex.: Natal ou Véspera de Ano Novo).
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {seasonalPeriods.map((period) => (
+                  <div
+                    key={period.id}
+                    className="bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-5 border border-slate-200/80 dark:border-slate-700/80 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        disabled={isReadOnly}
+                        value={period.name}
+                        onChange={(e) => updateSeasonalPeriod(period.id, { name: e.target.value })}
+                        placeholder="Nome do período (ex.: Natal)"
+                        className="flex-1 min-w-[180px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-black text-slate-800 dark:text-slate-100"
+                      />
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => removeSeasonalPeriod(period.id)}
+                          className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                          title="Remover período sazonal"
+                        >
+                          <Icon name="delete" className="text-base" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Data Início</label>
+                        <input
+                          type="date"
+                          disabled={isReadOnly}
+                          value={period.startDate}
+                          onChange={(e) => updateSeasonalPeriod(period.id, {
+                            startDate: e.target.value,
+                            endDate: period.endDate < e.target.value ? e.target.value : period.endDate,
+                          })}
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Data Fim</label>
+                        <input
+                          type="date"
+                          disabled={isReadOnly}
+                          value={period.endDate}
+                          onChange={(e) => updateSeasonalPeriod(period.id, { endDate: e.target.value })}
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Abertura</label>
+                        <input
+                          type="text"
+                          disabled={isReadOnly}
+                          value={period.aberturaHour}
+                          onChange={(e) => updateSeasonalPeriod(period.id, { aberturaHour: e.target.value })}
+                          placeholder="ex.: 09h às 18h24"
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Fechamento</label>
+                        <input
+                          type="text"
+                          disabled={isReadOnly}
+                          value={period.fechamentoHour}
+                          onChange={(e) => updateSeasonalPeriod(period.id, { fechamentoHour: e.target.value })}
+                          placeholder="ex.: 13h36 às 23h"
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Intermediário (opc.)</label>
+                        <input
+                          type="text"
+                          disabled={isReadOnly}
+                          value={period.intermediarioHour || ''}
+                          onChange={(e) => updateSeasonalPeriod(period.id, { intermediarioHour: e.target.value })}
+                          placeholder="Opcional"
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
         </div>

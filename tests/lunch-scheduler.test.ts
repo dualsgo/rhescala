@@ -126,17 +126,17 @@ describe('FASE 7.8.1 — Redesenho do Motor de Alocação de Almoços (lunch-sch
 
   // G. Abertura
   describe('Cenário G: Abertura em dia de semana', () => {
-    it('distribui colaboradores a partir das 13h00 com serialização em equipe pequena até 15h00', () => {
+    it('distribui colaboradores dentro da janela proporcional 13h–17h com serialização em equipe pequena', () => {
       const team = [
-        createTestEmployee({ id: 'ab1', workPeriod: '10h às 18h20' }),
-        createTestEmployee({ id: 'ab2', workPeriod: '10h às 18h20' }),
-        createTestEmployee({ id: 'ab3', workPeriod: '10h às 18h20' }),
+        createTestEmployee({ id: 'ab1', workPeriod: '10h às 19h24' }),
+        createTestEmployee({ id: 'ab2', workPeriod: '10h às 19h24' }),
+        createTestEmployee({ id: 'ab3', workPeriod: '10h às 19h24' }),
       ];
 
       const details = calculateDetailedLunches(team, false, false, undefined, DEFAULT_JORNADA_SETTINGS);
       details.forEach(d => {
-        expect(d.startMinutes).toBeGreaterThanOrEqual(13 * 60); // >= 13h00
-        expect(d.startMinutes).toBeLessThanOrEqual(15 * 60); // <= 15h00 para serialização completa sem sobreposição
+        expect(d.startMinutes).toBeGreaterThanOrEqual(13 * 60);
+        expect(d.startMinutes).toBeLessThanOrEqual(17 * 60);
       });
       const { maxConcurrent } = getMaxConcurrentLunches(details);
       expect(maxConcurrent).toBe(1);
@@ -145,17 +145,17 @@ describe('FASE 7.8.1 — Redesenho do Motor de Alocação de Almoços (lunch-sch
 
   // H. Fechamento
   describe('Cenário H: Fechamento em dia de semana', () => {
-    it('distribui colaboradores dentro da janela 15h00–17h00', () => {
+    it('distribui colaboradores dentro da janela proporcional 13h–17h respeitando início da jornada', () => {
       const team = [
-        createTestEmployee({ id: 'fe1', workPeriod: '13h40 às 22h' }),
-        createTestEmployee({ id: 'fe2', workPeriod: '13h40 às 22h' }),
-        createTestEmployee({ id: 'fe3', workPeriod: '13h40 às 22h' }),
+        createTestEmployee({ id: 'fe1', workPeriod: '12h36 às 22h' }),
+        createTestEmployee({ id: 'fe2', workPeriod: '12h36 às 22h' }),
+        createTestEmployee({ id: 'fe3', workPeriod: '12h36 às 22h' }),
       ];
 
       const details = calculateDetailedLunches(team, false, false, undefined, DEFAULT_JORNADA_SETTINGS);
       details.forEach(d => {
-        expect(d.startMinutes).toBeGreaterThanOrEqual(15 * 60); // >= 15h00
-        expect(d.startMinutes).toBeLessThanOrEqual(17 * 60); // <= 17h00
+        expect(d.startMinutes).toBeGreaterThanOrEqual(14 * 60);
+        expect(d.startMinutes).toBeLessThanOrEqual(17 * 60);
       });
     });
   });
@@ -199,8 +199,8 @@ describe('FASE 7.8.1 — Redesenho do Motor de Alocação de Almoços (lunch-sch
   });
 
   // K. Feriado
-  describe('Cenário K: Feriado (Pausa de 15 min)', () => {
-    it('gera pausas de 15 min dentro da jornada real e NUNCA antes da entrada do colaborador', () => {
+  describe('Cenário K: Feriado (sem escala de almoço)', () => {
+    it('em feriados não agenda horário de almoço (equipe organiza pausa de 15 min 1 por vez)', () => {
       const team = [
         createTestEmployee({ id: 'h1', workPeriod: '12h às 18h' }),
         createTestEmployee({ id: 'h2', workPeriod: '14h às 20h' }),
@@ -210,19 +210,8 @@ describe('FASE 7.8.1 — Redesenho do Motor de Alocação de Almoços (lunch-sch
       const details = calculateDetailedLunches(team, true, false, undefined, DEFAULT_JORNADA_SETTINGS);
       details.forEach(d => {
         expect(d.durationMinutes).toBe(15);
-        expect(d.timeStr).toContain('15 min');
-        // NUNCA antes da entrada do colaborador
-        expect(d.startMinutes).toBeGreaterThanOrEqual(d.startMinutes >= 12 * 60 ? 12 * 60 : 0);
-        expect(d.endMinutes).toBeLessThanOrEqual(21 * 60);
+        expect(d.timeStr).toBe('');
       });
-
-      // Quem entra às 14h (840 min) NUNCA pode ter intervalo antes de sua entrada
-      const h2 = details.find(d => d.member.id === 'h2')!;
-      expect(h2.startMinutes).toBeGreaterThanOrEqual(14 * 60);
-
-      // Quem entra às 15h (900 min) NUNCA pode ter intervalo antes de sua entrada (ex: 14h30)
-      const h3 = details.find(d => d.member.id === 'h3')!;
-      expect(h3.startMinutes).toBeGreaterThanOrEqual(15 * 60);
     });
   });
 
@@ -406,23 +395,19 @@ describe('FASE 7.8.1 — Redesenho do Motor de Alocação de Almoços (lunch-sch
       const d14 = details.find(d => d.member.id === 'f14')!;
       const d15 = details.find(d => d.member.id === 'f15')!;
 
-      expect(d12.startMinutes).toBeGreaterThanOrEqual(12 * 60);
-      expect(d14.startMinutes).toBeGreaterThanOrEqual(14 * 60);
-      expect(d15.startMinutes).toBeGreaterThanOrEqual(15 * 60);
+      expect(d12.timeStr).toBe('');
+      expect(d14.timeStr).toBe('');
+      expect(d15.timeStr).toBe('');
     });
 
-    // 5. Nenhum intervalo imediatamente após a entrada quando houver alternativa válida
-    it('garante que entrada às 12h com intervalo de 15 min não seja agendada para 12h15', () => {
+    // 5. Feriado não agenda pausa fixa (equipe organiza 15 min 1 por vez)
+    it('em feriado retorna timeStr vazio sem agendar 12h15', () => {
       const team = [
         createTestEmployee({ id: 'emp12', workPeriod: '12h às 18h' }),
       ];
 
       const details = calculateDetailedLunches(team, true, false, undefined, DEFAULT_JORNADA_SETTINGS);
-      // Não deve ser 12h15
-      expect(details[0].timeStr).not.toBe('12h15 (15 min)');
-      expect(details[0].timeStr).not.toBe('12h15');
-      // Deve estar dentro da janela operacional do turno (>= 13h30)
-      expect(details[0].startMinutes).toBeGreaterThanOrEqual(13 * 60 + 30);
+      expect(details[0].timeStr).toBe('');
     });
 
     // 6. Equipe com somente 1 Caixa

@@ -343,7 +343,6 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
                 className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-2.5 font-bold text-xs text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
               >
                 <option value="5x2">5x2 (Padrão)</option>
-                <option value="6x1">6x1</option>
               </select>
             </div>
           </div>
@@ -895,7 +894,6 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                     className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-orange-500"
                   >
                     <option value="5x2">5x2 (Padrão • Máx. 5 dias seguidos)</option>
-                    <option value="6x1">6x1 (Máx. 6 dias seguidos)</option>
                   </select>
                 </div>
 

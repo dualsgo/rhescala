@@ -156,11 +156,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
     return `Mês Oficial: ${monthName} de ${currentMY.year}`;
   }, [publishConfig?.periodType, periodStartDay, periodEndDay, monthName, currentMY.year, isPartialPeriod]);
 
-  const scheduleRegimeTitle = useMemo(() => {
-    if (mStartStr >= FIVE_BY_TWO_EFFECTIVE_DATE) return 'ESCALA DE REVEZAMENTO 5 POR 2';
-    if (mEndStr < FIVE_BY_TWO_EFFECTIVE_DATE) return 'ESCALA DE REVEZAMENTO 6 POR 1';
-    return 'ESCALA DE REVEZAMENTO (TRANSIÇÃO 6x1 / 5x2)';
-  }, [mStartStr, mEndStr]);
+  const scheduleRegimeTitle = 'ESCALA DE REVEZAMENTO 5 POR 2';
 
   // Férias no período divulgado
   const onVacation = activeEmployees.filter(e => {

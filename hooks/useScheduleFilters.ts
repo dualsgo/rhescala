@@ -22,7 +22,7 @@ export interface ScheduleFiltersState {
  * Não acessa storage nem regras do motor, focando exclusivamente no estado de UI de filtros.
  */
 export function useScheduleFilters(): ScheduleFiltersState {
-  const [filter, setFilter] = useState<DayTypeFilter>('all');
+  const [filter, setFilter] = useState<DayTypeFilter>('week');
   const [contractFilter, setContractFilter] = useState<ContractTypeFilter>('all');
   const [onlyWorkingToday, setOnlyWorkingTodayState] = useState(false);
   const [selectedGroup, setSelectedGroupState] = useState<string | null>(null);
@@ -55,13 +55,13 @@ export function useScheduleFilters(): ScheduleFiltersState {
   }, []);
 
   const clearFilters = useCallback(() => {
-    setFilter('all');
+    setFilter('week');
     setContractFilter('all');
     setOnlyWorkingTodayState(false);
     setSelectedGroupState(null);
   }, []);
 
-  const hasActiveFilters = filter !== 'all' || contractFilter !== 'all' || onlyWorkingToday || selectedGroup !== null;
+  const hasActiveFilters = filter !== 'week' || contractFilter !== 'all' || onlyWorkingToday || selectedGroup !== null;
 
   return {
     filter,

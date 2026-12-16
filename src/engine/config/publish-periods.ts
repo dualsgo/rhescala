@@ -76,12 +76,7 @@ export function resolveTeamPublishRange(
   const endDateStr = `${year}-${mStr}-${String(endDay).padStart(2, '0')}`;
   const isPartialMonth = startDay > 1 || endDay < daysInMonth;
 
-  let regimeHeaderTitle = 'ESCALA DE REVEZAMENTO 6 POR 1';
-  if (startDateStr >= FIVE_BY_TWO_EFFECTIVE_DATE) {
-    regimeHeaderTitle = 'ESCALA DE REVEZAMENTO 5 POR 2';
-  } else if (endDateStr >= FIVE_BY_TWO_EFFECTIVE_DATE) {
-    regimeHeaderTitle = 'ESCALA DE REVEZAMENTO (6x1 ATÉ 13/12 • 5x2 A PARTIR DE 14/12)';
-  }
+  const regimeHeaderTitle = 'ESCALA DE REVEZAMENTO 5 POR 2';
 
   return {
     startDay,

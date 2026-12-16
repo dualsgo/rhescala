@@ -158,7 +158,7 @@ export const DaySummaryCard: React.FC<DaySummaryCardProps> = ({
   const lInter1 = getLunchList(names.interm1);
   const lInter2 = getLunchList(names.interm2);
 
-  const hasLunchData = counts.abertura > 0 || counts.intermediario > 0 || counts.fechamento > 0 || counts.interm1 > 0 || counts.interm2 > 0;
+  const hasLunchData = !isHoliday && (counts.abertura > 0 || counts.intermediario > 0 || counts.fechamento > 0 || counts.interm1 > 0 || counts.interm2 > 0);
 
   // New variables for the updated JSX
   const date = new Date(currentMY.year, currentMY.month, selectedDayIdx + 1);

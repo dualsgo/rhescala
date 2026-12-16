@@ -150,9 +150,9 @@ describe('Migração para padrão 5x2 (10h–19h24 / 12h36–22h Seg–Sáb, 11h
     expect(captureBox.querySelector('.mandatory-rest-cell')).toBeNull();
     expect(captureBox.querySelector('.week-impossible-cell')).toBeNull();
 
-    // Mas a barra lateral exclusiva do gestor (fora do #individual-calendar-capture) continua sinalizando alerta (7º ou CLT)
+    // Mas a barra lateral exclusiva do gestor (fora do #individual-calendar-capture) continua sinalizando alerta (6º+, 7º ou CLT)
     const managerAside = container.querySelector('aside');
-    expect(managerAside?.textContent).toMatch(/7º|CLT/);
+    expect(managerAside?.textContent).toMatch(/6º\+|7º|CLT/);
     expect(captureBox.textContent).not.toContain('7º');
 
     // Também verifica nos modos Semana (PNG) e Mensal 5x2 (Seg–Dom)

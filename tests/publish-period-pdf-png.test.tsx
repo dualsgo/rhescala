@@ -121,7 +121,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     });
 
     expect(container.textContent).toContain('1ª QUINZENA (01 A 15 DE DEZEMBRO DE 2026)');
-    expect(container.textContent).toContain('ESCALA DE REVEZAMENTO (TRANSIÇÃO 6x1 / 5x2)');
+    expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 5 POR 2');
 
     act(() => {
       root.render(
@@ -134,7 +134,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
         />
       );
     });
-    expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 6 POR 1');
+    expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 5 POR 2');
 
     act(() => {
       root.render(
@@ -206,8 +206,9 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(captureBox.textContent).toContain('2ª Quinzena (16 a 31 de Dezembro de 2026)');
     expect(captureBox.textContent).toContain('11 dias');
 
-    // 3) Seleciona Semana (PNG): ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
+    // 3) Seleciona Semana (PNG) e seleciona o ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
     clickButtonContainingText(container, /Semana \(PNG\)/i);
+    clickButtonContainingText(container, '14/12–20/12');
     expect(captureBox.textContent).toContain('Ciclo Semanal 5x2 • Segunda a Domingo (14/12–20/12)');
     expect(captureBox.textContent).toContain('5 Trab. • 2 Folgas');
     expect(captureBox.textContent).toContain('14/12');

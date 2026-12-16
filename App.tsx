@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
 import { useDialog } from './contexts/DialogContext';
-import { useLocalStorage, useLocalPreference, useSyncStatus, hasPendingCloudSync } from './hooks/useLocalStorage';
+import { useLocalStorage, useLocalPreference, useSyncStatus, hasPendingCloudSync, setCloudEmployeesGuardEnabled } from './hooks/useLocalStorage';
 import { useScheduleFilters } from './hooks/useScheduleFilters';
 import { 
   applyMonthUpdate, 
@@ -37,6 +37,16 @@ import { ProtectedDaysModal } from './components/ProtectedDaysModal';
 import { CreateMonthModal } from './components/CreateMonthModal';
 import { DailyScheduleModulatorModal } from './components/DailyScheduleModulatorModal';
 import { RefreshMonthModal } from './components/RefreshMonthModal';
+import { SaveChangesModal, SaveChangesModalMode } from './components/SaveChangesModal';
+import {
+  SaveChangeItem,
+  SaveHistoryEntry,
+  appendSaveHistory,
+  computeEmployeeSaveDiffs,
+  loadLastSavedEmployeesSnapshot,
+  loadSaveHistory,
+  persistLastSavedEmployeesSnapshot,
+} from './src/services/saveChangeTracker';
 import { PrintPeriodModal } from './components/PrintPeriodModal';
 import { analyzeMonthRefresh, applyMonthRefresh } from './src/engine/orchestration/refresh-month';
 import { applyMonthUpdateWithReport, generateCleanMonthScheduleWithReport } from './src/engine/orchestration/month-generator';
@@ -328,11 +338,42 @@ const App: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [isJustSaved, setIsJustSaved] = useState(false);
 
-  const handleManualSave = useCallback(async () => {
+  // Rastreamento de mudanças entre saves e guarda contra sobrescritas silenciosas
+  const lastSavedEmployeesRef = useRef<Employee[]>(
+    loadLastSavedEmployeesSnapshot() || employees
+  );
+  const [saveBaselineVersion, setSaveBaselineVersion] = useState(0);
+  const [saveHistory, setSaveHistory] = useState<SaveHistoryEntry[]>(() => loadSaveHistory());
+  const [saveChangesModal, setSaveChangesModal] = useState<{
+    isOpen: boolean;
+    mode: SaveChangesModalMode;
+  }>({ isOpen: false, mode: 'history' });
+  const [pendingCloudGuard, setPendingCloudGuard] = useState<{
+    diffs: SaveChangeItem[];
+    cloudData: Employee[];
+    resolve: (useCloud: boolean) => void;
+  } | null>(null);
+
+  const pendingSaveChanges = useMemo(
+    () => computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees),
+    [employees, saveBaselineVersion]
+  );
+
+  // Inicializa snapshot persistido na primeira sessão se ainda não existir
+  useEffect(() => {
+    if (!loadLastSavedEmployeesSnapshot() && employees.length > 0) {
+      lastSavedEmployeesRef.current = employees;
+      persistLastSavedEmployeesSnapshot(employees);
+      setSaveBaselineVersion(v => v + 1);
+    }
+  }, []);
+
+  const performManualSave = useCallback(async () => {
     if (isSaving) return;
     setIsSaving(true);
 
     try {
+      const diffsToRecord = computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees);
       const saveResult = await executeManualSave({
         employees,
         jornadaSettings,
@@ -348,6 +389,15 @@ const App: React.FC = () => {
       });
 
       const feedback = determineSaveFeedback(saveResult);
+
+      if (saveResult.localSuccess) {
+        if (diffsToRecord.length > 0) {
+          setSaveHistory(appendSaveHistory(diffsToRecord, 'manual_save'));
+        }
+        lastSavedEmployeesRef.current = employees;
+        persistLastSavedEmployeesSnapshot(employees);
+        setSaveBaselineVersion(v => v + 1);
+      }
 
       if (feedback.status === 'full_success') {
         setIsJustSaved(true);
@@ -384,6 +434,16 @@ const App: React.FC = () => {
     isSaving,
     showDialog
   ]);
+
+  const handleManualSave = useCallback(async () => {
+    if (isSaving) return;
+    const diffs = computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees);
+    if (diffs.length > 0) {
+      setSaveChangesModal({ isOpen: true, mode: 'confirm_save' });
+      return;
+    }
+    await performManualSave();
+  }, [isSaving, employees, performManualSave]);
 
   // Atalhos de teclado globais: Ctrl+S (Salvar), Ctrl+Z (Desfazer), Ctrl+Y / Ctrl+Shift+Z (Refazer)
   useEffect(() => {
@@ -469,13 +529,49 @@ const App: React.FC = () => {
       }
     };
 
+    const handleCloudEmployeesGuard = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        localData: Employee[];
+        cloudData: Employee[];
+        resolve: (useCloud: boolean) => void;
+      }>;
+      if (!customEvent.detail || typeof customEvent.detail.resolve !== 'function') return;
+      const { localData, cloudData, resolve } = customEvent.detail;
+      const diffs = computeEmployeeSaveDiffs(localData, cloudData);
+      if (diffs.length === 0) {
+        resolve(true);
+        return;
+      }
+      setPendingCloudGuard({ diffs, cloudData, resolve });
+      setSaveChangesModal({ isOpen: true, mode: 'cloud_guard' });
+    };
+
+    const handleEmployeesAutoSaved = (event: Event) => {
+      const customEvent = event as CustomEvent<{ employees: Employee[]; source: 'auto_sync' }>;
+      const savedEmps = customEvent.detail?.employees;
+      if (!Array.isArray(savedEmps)) return;
+      const diffs = computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, savedEmps);
+      if (diffs.length > 0) {
+        setSaveHistory(appendSaveHistory(diffs, 'auto_sync'));
+      }
+      lastSavedEmployeesRef.current = savedEmps;
+      persistLastSavedEmployeesSnapshot(savedEmps);
+      setSaveBaselineVersion(v => v + 1);
+    };
+
+    setCloudEmployeesGuardEnabled(true);
     window.addEventListener('sync-conflict', handleSyncConflict);
+    window.addEventListener('sync-employees-guard', handleCloudEmployeesGuard);
+    window.addEventListener('sync-employees-saved', handleEmployeesAutoSaved);
     window.addEventListener('sync-persistent-error', handleSyncPersistentError);
     window.addEventListener('local-storage-error', handleLocalStorageError);
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      setCloudEmployeesGuardEnabled(false);
       window.removeEventListener('sync-conflict', handleSyncConflict);
+      window.removeEventListener('sync-employees-guard', handleCloudEmployeesGuard);
+      window.removeEventListener('sync-employees-saved', handleEmployeesAutoSaved);
       window.removeEventListener('sync-persistent-error', handleSyncPersistentError);
       window.removeEventListener('local-storage-error', handleLocalStorageError);
       window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -1243,6 +1339,8 @@ const App: React.FC = () => {
               onToggleOnlyWorkingToday={() => setOnlyWorkingToday(prev => !prev)}
               selectedGroup={selectedGroup}
               onSelectedGroupChange={setSelectedGroup}
+              pendingSaveChangesCount={pendingSaveChanges.length}
+              onOpenSaveHistory={() => setSaveChangesModal({ isOpen: true, mode: 'history' })}
               onClearFilters={handleClearFilters}
               densityMode={densityMode}
               onToggleDensityMode={() => setDensityMode(prev => prev === 'clean' ? 'audit' : 'clean')}
@@ -1942,6 +2040,49 @@ const App: React.FC = () => {
           analysis={refreshAnalysis}
           contextBanner={refreshContextBanner}
           onConfirm={handleConfirmRefreshMonth}
+        />
+
+        <SaveChangesModal
+          isOpen={saveChangesModal.isOpen}
+          mode={saveChangesModal.mode}
+          onClose={() => setSaveChangesModal(prev => ({ ...prev, isOpen: false }))}
+          changes={
+            saveChangesModal.mode === 'cloud_guard' && pendingCloudGuard
+              ? pendingCloudGuard.diffs
+              : pendingSaveChanges
+          }
+          history={saveHistory}
+          lastSync={syncStatus.lastSync}
+          onConfirmSave={async () => {
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+            await performManualSave();
+          }}
+          onRevertChanges={() => {
+            const snapshot = lastSavedEmployeesRef.current;
+            if (Array.isArray(snapshot) && snapshot.length > 0) {
+              setEmployees(snapshot);
+              setSaveHistory(appendSaveHistory(pendingSaveChanges, 'rollback'));
+            }
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+          }}
+          onAcceptCloud={() => {
+            if (pendingCloudGuard) {
+              setSaveHistory(appendSaveHistory(pendingCloudGuard.diffs, 'cloud_pull'));
+              lastSavedEmployeesRef.current = pendingCloudGuard.cloudData;
+              persistLastSavedEmployeesSnapshot(pendingCloudGuard.cloudData);
+              setSaveBaselineVersion(v => v + 1);
+              pendingCloudGuard.resolve(true);
+              setPendingCloudGuard(null);
+            }
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+          }}
+          onKeepLocal={() => {
+            if (pendingCloudGuard) {
+              pendingCloudGuard.resolve(false);
+              setPendingCloudGuard(null);
+            }
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+          }}
         />
 
         <SyncBlockingOverlay syncStatus={syncStatus} onRetrySync={handleManualSave} />

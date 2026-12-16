@@ -49,7 +49,7 @@ describe('Horários, Almoços e Posições Táticas', () => {
       expect(calculateLunches([], false, false, true)).toEqual([]);
     });
 
-    it('em feriados: aprendiz recebe 12h45, estoquista recebe horário concreto e atendentes recebem pausas de 15 min escalonadas', () => {
+    it('em feriados: não exibe/escala horário de almoço (pausa de 15 min organizada pela equipe)', () => {
       const team = [
         createTestEmployee({ id: '1', isYoungApprentice: true }),
         createTestEmployee({ id: '2', cargo: 'Estoque' }),
@@ -59,30 +59,24 @@ describe('Horários, Almoços e Posições Táticas', () => {
 
       const lunches = calculateLunches(team, true, false, true, DEFAULT_JORNADA_SETTINGS);
 
-      expect(lunches[0]).toBe('12h45');
-      expect(lunches[1]).toContain('15 min');
-      expect(lunches[1]).not.toBe('Flexível');
-      expect(lunches[2]).toContain('15 min');
-      expect(lunches[3]).toContain('15 min');
+      expect(lunches).toEqual(['', '', '', '']);
     });
 
-    it('em domingos de abertura: aloca almoço na janela 14h00-15h30 (não às 13h)', () => {
+    it('em domingos: distribui nos horários proporcionais 13h–17h', () => {
       const team = [
-        createTestEmployee({ id: '1', workPeriod: '12h às 20h' }),
-        createTestEmployee({ id: '2', workPeriod: '12h às 20h' }),
-        createTestEmployee({ id: '3', workPeriod: '12h às 20h' })
+        createTestEmployee({ id: '1', workPeriod: '11h50 às 21h14' }),
+        createTestEmployee({ id: '2', workPeriod: '11h50 às 21h14' }),
+        createTestEmployee({ id: '3', workPeriod: '11h50 às 21h14' })
       ];
 
       const lunches = calculateLunches(team, false, true, true, DEFAULT_JORNADA_SETTINGS);
 
-      // Nenhum colaborador que entra às 12h deve receber almoço artificialmente às 13h
-      expect(lunches[0]).not.toBe('13h');
-      expect(['14h', '14h30', '15h', '15h30']).toContain(lunches[0]);
-      expect(['14h', '14h30', '15h', '15h30']).toContain(lunches[1]);
-      expect(['14h', '14h30', '15h', '15h30']).toContain(lunches[2]);
+      lunches.forEach(l => {
+        expect(['13h', '14h', '15h', '16h', '17h']).toContain(l);
+      });
     });
 
-    it('em domingos de fechamento: aloca almoço na janela de fechamento após retorno da abertura', () => {
+    it('em domingos de fechamento: respeita janela proporcional 13h–17h sem almoçar antes de 1h após entrada', () => {
       const team = [
         createTestEmployee({ id: '1', workPeriod: '13h às 21h' }),
         createTestEmployee({ id: '2', workPeriod: '13h às 21h' }),
@@ -91,10 +85,9 @@ describe('Horários, Almoços e Posições Táticas', () => {
 
       const lunches = calculateLunches(team, false, true, false, DEFAULT_JORNADA_SETTINGS);
 
-      // Fechamento no domingo aloca na janela 15h30 - 17h30
-      expect(['15h30', '16h', '16h30', '17h']).toContain(lunches[0]);
-      expect(['15h30', '16h', '16h30', '17h']).toContain(lunches[1]);
-      expect(['15h30', '16h', '16h30', '17h']).toContain(lunches[2]);
+      lunches.forEach(l => {
+        expect(['14h', '15h', '16h', '17h']).toContain(l);
+      });
     });
   });
 

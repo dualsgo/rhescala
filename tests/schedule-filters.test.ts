@@ -22,7 +22,7 @@ describe('useScheduleFilters', () => {
       root.render(React.createElement(TestComponent));
     });
 
-    expect(hookState.filter).toBe('all');
+    expect(hookState.filter).toBe('week');
     expect(hookState.contractFilter).toBe('all');
     expect(hookState.onlyWorkingToday).toBe(false);
     expect(hookState.selectedGroup).toBeNull();
@@ -47,7 +47,7 @@ describe('useScheduleFilters', () => {
       hookState.clearFilters();
     });
 
-    expect(hookState.filter).toBe('all');
+    expect(hookState.filter).toBe('week');
     expect(hookState.contractFilter).toBe('all');
     expect(hookState.onlyWorkingToday).toBe(false);
     expect(hookState.selectedGroup).toBeNull();
