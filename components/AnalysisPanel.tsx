@@ -131,9 +131,10 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   onPublishConfigChange,
 }) => {
   const [calendarMode, setCalendarMode] = useState<'edit' | 'preview'>(onUpdateShift ? 'edit' : 'preview');
+  const [isExportingPng, setIsExportingPng] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [localPublishConfig, setLocalPublishConfig] = useState<SchedulePublishConfig>(
-    publishConfig || { periodType: 'full_month' }
+    publishConfig || { periodType: 'monthly_5x2' }
   );
 
   const activeConfig = publishConfig || localPublishConfig;
@@ -172,11 +173,14 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     });
   }, [currentMY.year, currentMY.month, customHolidays]);
 
-  // Quinzenas antigas (q1/q2) caem graciosamente para custom_range
+  // Visão Mensal 5x2 (Seg–Dom) é o padrão (full_month mapeia diretamente para monthly_5x2);
+  // quinzenas antigas (q1/q2) caem graciosamente para custom_range.
   const effectivePeriodType: SchedulePublishPeriodType =
     activeConfig.periodType === 'q1' || activeConfig.periodType === 'q2'
       ? 'custom_range'
-      : activeConfig.periodType;
+      : activeConfig.periodType === 'full_month'
+        ? 'monthly_5x2'
+        : activeConfig.periodType;
 
   // Presets de folha (16 de um mês até 15 do mês seguinte)
   const currentPayrollRange = useMemo(
@@ -527,10 +531,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
       return `Escala Semanal • ${stdW ? stdW.label : `${mName} de ${currentMY.year}`}`;
     }
     if (effectivePeriodType === 'monthly_5x2') {
-      if (currentMY.year === 2026 && currentMY.month === 11) {
-        return `Escala Mensal 5x2 (Segunda a Domingo) • A partir de 14/12/2026`;
-      }
-      return `Escala Mensal 5x2 (Semanas de Segunda a Domingo) • ${mName} de ${currentMY.year}`;
+      return `Escala Mensal 5x2 (Segunda a Domingo) • ${mName} de ${currentMY.year}`;
     }
     return `Escala Mensal • ${mName} de ${currentMY.year}`;
   }, [effectivePeriodType, currentMY, customDateRange, fiveByTwoWindows, standardMonthWeeks, selectedWeekIdx]);
@@ -547,7 +548,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     const el = document.getElementById('individual-calendar-capture');
     if (!el || !selectedSummary) return;
 
+    setIsExportingPng(true);
     try {
+      await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
       const targetWidth = Math.ceil(el.getBoundingClientRect().width);
       const dataUrl = await toPng(el, {
         backgroundColor: '#ffffff',
@@ -583,6 +586,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
       link.click();
     } catch (err) {
       console.error('Falha ao exportar imagem do calendário:', err);
+    } finally {
+      setIsExportingPng(false);
     }
   };
 
@@ -609,9 +614,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
-                  {effectivePeriodType === 'week_5x2' || effectivePeriodType === 'monthly_5x2'
-                    ? 'Calendário Didático 5x2 (Seg–Dom)'
-                    : 'Calendário Semanal (Seg–Dom)'}
+                  Calendário Semanal (Seg–Dom)
                 </h2>
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
                   {MONTH_NAMES[currentMY.month]} {currentMY.year}
@@ -706,9 +709,9 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
             <button
               type="button"
-              onClick={() => updateConfig({ periodType: 'full_month' })}
+              onClick={() => updateConfig({ periodType: 'monthly_5x2' })}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                effectivePeriodType === 'full_month'
+                effectivePeriodType === 'monthly_5x2'
                   ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs'
                   : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
               }`}
@@ -734,47 +737,24 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               Período Específico (Folha)
             </button>
 
-            {/* Modos exclusivos para o PNG de Calendário Individual (didática da escala 5x2) */}
-            <>
-                <span className="h-4 w-px bg-zinc-200 dark:bg-zinc-700 mx-1 hidden sm:inline-block" />
-                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 dark:text-indigo-400 ml-0.5 mr-0.5 flex items-center gap-1">
-                  <Icon name="school" className="text-xs" />
-                  PNG 5x2 Didático:
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateConfig({
-                      periodType: 'week_5x2',
-                      weekCycleIndex: fiveByTwoWindows[0]?.cycleIndex ?? 0,
-                    })
-                  }
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
-                    effectivePeriodType === 'week_5x2'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
-                  }`}
-                  title="Exibir somente 1 semana fechada (Segunda a Domingo) no PNG individual para facilitar o entendimento"
-                >
-                  <Icon name="view_week" className="text-xs" />
-                  <span>Semana (PNG)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => updateConfig({ periodType: 'monthly_5x2' })}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
-                    effectivePeriodType === 'monthly_5x2'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
-                  }`}
-                  title="Mensal 5x2 seguindo as semanas do ano (a partir de 14/12, de Segunda a Domingo)"
-                >
-                  <Icon name="calendar_view_month" className="text-xs" />
-                  <span>Mensal 5x2 (Seg–Dom)</span>
-                </button>
-              </>
+            <button
+              type="button"
+              onClick={() =>
+                updateConfig({
+                  periodType: 'week_5x2',
+                  weekCycleIndex: fiveByTwoWindows[0]?.cycleIndex ?? 0,
+                })
+              }
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                effectivePeriodType === 'week_5x2'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
+              }`}
+              title="Exibir somente 1 semana fechada (Segunda a Domingo) no PNG individual"
+            >
+              <Icon name="view_week" className="text-xs" />
+              <span>Semana (PNG)</span>
+            </button>
           </div>
 
           {/* Subcontroles contextuais: Período Específico entre meses (Folha 16→15) ou Seletor de Semana 5x2 */}
@@ -1041,21 +1021,17 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                                 </span>
                               );
                             })()}
-                            {effectivePeriodType !== 'full_month' && (
+                            {effectivePeriodType !== 'monthly_5x2' && (
                               <span
                                 className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider shrink-0 ${
-                                  effectivePeriodType === 'monthly_5x2'
-                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                                    : effectivePeriodType === 'week_5x2'
-                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800'
-                                      : 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800'
+                                  effectivePeriodType === 'week_5x2'
+                                    ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800'
+                                    : 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800'
                                 }`}
                               >
                                 {effectivePeriodType === 'custom_range' && customDateRange
                                   ? `${formatShortBrDate(customDateRange.startDate)}–${formatShortBrDate(customDateRange.endDate)}`
-                                  : effectivePeriodType === 'week_5x2'
-                                    ? 'Recorte Semanal 5x2'
-                                    : 'Ciclo Mensal 5x2 (Seg–Dom)'}
+                                  : 'Recorte Semanal 5x2'}
                               </span>
                             )}
                           </div>
@@ -1167,7 +1143,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       })()}
 
                     {/* Operational Summary Containers */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-2.5 sm:gap-3 w-full">
+                    <div className="grid grid-cols-3 print:grid-cols-3 gap-2.5 sm:gap-3 w-full">
                       <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl px-3 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
                         <span className="block text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 truncate w-full">
                           Trabalhados
@@ -1192,18 +1168,10 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                           {selectedSummary.sundaysWorked}D
                         </span>
                       </div>
-                      <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 rounded-xl px-3 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
-                        <span className="block text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 truncate w-full">
-                          Horas CLT
-                        </span>
-                        <span className="block font-black text-indigo-600 dark:text-indigo-400 text-sm sm:text-base tabular-nums whitespace-nowrap mt-0.5">
-                          {selectedSummary.totalHours}h
-                        </span>
-                      </div>
                     </div>
                   </div>
 
-                  {/* ── Calendário Semanal / Quinzenal / Didático 5x2 ── */}
+                  {/* ── Calendário Semanal / Folha / 5x2 ── */}
                   <IndividualWeeklyCalendarView
                     employee={selectedSummary.emp}
                     currentMY={currentMY}
@@ -1211,6 +1179,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     getEffectiveShift={getEffectiveShift}
                     getEffectiveShiftForDate={getEffectiveShiftForDate}
                     calendarMode={calendarMode}
+                    showCollaboratorGuide={calendarMode === 'preview' || isExportingPng}
                     onShiftMutation={onUpdateShift ? handleShiftMutation : undefined}
                     onUpdateHour={onUpdateHour}
                     jornadaSettings={jornadaSettings}
@@ -1291,6 +1260,7 @@ interface IndividualWeeklyCalendarViewProps {
   getEffectiveShift: (emp: Employee, dayIdx: number) => ShiftType;
   getEffectiveShiftForDate: (emp: Employee, targetMonthKey: string, dayIdx: number, dateStr: string) => ShiftType;
   calendarMode: 'edit' | 'preview';
+  showCollaboratorGuide?: boolean;
   onShiftMutation?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateHour?: (empId: string, dayIdx: number, newHour: string) => void;
   jornadaSettings?: JornadaSettings;
@@ -1327,6 +1297,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   getEffectiveShift,
   getEffectiveShiftForDate,
   calendarMode,
+  showCollaboratorGuide = false,
   onShiftMutation,
   onUpdateHour,
   jornadaSettings = DEFAULT_JORNADA_SETTINGS,
@@ -1762,32 +1733,26 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
       );
     }
 
-    const isTransitionDec2026 = currentMY.year === 2026 && currentMY.month === 11;
-
     return (
       <div className="w-full space-y-4">
-        {/* Explicação didática no topo do calendário (sai no PNG para o colaborador entender de imediato) */}
-        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
-              <Icon name="lightbulb" className="text-sm text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {isTransitionDec2026
-                  ? 'Entenda sua Nova Escala 5x2 • Início Segunda-feira 14/12'
-                  : 'Calendário Mensal 5x2 Organizado de Segunda a Domingo'}
-              </span>
+        {/* Explicação para o colaborador: aparece apenas no modo Visualizar / PNG, nunca para o admin em edição */}
+        {showCollaboratorGuide && (
+          <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                <Icon name="lightbulb" className="text-sm text-emerald-600 dark:text-emerald-400" />
+                <span>Calendário Mensal 5x2 (Segunda a Domingo)</span>
+              </div>
+              <p className="text-xs font-medium text-emerald-900/85 dark:text-emerald-200/85">
+                Cada linha horizontal abaixo representa 1 semana fechada de 7 dias da escala 5x2 (de Segunda-feira a Domingo), facilitando conferir suas 2 folgas semanais.
+              </p>
             </div>
-            <p className="text-xs font-medium text-emerald-900/85 dark:text-emerald-200/85">
-              {isTransitionDec2026
-                ? 'A escala 5x2 começa no dia 14/12 (Segunda-feira), acompanhando as semanas do ano. Cada linha horizontal abaixo mostra 1 semana completa de Segunda a Domingo (7 dias), facilitando conferir suas 2 folgas por semana.'
-                : 'Cada linha horizontal abaixo representa 1 semana fechada de 7 dias da escala 5x2 (de Segunda-feira a Domingo), garantindo leitura direta das 2 folgas semanais.'}
-            </p>
-          </div>
 
-          <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0 self-start sm:self-center">
-            Segunda ➔ Domingo (5x2)
-          </span>
-        </div>
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0 self-start sm:self-center">
+              Segunda ➔ Domingo (5x2)
+            </span>
+          </div>
+        )}
 
         {renderFiveByTwoWeekdayHeader()}
 

@@ -179,7 +179,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(page1TableQ2.textContent).toContain('LF');
   });
 
-  it('3. AnalysisPanel (#individual-calendar-capture) remove Quinzenas e Equipe Completa, suporta Período Específico entre meses (Folha 16→15), Semana (PNG) e Mensal 5x2', () => {
+  it('3. AnalysisPanel (#individual-calendar-capture) abre direto em Mensal 5x2 padrão, sem Horas CLT, sem textos de transição 14/12, e exibe aviso didático só no modo Visualizar/PNG', () => {
     const emp = makeDec2026Employee();
 
     act(() => {
@@ -189,6 +189,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
           currentMY={{ month: 11, year: 2026 }}
           customHolidays={[]}
           onClose={() => {}}
+          onUpdateShift={vi.fn()}
         />
       );
     });
@@ -196,20 +197,39 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     const captureBox = container.querySelector('#individual-calendar-capture') as HTMLElement;
     expect(captureBox).toBeTruthy();
 
-    // Quinzenas e Equipe Completa foram removidos do Modo Análise
     const allButtonsText = Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim() || '');
     expect(allButtonsText.some(t => /1ª Quinzena/i.test(t))).toBe(false);
     expect(allButtonsText.some(t => /2ª Quinzena/i.test(t))).toBe(false);
     expect(allButtonsText.some(t => /Equipe Completa/i.test(t))).toBe(false);
+    expect(allButtonsText.some(t => /Mensal 5x2/i.test(t))).toBe(false);
+    expect(container.textContent).not.toContain('PNG 5x2 Didático');
+    expect(captureBox.textContent).not.toContain('Horas CLT');
+    expect(captureBox.textContent).not.toContain('A partir de 14/12/2026');
+    expect(captureBox.textContent).not.toContain('Entenda sua Nova Escala 5x2');
+    expect(captureBox.textContent).not.toContain('Cada linha horizontal abaixo');
 
-    // 1) Seleciona Período Específico (Folha): padrão 16/12/2026 a 15/01/2027 (31 dias entre meses)
+    // Já está na visão Mensal 5x2 (Seg–Dom) por padrão
+    expect(captureBox.textContent).toContain('Semana 1');
+    expect(captureBox.textContent).toContain('14/12–20/12');
+    expect(captureBox.textContent).toContain('Semana 2');
+    expect(captureBox.textContent).toContain('21/12–27/12');
+    expect(captureBox.textContent).toContain('Semana 3');
+    expect(captureBox.textContent).toContain('28/12–03/01');
+
+    // Alterna para Modo Visualizar (colaborador/PNG): exibe o guia explicativo sem texto de transição
+    clickButtonContainingText(container, /Modo Visualizar/i);
+    expect(captureBox.textContent).toContain('Calendário Mensal 5x2 (Segunda a Domingo)');
+    expect(captureBox.textContent).toContain('Cada linha horizontal abaixo');
+    expect(captureBox.textContent).not.toContain('Início Segunda-feira 14/12');
+
+    // 2) Seleciona Período Específico (Folha): padrão 16/12/2026 a 15/01/2027 (31 dias entre meses)
     clickButtonContainingText(container, /Período Específico/i);
     expect(captureBox.textContent).toContain('Período Folha • 16/12/2026 a 15/01/2027 (31 dias)');
     expect(captureBox.textContent).toContain('16/12');
     expect(captureBox.textContent).toContain('01/01');
     expect(captureBox.textContent).toContain('15/01');
 
-    // 2) Seleciona Semana (PNG) e seleciona o ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
+    // 3) Seleciona Semana (PNG) e seleciona o ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
     clickButtonContainingText(container, /Semana \(PNG\)/i);
     clickButtonContainingText(container, '14/12–20/12');
     expect(captureBox.textContent).toContain('Ciclo Semanal 5x2 • Segunda a Domingo (14/12–20/12)');
@@ -222,17 +242,8 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(captureBox.textContent).toContain('28/12');
     expect(captureBox.textContent).toContain('03/01');
 
-    // 4) Seleciona Mensal 5x2 (Seg–Dom): inicia em 14/12 (Segunda-feira), colunas de Segunda a Domingo
-    clickButtonContainingText(container, /Mensal 5x2 \(Seg–Dom\)/i);
-    expect(captureBox.textContent).toContain('Entenda sua Nova Escala 5x2 • Início Segunda-feira 14/12');
-    expect(captureBox.textContent).toContain('Semana 1');
-    expect(captureBox.textContent).toContain('14/12–20/12');
-    expect(captureBox.textContent).toContain('Semana 2');
-    expect(captureBox.textContent).toContain('21/12–27/12');
-    expect(captureBox.textContent).toContain('Semana 3');
-    expect(captureBox.textContent).toContain('28/12–03/01');
-
-    // Confere a ordem exata das 7 colunas: Segunda -> Terça -> Quarta -> Quinta -> Sexta -> Sábado -> Domingo
+    // 4) Volta para Mês Completo (Mensal 5x2 padrão) e confere as 7 colunas Seg -> Dom
+    clickButtonContainingText(container, /^Mês Completo$/i);
     const headerSpans = Array.from(captureBox.querySelectorAll('span.hidden.sm\\:inline')).map(
       (el: Element) => el.textContent?.trim() || ''
     );
