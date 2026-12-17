@@ -45,7 +45,7 @@ export const ROLE_VISUAL_MAP: Record<EmployeeRole, RoleVisualMeta> = {
   Vendas: {
     role: 'Vendas',
     code: 'VEND',
-    label: 'Vendas',
+    label: 'Atendente',
     badgeClass: 'bg-orange-500/15 text-orange-800 dark:text-orange-300 border border-orange-500/30',
     pillClass: 'bg-orange-600 text-white',
     textClass: 'text-orange-700 dark:text-orange-400',
@@ -98,6 +98,23 @@ export const SURFACE_TOKENS = {
   secondary: 'bg-zinc-100 dark:bg-zinc-800/60',
   border: 'border-zinc-200 dark:border-zinc-800',
   brand: 'bg-orange-500 hover:bg-orange-600 text-white',
+} as const;
+
+/**
+ * Tokens de Espaçamento (múltiplos de 4px/8px) e Bordas conforme DESIGN_GUIDELINES.md
+ */
+export const SPACING_TOKENS = {
+  xs: 'gap-1',
+  sm: 'gap-2',
+  md: 'gap-4',
+  lg: 'gap-6',
+  xl: 'gap-8',
+} as const;
+
+export const RADIUS_TOKENS = {
+  sm: 'rounded-md',
+  md: 'rounded-xl',
+  lg: 'rounded-2xl',
 } as const;
 
 /**

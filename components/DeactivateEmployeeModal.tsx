@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Employee, InactiveReason, ROLE_METADATA_MAP, normalizeEmployeeRole } from '../types';
 import { Icon } from './Icon';
+import { Button, Badge } from './ui';
 
 interface DeactivateEmployeeModalProps {
   employee: Employee | null;
@@ -63,9 +64,7 @@ export const DeactivateEmployeeModal: React.FC<DeactivateEmployeeModalProps> = (
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md border border-rose-200/50 dark:border-rose-900/40">
-                  Desativação de Colaborador
-                </span>
+                <Badge variant="danger">Desativação de Colaborador</Badge>
                 <span className="text-[10px] font-bold text-zinc-400">• Preserva Histórico</span>
               </div>
               <h3 id="deactivate-employee-modal-title" className="text-lg sm:text-xl font-black text-slate-900 dark:text-zinc-100 uppercase tracking-tight mt-0.5">
@@ -79,13 +78,13 @@ export const DeactivateEmployeeModal: React.FC<DeactivateEmployeeModalProps> = (
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-all"
-          >
-            <Icon name="close" className="text-lg" />
-          </button>
+            aria-label="Fechar modal"
+            leftIcon="close"
+          />
         </div>
 
         {/* Corpo do Formulário */}
@@ -129,9 +128,7 @@ export const DeactivateEmployeeModal: React.FC<DeactivateEmployeeModalProps> = (
                     <span className="text-xs font-black uppercase text-slate-900 dark:text-zinc-100">
                       Fim de Contrato / Término de Vigência
                     </span>
-                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 uppercase">
-                      Temporário / Experiência
-                    </span>
+                    <Badge variant="warning">Temporário / Experiência</Badge>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 font-medium leading-normal">
                     Encerramento de contrato sazonal ou temporário, término de período de experiência ou conclusão de programa de aprendizagem.
@@ -160,9 +157,7 @@ export const DeactivateEmployeeModal: React.FC<DeactivateEmployeeModalProps> = (
                     <span className="text-xs font-black uppercase text-slate-900 dark:text-zinc-100">
                       Demissão / Rescisão Contratual
                     </span>
-                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-300 uppercase">
-                      Desligamento
-                    </span>
+                    <Badge variant="danger">Desligamento</Badge>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 font-medium leading-normal">
                     Dispensa sem justa causa, pedido de demissão pelo colaborador ou rescisão contratual definitiva.
@@ -218,22 +213,17 @@ export const DeactivateEmployeeModal: React.FC<DeactivateEmployeeModalProps> = (
 
         {/* Rodapé de Ações */}
         <div className="p-5 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end gap-2.5 bg-slate-50/50 dark:bg-zinc-850/50">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 text-xs font-bold uppercase tracking-wider transition-all"
-          >
+          <Button variant="secondary" onClick={onClose}>
             Cancelar
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="danger"
             onClick={handleConfirm}
             disabled={!effectiveDate}
-            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-rose-600/20 flex items-center gap-2 active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
+            leftIcon="person_off"
           >
-            <Icon name="person_off" className="text-sm" />
-            <span>Confirmar Desativação</span>
-          </button>
+            Confirmar Desativação
+          </Button>
         </div>
       </div>
     </div>

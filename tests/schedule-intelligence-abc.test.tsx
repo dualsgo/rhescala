@@ -159,6 +159,16 @@ describe('A) Marcador de folga, contador e alerta obrigatório', () => {
     expect(comDoELf.map(m => m.restOrdinal)).toEqual([null, null, null, null, 1, null, null]);
     expect(comDoELf[4].restsInWeek).toBe(1);
     expect(comDoELf[4].missingRestsInWeek).toBe(1);
+
+    // Semana incompleta (5 dias trabalhados + 2 N/A fim de contrato, ou 2 LF):
+    // não dispara alerta obrigatório nem semana impossível
+    const incompletaNa = computeCycleMetrics(week('2027-01-04', ['T', 'T', 'T', 'T', 'T', 'N/A', 'N/A']));
+    expect(incompletaNa.every(m => !m.mandatoryRest && !m.weekImpossible)).toBe(true);
+    expect(incompletaNa[0].requiredRests).toBe(0);
+
+    const incompletaLf = computeCycleMetrics(week('2027-01-04', ['T', 'T', 'T', 'T', 'T', 'LF', 'LF']));
+    expect(incompletaLf.every(m => !m.mandatoryRest && !m.weekImpossible)).toBe(true);
+    expect(incompletaLf[0].requiredRests).toBe(0);
   });
 
   it('folga do mês vizinho conta na semana e recebe marcador', () => {

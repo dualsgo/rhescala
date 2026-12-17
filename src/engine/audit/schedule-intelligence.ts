@@ -124,6 +124,22 @@ function requiredRestsFor(jornada: '6x1' | '5x2'): number {
 }
 
 /**
+ * Folgas regulares exigidas na semana Seg–Dom:
+ * se a semana não for completa (2+ dias de LF, fim de contrato N/A ou
+ * afastamento legal — restando no máximo 5 dias ativos), não é necessário
+ * dar folgas regulares na semana (ressalva apenas para >6 dias seguidos
+ * acumulados entre semanas, auditado separadamente via consecutiveStreak).
+ */
+function effectiveRequiredRestsFor(
+  jornada: '6x1' | '5x2',
+  unavailableDays: number,
+  closedDays: number
+): number {
+  if (unavailableDays + closedDays >= 2) return 0;
+  return requiredRestsFor(jornada);
+}
+
+/**
  * Calcula as métricas de ciclo/folga/domingo de uma linha do tempo
  * contínua de dias (idealmente começando num mês anterior completo,
  * para o carryover da virada ser exato). Dias sem dados
@@ -148,6 +164,8 @@ export function computeCycleMetrics(
   interface WeekInfo {
     rests: number;
     workDays: number;
+    unavailableDays: number;
+    closedDays: number;
     required: number;
     jornada: '6x1' | '5x2';
   }
@@ -158,11 +176,13 @@ export function computeCycleMetrics(
     const jornada: '6x1' | '5x2' = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
     let info = weeks.get(key);
     if (!info) {
-      info = { rests: 0, workDays: 0, required: requiredRestsFor(jornada), jornada };
+      info = { rests: 0, workDays: 0, unavailableDays: 0, closedDays: 0, required: requiredRestsFor(jornada), jornada };
       weeks.set(key, info);
     }
     if (day.hasData === false) continue;
     if (isJornadaRestShift(day.shift, lfCountsAsRest)) info.rests++;
+    else if (day.shift === 'LF') info.closedDays++;
+    else if (isLegalAwayShift(day.shift)) info.unavailableDays++;
     else if (isWorkingShift(day.shift)) info.workDays++;
   }
   for (const day of days) {
@@ -171,8 +191,10 @@ export function computeCycleMetrics(
     const dow = new Date(`${day.dateStr}T12:00:00`).getDay();
     if (dow === 0) {
       info.jornada = day.jornada ?? (day.dateStr >= FIVE_BY_TWO_EFFECTIVE_DATE ? '5x2' : '6x1');
-      info.required = requiredRestsFor(info.jornada);
     }
+  }
+  for (const info of weeks.values()) {
+    info.required = effectiveRequiredRestsFor(info.jornada, info.unavailableDays, info.closedDays);
   }
 
   const metrics: CycleDayMetric[] = [];
@@ -477,10 +499,10 @@ export function auditEmployeeWeeklyRests(
     // Jornada da semana = jornada do domingo que a fecha (mesma regra
     // de computeCycleMetrics: 07–13/12 fecha em 6x1, 14–20/12 em 5x2).
     const jornada = getEffectiveJornadaOnDate(emp, week.endDate);
-    const requiredRests = requiredRestsFor(jornada);
 
     let rests = 0;
     let legalAway = 0;
+    let closedDays = 0;
     let evaluable = true;
     const workDaysInMonth: number[] = [];
 
@@ -492,14 +514,17 @@ export function auditEmployeeWeeklyRests(
       }
       const shift = resolveEffectiveShift(emp, slot.dateStr, slot.monthKey, slot.dayIdx);
       if (isJornadaRestShift(shift, lfCountsAsRest)) rests++;
+      else if (shift === 'LF') closedDays++;
       else if (isLegalAwayShift(shift)) legalAway++;
       else if (isWorkingShift(shift) && !slot.isAdjacentMonth) workDaysInMonth.push(slot.dayIdx);
     }
     if (!evaluable) continue;
-    // Semana majoritariamente de afastamento legal (férias/atestado/
-    // fora de contrato): conformidade é do afastamento, não da folga.
+    // Semana majoritariamente de afastamento legal ou semana incompleta
+    // (<= 5 dias disponíveis por 2+ dias de LF/N/A/afastamento): não exige
+    // folga semanal (ressalva de >6 dias seguidos segue na regra consecutive_work).
     if (legalAway >= 3) continue;
-    if (rests >= requiredRests) continue;
+    const effectiveRequired = effectiveRequiredRestsFor(jornada, legalAway, closedDays);
+    if (rests >= effectiveRequired) continue;
 
     const sundayInMonth = inMonthDays.find(d => d.isSunday);
     violations.push({
@@ -507,9 +532,9 @@ export function auditEmployeeWeeklyRests(
       weekEndDate: week.endDate,
       weekLabel: week.label,
       jornada,
-      requiredRests,
+      requiredRests: effectiveRequired,
       restsInWeek: rests,
-      missingRests: requiredRests - rests,
+      missingRests: effectiveRequired - rests,
       dayIdx: (sundayInMonth ?? inMonthDays[inMonthDays.length - 1]).dayIdx,
       fixDayIdx: workDaysInMonth.length > 0 ? workDaysInMonth[workDaysInMonth.length - 1] : null,
     });
@@ -638,6 +663,7 @@ export function buildScheduleSuggestions(
       }));
       if (weekShifts.some(d => !d.hasData)) continue;
       if (weekShifts.some(d => isLegalAwayShift(d.shift))) continue;
+      if (weekShifts.filter(d => d.shift === 'LF').length >= 2) continue;
 
       const rests = weekShifts.filter(d => isJornadaRestShift(d.shift, lfCountsAsRest));
       const workDays = weekShifts.filter(d => isWorkingShift(d.shift));

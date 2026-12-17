@@ -128,6 +128,35 @@ describe('Central de Alertas — auditoria por semana Seg–Dom', () => {
     expect(evDoLfF.badgeText).toBe('1/2 Falta');
   });
 
+  it('semana incompleta (<= 5 dias úteis por 2 LF, 2 N/A fim de contrato ou 1 LF + 1 N/A) não exige folga semanal, mas mantém alerta de >6 dias seguidos entre semanas', () => {
+    // Caso 1: 14–20/12 (5x2): 5 dias trabalhados (14–18) + fim de contrato (19–20 N/A)
+    const empFimContrato = empWithWorkDays([14, 15, 16, 17, 18], { 19: 'N/A', 20: 'N/A' });
+    expect(issuesOf(empFimContrato, 'weekly_rest')).toEqual([]);
+    expect(issuesOf(empFimContrato, 'consecutive_work')).toEqual([]);
+
+    // Caso 2: 21–27/12 (5x2): 5 dias trabalhados + 2 dias de Loja Fechada (LF)
+    const empDoisLf = empWithWorkDays([21, 22, 23, 24, 26], { 25: 'LF', 27: 'LF' });
+    expect(issuesOf(empDoisLf, 'weekly_rest')).toEqual([]);
+
+    // Caso 3: 21–27/12 (5x2): 5 dias trabalhados + 1 LF (25) + 1 N/A (27)
+    const empLfENa = empWithWorkDays([21, 22, 23, 24, 26], { 25: 'LF', 27: 'N/A' });
+    expect(issuesOf(empLfENa, 'weekly_rest')).toEqual([]);
+
+    // Avaliação da janela 5x2 também não acusa Falta em semana incompleta
+    const win14a20 = getFiveByTwoWeeksForMonth(2026, 11).find(w => w.startDate === '2026-12-14')!;
+    const evFimContrato = evaluateEmployeeFiveByTwoWindow(empFimContrato, win14a20.days, false);
+    expect(evFimContrato.status).toBe('ok');
+
+    // Ressalva: se acumular 7+ dias seguidos entre semanas (11,12,13 da semana anterior + 14,15,16,17 = 7 dias),
+    // o alerta de dias seguidos (consecutive_work) CONTINUA disparando mesmo com fim de contrato em 19–20!
+    const empStreakEntreSemanas = empWithWorkDays(
+      [11, 12, 13, 14, 15, 16, 17, 18],
+      { 19: 'N/A', 20: 'N/A' }
+    );
+    expect(issuesOf(empStreakEntreSemanas, 'weekly_rest')).toEqual([]);
+    expect(issuesOf(empStreakEntreSemanas, 'consecutive_work').length).toBeGreaterThanOrEqual(1);
+  });
+
   it('7+ dias corridos continua violação do teto legal CLT', () => {
     // T 14–20/12 (7 dias seguidos), folga 21.
     const emp = empWithWorkDays([14, 15, 16, 17, 18, 19, 20]);

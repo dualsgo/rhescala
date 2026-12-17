@@ -1954,9 +1954,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
           }}
         >
           <table className="w-full border-separate border-spacing-0">
-            <thead className="sticky top-0 z-40 bg-zinc-50 dark:bg-zinc-900 shadow-xs">
-              <tr className="bg-zinc-50 dark:bg-zinc-900/50">
-                <th className="sticky-scroll-shadow sticky top-0 left-0 z-[60] bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
+            <thead className="sticky top-0 z-40 bg-zinc-50 dark:bg-zinc-900 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-2px_rgba(0,0,0,0.45)]">
+              <tr className="bg-zinc-50 dark:bg-zinc-900">
+                <th className="sticky-scroll-shadow sticky top-0 left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
                   <div className="flex flex-col justify-center gap-1 min-h-[44px]">
                     {/* Linha 1: Título e Visibilidade de Ocultos */}
                     <div className="flex items-center justify-between">
@@ -2068,31 +2068,31 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   const isStoreClosed = closedDayDateSet.has(d.dateStr);
                   const isProtected = !d.isAdjacentMonth && Boolean(protectedConfig && protectedConfig[d.num]);
                   const isPast = d.dateStr < todayStr;
-                  const pastDimClass = filter !== 'week' && isPast && !isSelected && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale select-none' : '';
+                  const pastDimInnerClass = filter !== 'week' && isPast && !isSelected && (!isEditable || !allowRetroactive) ? 'opacity-45 grayscale select-none' : '';
                   const in5x2Win = Boolean(highlightedWeekWindow && highlightedWeekDateSet.has(d.dateStr));
                   const is5x2Start = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.startDate);
                   const is5x2End = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.endDate);
-                  const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
-                    ? 'opacity-35 hover:opacity-90 transition-opacity'
+                  const non5x2DimInnerClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
+                    ? 'opacity-45 hover:opacity-95 transition-opacity'
                     : '';
-                  const focusDimClass = focusSelectedDay && !isSelected ? 'opacity-40 hover:opacity-100 transition-opacity duration-150' : '';
-                  const focusHighlight = isSelected && focusSelectedDay ? 'bg-orange-500/15 ring-2 ring-orange-500 shadow-sm z-20' : isSelected ? 'bg-orange-500/10 ring-2 ring-inset ring-orange-500/30' : '';
+                  const focusHighlight = isSelected ? 'bg-orange-50 dark:bg-orange-950 ring-2 ring-inset ring-orange-500/50' : '';
                   const fiveByTwoHeaderFrame = in5x2Win
-                    ? `border-t-4 border-t-purple-600 bg-purple-50/70 dark:bg-purple-950/30 ${is5x2Start ? 'border-l-2 border-l-purple-600' : ''} ${is5x2End ? 'border-r-2 border-r-purple-600' : ''}`
+                    ? `border-t-4 border-t-purple-600 bg-purple-50 dark:bg-zinc-900 ${is5x2Start ? 'border-l-2 border-l-purple-600' : ''} ${is5x2End ? 'border-r-2 border-r-purple-600' : ''}`
                     : '';
 
                   return (
                     <th 
                       key={d.dateStr}
                       data-col-type={isStoreClosed ? 'closed' : d.isHoliday ? 'holiday' : d.isSunday ? 'sunday' : 'regular'}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         if (d.isAdjacentMonth) return;
                         if (isSelected && !isReadOnly) onOpenDayDetail(dayIdx);
                         else onSelectDay(dayIdx);
                       }}
                       data-adjacent-month={d.isAdjacentMonth || undefined}
                       title={d.isAdjacentMonth ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês' : undefined}
-                      className={`sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 ${d.isAdjacentMonth ? 'cursor-default opacity-65 saturate-50' : 'cursor-pointer'} transition-all ${
+                      className={`sticky top-0 z-40 border-b border-zinc-200 dark:border-zinc-800 ${d.isAdjacentMonth ? 'cursor-default' : 'cursor-pointer'} transition-colors ${
                         effectiveLayoutMode === 'cubes'
                           ? 'p-2.5 min-w-[116px] w-[calc((100%-240px)/7)]'
                           : 'p-2 min-w-[46px] w-[48px]'
@@ -2100,7 +2100,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         fiveByTwoHeaderFrame
                           ? fiveByTwoHeaderFrame
                           : isToday
-                          ? 'border-t-4 border-t-orange-500 bg-orange-500/10 dark:bg-orange-950/20'
+                          ? 'border-t-4 border-t-orange-500 bg-orange-50 dark:bg-zinc-900'
                           : isStoreClosed
                           ? 'border-t-4 border-t-slate-600 dark:border-t-slate-400 border-x border-x-slate-300 dark:border-x-zinc-700'
                           : d.isHoliday
@@ -2108,15 +2108,15 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           : d.isSunday
                           ? 'border-t-4 border-t-rose-500 border-x border-x-rose-200/90 dark:border-x-rose-900/60'
                           : ''
-                      } ${pastDimClass} ${non5x2DimClass} ${focusDimClass} ${
+                      } ${
                         focusHighlight 
                           ? focusHighlight 
                           : !fiveByTwoHeaderFrame && isStoreClosed
-                          ? 'bg-slate-200/90 dark:bg-zinc-800'
+                          ? 'bg-slate-200 dark:bg-zinc-800'
                           : !fiveByTwoHeaderFrame && d.isHoliday 
-                          ? 'bg-amber-100/80 dark:bg-amber-950/60' 
+                          ? 'bg-amber-100 dark:bg-amber-950' 
                           : !fiveByTwoHeaderFrame && d.isSunday
-                          ? 'bg-rose-100/70 dark:bg-rose-950/40'
+                          ? 'bg-rose-100 dark:bg-rose-950'
                           : !fiveByTwoHeaderFrame && isWeekend 
                           ? 'bg-zinc-100 dark:bg-zinc-900' 
                           : !fiveByTwoHeaderFrame
@@ -2124,7 +2124,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           : ''
                       }`}
                     >
-                      <div className="flex flex-col items-center gap-0.5 relative">
+                      <div className={`flex flex-col items-center gap-0.5 relative w-full h-full ${d.isAdjacentMonth ? 'opacity-60 saturate-50' : ''} ${pastDimInnerClass} ${non5x2DimInnerClass}`}>
                         <div className="flex items-center gap-1">
                           <span className={`text-[11px] font-bold uppercase ${isStoreClosed ? 'text-slate-700 dark:text-zinc-200 font-black' : d.isHoliday ? 'text-amber-800 dark:text-amber-300 font-black' : d.isSunday ? 'text-rose-600 dark:text-rose-400 font-black' : 'text-zinc-400'}`}>{d.weekday}</span>
                           {d.isAdjacentMonth && (
@@ -2816,7 +2816,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         }`}
                                       >
                                         {/* Topo do Cubo: Ciclo (Esq) + Domingo / Função (Dir) DENTRO do Cubo */}
-                                        <div className="flex items-center justify-between gap-1 w-full min-h-[18px] z-20">
+                                        <div className={`flex items-center justify-between gap-1 w-full min-h-[18px] z-10 ${isEditable && !isReadOnly && !isRowVerified ? 'pointer-events-none' : ''}`}>
                                           <div className="flex items-center gap-1 min-w-0">
                                             {sixByOneBadge && (
                                               <span
@@ -2867,7 +2867,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         </div>
 
                                         {/* Centro do Cubo: Símbolo Principal do Elemento (Turno) */}
-                                        <div className="flex flex-col items-center justify-center my-0.5 z-20">
+                                        <div className={`flex flex-col items-center justify-center my-0.5 z-10 ${isEditable && !isReadOnly && !isRowVerified ? 'pointer-events-none' : ''}`}>
                                           <button
                                             type="button"
                                             onClick={(e) => { e.stopPropagation(); onSelectDay(d.num - 1); }}
@@ -2919,7 +2919,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         </div>
 
                                         {/* Base do Cubo: Horário, Almoço / Legenda do Elemento e Pedido DENTRO do Cubo */}
-                                        <div className="flex flex-col items-center justify-end gap-0.5 w-full pt-1 border-t border-black/5 dark:border-white/5 z-20">
+                                        <div className={`flex flex-col items-center justify-end gap-0.5 w-full pt-1 border-t border-black/5 dark:border-white/5 z-10 ${isEditable && !isReadOnly && !isRowVerified ? 'pointer-events-none' : ''}`}>
                                           {isWorkingDay ? (
                                             <>
                                               <span className="text-[10px] font-bold tabular-nums leading-tight truncate max-w-full opacity-90">
@@ -2991,6 +2991,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           return (
                                             <select
                                               value={isWorkingShift(shift) ? 'T' : shift}
+                                              onClick={(e) => e.stopPropagation()}
                                               onChange={(e) => {
                                                 const val = e.target.value;
                                                 if (val === 'AT_PERIOD') {
@@ -3003,7 +3004,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                   onUpdateShift(emp.id, dayIdx, val as ShiftType);
                                                 }
                                               }}
-                                              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-50"
+                                              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
                                             >
                                               {shift === 'N/A' && <option value="N/A">Fora do Contrato (N/A)</option>}
                                               <option value="T">Trabalha (T)</option>
@@ -3185,6 +3186,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                         return (
                                           <select
                                             value={isWorkingShift(shift) ? 'T' : shift}
+                                            onClick={(e) => e.stopPropagation()}
                                             onChange={(e) => {
                                               const val = e.target.value;
                                               if (val === 'AT_PERIOD') {
@@ -3197,7 +3199,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                 onUpdateShift(emp.id, dayIdx, val as ShiftType);
                                               }
                                             }}
-                                            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-50"
+                                            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
                                           >
                                             {shift === 'N/A' && <option value="N/A">Fora do Contrato (N/A)</option>}
                                             <option value="T">Trabalha (T)</option>
@@ -3315,11 +3317,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 });
               })()}
             </tbody>
-            {/* Rodapé Fixo: Total em Turno (T) e Quantitativo por Turno (sem funções) */}
-            <tfoot className="sticky bottom-0 z-20 bg-white dark:bg-zinc-900 border-t-2 border-zinc-200 dark:border-zinc-800 shadow-xl">
+            {/* Rodapé Fixo (Congelado e 100% opaco): Total em Turno (T) e Quantitativo por Turno */}
+            <tfoot className="sticky bottom-0 z-40 bg-zinc-100 dark:bg-zinc-900 border-t-2 border-zinc-300 dark:border-zinc-700 shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.55)]">
               {/* Linha Principal: Total em Turno (T) */}
-              <tr className="bg-zinc-50 dark:bg-zinc-900 font-bold border-b border-zinc-200 dark:border-zinc-800">
-                <td className="sticky-scroll-shadow sticky bottom-0 left-0 z-30 bg-zinc-50 dark:bg-zinc-900 py-2 px-3 text-xs font-black uppercase text-zinc-700 dark:text-zinc-200 border-r border-zinc-200 dark:border-zinc-800 w-[240px] min-w-[240px] max-w-[240px]">
+              <tr className="bg-zinc-100 dark:bg-zinc-900 font-bold border-b border-zinc-200 dark:border-zinc-800">
+                <td className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 py-2.5 px-3 text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <Icon name="groups" className="text-orange-500 text-sm" />
@@ -3347,10 +3349,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   }).length;
                   const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
                   return (
-                    <td key={d.dateStr} data-adjacent-month={d.isAdjacentMonth || undefined} className={`sticky bottom-0 z-20 py-1.5 px-1 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${d.isAdjacentMonth ? 'opacity-65 saturate-50' : ''} ${
-                      isWeekend ? 'bg-zinc-100 dark:bg-zinc-900' : 'bg-zinc-50 dark:bg-zinc-900'
+                    <td key={d.dateStr} data-adjacent-month={d.isAdjacentMonth || undefined} className={`py-2 px-1 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
+                      isWeekend ? 'bg-zinc-200 dark:bg-zinc-800' : 'bg-zinc-100 dark:bg-zinc-900'
                     }`}>
-                      <span className="text-zinc-900 dark:text-zinc-100 font-extrabold">{count}</span>
+                      <span className={`${d.isAdjacentMonth ? 'text-zinc-400 dark:text-zinc-500' : 'text-zinc-900 dark:text-zinc-100'} font-extrabold`}>{count}</span>
                     </td>
                   );
                 })}
@@ -3396,8 +3398,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 return visibleShiftDefs.map(sd => {
                   const dayCounts = countsByShift.get(sd.id) || [];
                   return (
-                    <tr key={sd.id} data-footer-shift-row={sd.id} className="border-b border-zinc-100 dark:border-zinc-800/60 text-xs">
-                      <td className="sticky-scroll-shadow sticky left-0 z-30 bg-white dark:bg-zinc-900 py-1.5 px-3 border-r border-zinc-200 dark:border-zinc-800 w-[240px] min-w-[240px] max-w-[240px]">
+                    <tr key={sd.id} data-footer-shift-row={sd.id} className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-xs">
+                      <td className="sticky-scroll-shadow sticky left-0 z-50 bg-white dark:bg-zinc-900 py-1.5 px-3 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
                         <div className="flex items-center gap-2">
                           <span className={`w-2 h-2 rounded-full ${sd.dotClass}`} />
                           <span className="text-[11px] font-bold text-zinc-700 dark:text-zinc-200">{sd.label}</span>
@@ -3409,11 +3411,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         return (
                           <td
                             key={d.dateStr}
-                            className={`py-1 px-1 text-center text-[11px] tabular-nums border-b border-zinc-100 dark:border-zinc-800/60 ${
+                            className={`py-1.5 px-1 text-center text-[11px] tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
                               count > 0
                                 ? 'text-zinc-700 dark:text-zinc-200 font-semibold'
                                 : 'text-zinc-400 dark:text-zinc-600'
-                            } ${isWeekend ? 'bg-zinc-100/70 dark:bg-zinc-900/70' : ''}`}
+                            } ${isWeekend ? 'bg-zinc-100 dark:bg-zinc-950' : 'bg-white dark:bg-zinc-900'}`}
                             title={`${count} colaborador(es) no turno ${sd.label} em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}`}
                           >
                             {count}

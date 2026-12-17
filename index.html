@@ -22,6 +22,36 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <style>
         :root {
+            /* Cores semânticas (60/30/10 — Zinc + Orange Ri Happy) */
+            --color-primary: #f97316;
+            --color-primary-hover: #ea580c;
+            --color-secondary: #64748b;
+            --color-success: #16a34a;
+            --color-error: #dc2626;
+            --color-warning: #d97706;
+            --color-background: #fafafa;
+            --color-surface: #ffffff;
+            --color-surface-subtle: #f4f4f5;
+            --color-text: #18181b;
+            --color-muted: #71717a;
+            --color-border: #e4e4e7;
+
+            /* Escala de espaçamento (múltiplos de 4px / 8px) */
+            --space-1: 4px;
+            --space-2: 8px;
+            --space-3: 12px;
+            --space-4: 16px;
+            --space-6: 24px;
+            --space-8: 32px;
+            --space-12: 48px;
+
+            /* Bordas e elevação */
+            --radius-sm: 6px;
+            --radius-md: 10px;
+            --radius-lg: 16px;
+            --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06);
+
+            /* Microinterações e curvas de movimento (150–250ms) */
             --dur-instant: 75ms;
             --dur-fast: 150ms;
             --dur-ui: 210ms;
@@ -30,15 +60,24 @@
             --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
             --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
         }
+        .dark {
+            --color-background: #09090b;
+            --color-surface: #18181b;
+            --color-surface-subtle: #27272a;
+            --color-text: #fafafa;
+            --color-muted: #a1a1aa;
+            --color-border: #27272a;
+            --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
+        }
         body {
             font-family: 'Plus Jakarta Sans', sans-serif;
-            background-color: #fafafa;
-            color: #18181b;
-            transition: background-color 0.3s ease, color 0.3s ease;
+            background-color: var(--color-background);
+            color: var(--color-text);
+            transition: background-color 0.25s ease, color 0.25s ease;
         }
         .dark body {
-            background-color: #09090b;
-            color: #fafafa;
+            background-color: var(--color-background);
+            color: var(--color-text);
         }
         :focus-visible {
             outline: 2px solid #f97316;

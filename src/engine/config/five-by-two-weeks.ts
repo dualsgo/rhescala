@@ -250,6 +250,20 @@ export function evaluateEmployeeFiveByTwoWindow(
     };
   }
 
+  // Semana incompleta (<= 5 dias disponíveis devido a 2+ dias de LF ou fim de contrato/afastamento):
+  // não exige folgas regulares na semana (mantendo apenas o teto de 6 dias seguidos entre semanas).
+  if (legalAwayCount + lfCount >= 2) {
+    return {
+      status: 'ok',
+      restCount,
+      workCount,
+      lfCount,
+      legalAwayCount,
+      badgeText: 'OK (Parcial)',
+      tooltip: `Semana incompleta (${workCount} dia(s) trabalhado(s) e ${legalAwayCount + lfCount} dia(s) de loja fechada/fora de contrato): não exige folga semanal adicional.`,
+    };
+  }
+
   if (restCount === 2) {
     return {
       status: 'ok',
