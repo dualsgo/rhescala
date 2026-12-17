@@ -5,6 +5,11 @@ import { Icon } from './Icon';
 import { useDialog } from '../contexts/DialogContext';
 import { apiStore } from '../src/gas-api';
 import { toLocalISODate } from '../src/utils/date';
+import {
+  buildPontoExportPayload,
+  getDefaultPayrollClosingMonth,
+  getPayrollPeriodDates,
+} from '../src/utils/pontoExport';
 
 interface DataManagerProps {
   syncStatus: SyncStatus;
@@ -67,6 +72,40 @@ export const DataManager: React.FC<DataManagerProps> = ({
   const { showDialog } = useDialog();
   const [isUpdatingPass, setIsUpdatingPass] = useState(false);
   const [passForm, setPassForm] = useState({ role: 'admin' as 'admin' | 'viewer', currentAdminPassword: '', password: '' });
+  const [pontoClosingMonth, setPontoClosingMonth] = useState<string>(() => getDefaultPayrollClosingMonth());
+
+  const pontoPeriodPreview = (() => {
+    const [yStr, mStr] = pontoClosingMonth.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    if (!y || !m) return null;
+    const days = getPayrollPeriodDates(y, m);
+    return {
+      inicio: days[0]?.br || '',
+      fim: days[days.length - 1]?.br || '',
+      inicioISO: days[0]?.iso || '',
+      fimISO: days[days.length - 1]?.iso || '',
+    };
+  })();
+
+  const handleExportPontoSinergy = () => {
+    const [yStr, mStr] = pontoClosingMonth.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    if (!y || !m) return;
+
+    const payload = buildPontoExportPayload(employees, y, m);
+    const dataStr = JSON.stringify(payload, null, 2);
+    const dataBlob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(dataBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `escala_ponto_${payload.periodo.inicioISO}_a_${payload.periodo.fimISO}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const handleExportBackup = () => {
     const backupData = {
@@ -383,6 +422,38 @@ export const DataManager: React.FC<DataManagerProps> = ({
                 <Icon name="analytics" className="text-base" />
                 Exportar Escala para Vendas (.json)
               </button>
+
+              {/* Exportação de Conferência de Ponto (SinergyRH / Tampermonkey) */}
+              <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <Icon name="schedule" className="text-base text-teal-600 dark:text-teal-400" />
+                    <span className="text-[11px] font-black uppercase tracking-wider text-teal-800 dark:text-teal-300">
+                      Conferência de Ponto (16 a 15)
+                    </span>
+                  </div>
+                  <input
+                    type="month"
+                    aria-label="Mês de fechamento da folha"
+                    value={pontoClosingMonth}
+                    onChange={(e) => setPontoClosingMonth(e.target.value)}
+                    className="bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-700 rounded-lg px-2 py-1 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                {pontoPeriodPreview && (
+                  <p className="text-[11px] font-bold text-teal-700/80 dark:text-teal-300/80">
+                    Período da folha: <strong>{pontoPeriodPreview.inicio}</strong> até <strong>{pontoPeriodPreview.fim}</strong>
+                  </p>
+                )}
+                <button
+                  onClick={handleExportPontoSinergy}
+                  disabled={!pontoPeriodPreview}
+                  className="flex items-center justify-center gap-2 w-full py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl font-bold uppercase text-[11px] tracking-widest transition-colors shadow-sm"
+                >
+                  <Icon name="fact_check" className="text-base" />
+                  Exportar Ponto SinergyRH (.json)
+                </button>
+              </div>
               
               {onExportScheduleCsv && (
                 <button onClick={onExportScheduleCsv} className="flex items-center justify-center gap-2 w-full py-3 bg-slate-900 hover:bg-black dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white rounded-xl font-bold uppercase text-[11px] tracking-widest transition-all shadow-sm group">
