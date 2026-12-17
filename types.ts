@@ -161,6 +161,7 @@ export type InactiveReason = 'fim_contrato' | 'demissao' | 'outro';
 export interface Employee {
   id: string;
   name: string;
+  matricula?: string; // Matrícula oficial do ponto (ex.: SinergyRH)
   isYoungApprentice: boolean;
   contractType?: 'CLT' | 'Sazonal';
   jornada?: '6x1' | '5x2';

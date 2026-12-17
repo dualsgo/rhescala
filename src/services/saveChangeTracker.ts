@@ -108,6 +108,20 @@ export function computeEmployeeSaveDiffs(
       });
     }
 
+    const prevMatricula = (prev.matricula || '').trim();
+    const currMatricula = (curr.matricula || '').trim();
+    if (prevMatricula !== currMatricula) {
+      diffs.push({
+        id: `matricula-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'employee',
+        before: prevMatricula || '(sem matrícula)',
+        after: currMatricula || '(sem matrícula)',
+        summary: `${curr.name}: matrícula atualizada (${prevMatricula || 'vazio'} → ${currMatricula || 'vazio'})`,
+      });
+    }
+
     const monthKeys = new Set<string>([
       ...Object.keys(prev.shifts || {}),
       ...Object.keys(curr.shifts || {}),

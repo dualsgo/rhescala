@@ -695,7 +695,7 @@ const App: React.FC = () => {
     setEmployees(prev => prev.filter(emp => emp.id !== empId));
   }, [setEmployees]);
 
-  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string) => {
+  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string, matricula?: string) => {
     let preferredDayOff = preferredDayOffParam === 'Nenhum' ? '' : (preferredDayOffParam || '');
     let preferredDayOff2 = preferredDayOff2Param === 'Nenhum' ? '' : (preferredDayOff2Param || '');
     if (cargo === 'Estoquista' || cargo === 'Estoque') preferredDayOff = 'Domingo';
@@ -715,6 +715,7 @@ const App: React.FC = () => {
       ...PLACEHOLDER_EMPLOYEE,
       id: Math.random().toString(36).substring(2, 9),
       name,
+      matricula: matricula?.trim() || undefined,
       isYoungApprentice: isYoung,
       courseDay: isYoung ? courseDay : undefined,
       contractType: contractType || 'CLT',

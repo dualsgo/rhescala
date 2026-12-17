@@ -33,7 +33,8 @@ interface TeamViewProps {
     secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio',
     workPeriod?: string,
     preferredDayOff?: string,
-    preferredDayOff2?: string
+    preferredDayOff2?: string,
+    matricula?: string
   ) => void;
   onClose?: () => void;
   initialEditingEmpId?: string | null;
@@ -178,12 +179,14 @@ interface AddEmployeeModalProps {
     secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio',
     workPeriod?: string,
     preferredDayOff?: string,
-    preferredDayOff2?: string
+    preferredDayOff2?: string,
+    matricula?: string
   ) => void;
 }
 
 const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmployee }) => {
   const [newName, setNewName] = useState('');
+  const [newMatricula, setNewMatricula] = useState('');
   const [isYoung, setIsYoung] = useState(false);
   const [courseDay, setCourseDay] = useState('Segunda-feira');
   const [newCargo, setNewCargo] = useState<EmployeeCargo>('Apoio');
@@ -227,7 +230,8 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
           newSecondaryRole,
           newWorkPeriod,
           newPreferredDayOff,
-          newPreferredDayOff2 !== newPreferredDayOff ? newPreferredDayOff2 : 'Nenhum'
+          newPreferredDayOff2 !== newPreferredDayOff ? newPreferredDayOff2 : 'Nenhum',
+          newMatricula.trim() || undefined
         );
         onClose();
       }
@@ -258,17 +262,31 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
 
         {/* Modal Form Body */}
         <form onSubmit={handleAddSubmit} className="overflow-y-auto custom-scrollbar p-5 sm:p-6 space-y-4 flex-1">
-          <div>
-            <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo *</label>
-            <input 
-              autoFocus 
-              required
-              type="text" 
-              value={newName} 
-              onChange={(e) => setNewName(e.target.value)} 
-              className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-3 font-bold text-sm text-slate-800 dark:text-zinc-100 focus:ring-2 focus:ring-orange-500 outline-none uppercase" 
-              placeholder="Ex: João da Silva" 
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo *</label>
+              <input 
+                autoFocus 
+                required
+                type="text" 
+                value={newName} 
+                onChange={(e) => setNewName(e.target.value)} 
+                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-3 font-bold text-sm text-slate-800 dark:text-zinc-100 focus:ring-2 focus:ring-orange-500 outline-none uppercase" 
+                placeholder="Ex: João da Silva" 
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Matrícula (Ponto)</label>
+              <input 
+                type="text" 
+                inputMode="numeric"
+                aria-label="Matrícula do colaborador"
+                value={newMatricula} 
+                onChange={(e) => setNewMatricula(e.target.value)} 
+                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-3 font-bold text-sm text-slate-800 dark:text-zinc-100 focus:ring-2 focus:ring-orange-500 outline-none tabular-nums" 
+                placeholder="Ex: 110883" 
+              />
+            </div>
           </div>
 
           <div>
@@ -781,16 +799,31 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                 )}
               </div>
 
-              <div>
-                <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo</label>
-                <input
-                  type="text"
-                  disabled={isReadOnly}
-                  value={employee.name}
-                  onChange={(e) => onUpdateEmployee(employee.id, { name: e.target.value })}
-                  placeholder="Nome do colaborador"
-                  className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-black text-slate-900 dark:text-zinc-100 uppercase outline-none focus:ring-2 focus:ring-orange-500/20"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo</label>
+                  <input
+                    type="text"
+                    disabled={isReadOnly}
+                    value={employee.name}
+                    onChange={(e) => onUpdateEmployee(employee.id, { name: e.target.value })}
+                    placeholder="Nome do colaborador"
+                    className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-black text-slate-900 dark:text-zinc-100 uppercase outline-none focus:ring-2 focus:ring-orange-500/20"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Matrícula (Ponto)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Matrícula do colaborador"
+                    disabled={isReadOnly}
+                    value={employee.matricula || ''}
+                    onChange={(e) => onUpdateEmployee(employee.id, { matricula: e.target.value.trim() || undefined })}
+                    placeholder="Ex: 110883"
+                    className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-black text-slate-900 dark:text-zinc-100 tabular-nums outline-none focus:ring-2 focus:ring-orange-500/20"
+                  />
+                </div>
               </div>
 
               <div>
@@ -1608,6 +1641,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
       const normalizedRole = normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
       const matchesSearch =
         emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (emp.matricula || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         normalizedRole.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (emp.workPeriod || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         emp.id.toLowerCase().includes(searchTerm.toLowerCase());
@@ -1950,6 +1984,11 @@ export const TeamView: React.FC<TeamViewProps> = ({
                             <span className={`text-[11px] font-black uppercase px-2 py-0.5 rounded-md border ${meta.badgeColor}`}>
                               {meta.label} ({meta.code})
                             </span>
+                            {emp.matricula && (
+                              <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 tabular-nums">
+                                Mat. {emp.matricula}
+                              </span>
+                            )}
                             {emp.secondaryRole && (
                               <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
                                 2ª: {emp.secondaryRole}
