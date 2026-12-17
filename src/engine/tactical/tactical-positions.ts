@@ -47,14 +47,22 @@ export function isEmployeeVendasEligible(emp: Employee): boolean {
 }
 
 /**
- * Resolve e aloca de forma balanceada as funções da equipe presente em um determinado dia,
- * separando por coortes de turno (Abertura vs. Fechamento) e executando a cascata operacional:
- * 1. Especialistas Fixos (Estoque e Fiscal)
- * 2. Aprendizes em Apoio
- * 3. 1 Caixa obrigatório por turno com rodízio proporcional
- * 4. Pelo menos 2 Vendedores por turno
- * 5. Ativação de Pacote por excedente (N >= 4)
- * 6. Escalonamento de alta equipe (Vendas adicionais, Apoio ou 2º Caixa)
+ * Resolve e aloca de forma balanceada as funções diárias (Caixa, Atendente/'Vendas',
+ * Pacote e Apoio) da equipe presente em um determinado dia, diferenciando Cargo (Equipe)
+ * de Função (Escala/WhatsApp):
+ *
+ * 1. Aprendiz, Estoquista (Estoque) e Fiscal são SEMPRE alocados na função `Apoio`.
+ * 2. Prioridade por turno (Abertura e Fechamento):
+ *    - 1 Caixa obrigatório por turno (mínimo 2 Caixas no dia).
+ *    - Até 2 Atendentes ('Vendas') por turno (núcleo prioritário de 3 por turno;
+ *      no dia inteiro mínimo 3 Atendentes: 1 Abertura + 2 Fechamento).
+ * 3. Pacote (excedente após núcleo prioritário):
+ *    - Preferência para Fechamento e fins de semana (Sáb/Dom) ou picos: ativa a partir de 4 pessoas regulares no turno.
+ *    - Na Abertura em dias úteis: só ativa Pacote se o turno atingir pelo menos 5 pessoas no total
+ *      (caso contrário, o excedente vira Apoio).
+ * 4. Apoio & Atendentes extras:
+ *    - Garante 1 Apoio no turno quando sobram pessoas (se já não houver Apoio fixo).
+ *    - Demais excedentes reforçam Atendente ('Vendas').
  */
 export function resolveTacticalDay(
   activeEmps: Employee[],
@@ -74,6 +82,29 @@ export function resolveTacticalDay(
     pacote: {}
   };
 
+  // Detecta se é fim de semana (Sábado ou Domingo)
+  let isWeekend = Boolean(isSunday);
+  if (monthKey && dayIdx !== undefined) {
+    const [yStr, mStr] = monthKey.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (y && m) {
+      const dow = new Date(y, m - 1, dayIdx + 1).getDay();
+      isWeekend = dow === 0 || dow === 6;
+    }
+  }
+
+  const classifyEmpShift = (emp: Employee): 'Abertura' | 'Fechamento' | 'Intermediário' => {
+    let hourStr = emp.workPeriod || '';
+    if (monthKey !== undefined && dayIdx !== undefined && emp.dailyHours?.[monthKey]?.[dayIdx]) {
+      hourStr = emp.dailyHours[monthKey][dayIdx];
+    }
+    const classification = getShiftClassification(hourStr, isSunday, settings);
+    if (classification === 'Abertura') return 'Abertura';
+    if (classification === 'Fechamento') return 'Fechamento';
+    return 'Intermediário';
+  };
+
   // 1. Filtrar presentes em trabalho
   const workingEmps: Employee[] = [];
   for (const emp of activeEmps) {
@@ -85,26 +116,27 @@ export function resolveTacticalDay(
     workingEmps.push(emp);
   }
 
-  // 2. Segregação de Especialistas Fixos e Posições Manuais
+  // 2. Segregação de Posições Manuais e Apoios Fixos (Aprendiz, Estoquista e Fiscal -> sempre 'Apoio')
   const poolEmps: Employee[] = [];
+  const fixedApoioCount: Record<'Abertura' | 'Fechamento', number> = {
+    Abertura: 0,
+    Fechamento: 0,
+  };
+
   for (const emp of workingEmps) {
     if (monthKey !== undefined && dayIdx !== undefined && emp.tacticalPositions?.[monthKey]?.[dayIdx]) {
-      result[emp.id] = normalizeEmployeeRole(emp.tacticalPositions[monthKey][dayIdx]);
+      const manual = normalizeEmployeeRole(emp.tacticalPositions[monthKey][dayIdx]);
+      result[emp.id] = (manual === 'Estoque' || manual === 'Fiscal') ? 'Apoio' : manual;
       continue;
     }
 
     const canonical = normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
 
-    if (canonical === 'Estoque') {
-      result[emp.id] = 'Estoque';
-      continue;
-    }
-    if (canonical === 'Fiscal') {
-      result[emp.id] = 'Fiscal';
-      continue;
-    }
-    if (emp.isYoungApprentice) {
+    if (emp.isYoungApprentice || canonical === 'Estoque' || canonical === 'Fiscal') {
       result[emp.id] = 'Apoio';
+      const shiftGroup = classifyEmpShift(emp);
+      if (shiftGroup === 'Abertura') fixedApoioCount.Abertura++;
+      else fixedApoioCount.Fechamento++;
       continue;
     }
 
@@ -119,14 +151,10 @@ export function resolveTacticalDay(
   const intermediario: Employee[] = [];
 
   for (const emp of poolEmps) {
-    let hourStr = emp.workPeriod || '';
-    if (monthKey !== undefined && dayIdx !== undefined && emp.dailyHours?.[monthKey]?.[dayIdx]) {
-      hourStr = emp.dailyHours[monthKey][dayIdx];
-    }
-    const classification = getShiftClassification(hourStr, isSunday, settings);
-    if (classification === 'Abertura') {
+    const shiftGroup = classifyEmpShift(emp);
+    if (shiftGroup === 'Abertura') {
       abertura.push(emp);
-    } else if (classification === 'Fechamento') {
+    } else if (shiftGroup === 'Fechamento') {
       fechamento.push(emp);
     } else {
       intermediario.push(emp);
@@ -143,9 +171,11 @@ export function resolveTacticalDay(
   }
 
   // 4. Execução da Cascata por Turno
-  const allocateTurnoCohort = (cohort: Employee[]) => {
+  const allocateTurnoCohort = (cohort: Employee[], turno: 'Abertura' | 'Fechamento') => {
     if (cohort.length === 0) return;
     const N = cohort.length;
+    const fixedApoios = fixedApoioCount[turno];
+    const turnoTotal = N + fixedApoios;
     const remaining = [...cohort];
 
     // Helper de eleição de candidato com pontuação
@@ -154,14 +184,11 @@ export function resolveTacticalDay(
       predicateSecondary: (e: Employee) => boolean,
       metricKey?: 'caixa' | 'pacote'
     ): Employee => {
-      // 1ª prioridade: primária
       const primaryMatches = remaining.filter(predicatePrimary);
-      // 2ª prioridade: secundária
       const secondaryMatches = remaining.filter(predicateSecondary);
 
       const poolToUse = primaryMatches.length > 0 ? primaryMatches : (secondaryMatches.length > 0 ? secondaryMatches : remaining);
 
-      // Desempate por menor acúmulo na função no mês
       if (metricKey) {
         poolToUse.sort((a, b) => {
           const countA = counts[metricKey][a.id] || 0;
@@ -186,21 +213,29 @@ export function resolveTacticalDay(
     result[cashier.id] = 'Caixa';
     counts.caixa[cashier.id] = (counts.caixa[cashier.id] || 0) + 1;
 
-    // Passo B — Garantir até 2 Vendedores no Turno (se N >= 2)
-    const neededVendas = Math.min(2, remaining.length);
-    for (let i = 0; i < neededVendas; i++) {
-      const seller = pickBest(
+    // Passo B — Garantir até 2 Atendentes ('Vendas') no Turno (núcleo prioritário de 3)
+    const neededAtendentes = Math.min(2, remaining.length);
+    for (let i = 0; i < neededAtendentes; i++) {
+      const attendant = pickBest(
         e => (e.primaryRole || e.cargo || e.role) === 'Vendas',
         e => isEmployeeVendasEligible(e)
       );
-      result[seller.id] = 'Vendas';
+      result[attendant.id] = 'Vendas';
     }
 
     if (remaining.length === 0) return;
 
-    // Passo C — Ativar Pacote por Excedente (4ª vaga do turno: N >= 4)
-    // Se ainda restar colaboradores e o turno total era >= 4, a 4ª vaga assume Pacote
-    if (N >= 4 && remaining.length > 0) {
+    // Passo C — Pacote por excedente (preferência para Fechamento e fins de semana/picos)
+    // - Fechamento, Sáb/Dom ou pico: ativa Pacote quando N >= 4 (já cumpriu 1 Caixa + 2 Atendentes)
+    // - Abertura em dia útil: exige turnoTotal >= 5; se turnoTotal === 4, a 4ª vaga vira Apoio
+    const canActivatePacote =
+      turno === 'Fechamento' || isWeekend || Boolean(isProtectedPeak)
+        ? N >= 4
+        : turnoTotal >= 5;
+
+    let hasApoioInTurno = fixedApoios > 0;
+
+    if (canActivatePacote && remaining.length > 0) {
       const packer = pickBest(
         e => (e.primaryRole || e.cargo || e.role) === 'Pacote',
         e => isEmployeePacoteEligible(e),
@@ -208,37 +243,35 @@ export function resolveTacticalDay(
       );
       result[packer.id] = 'Pacote';
       counts.pacote[packer.id] = (counts.pacote[packer.id] || 0) + 1;
+    } else if (!canActivatePacote && remaining.length > 0) {
+      // Não atingiu o critério para Pacote -> vira Apoio
+      const apoio = pickBest(
+        e => normalizeEmployeeRole(e.primaryRole || e.cargo || e.role) === 'Apoio',
+        e => e.secondaryRole === 'Apoio'
+      );
+      result[apoio.id] = 'Apoio';
+      hasApoioInTurno = true;
     }
 
-    // Passo D — Escalonamento de Alta Equipe (vagas restantes)
+    // Passo D — Garantir 1 Apoio se ainda não houver Apoio no turno e sobrar gente
+    if (!hasApoioInTurno && remaining.length > 0) {
+      const apoio = pickBest(
+        e => normalizeEmployeeRole(e.primaryRole || e.cargo || e.role) === 'Apoio',
+        e => e.secondaryRole === 'Apoio'
+      );
+      result[apoio.id] = 'Apoio';
+      hasApoioInTurno = true;
+    }
+
+    // Passo E — Demais excedentes reforçam Atendente ('Vendas')
     while (remaining.length > 0) {
-      // Se for dia de pico protegido e houver candidato apto a 2º Caixa
-      if (isProtectedPeak && remaining.some(isEmployeeCaixaEligible)) {
-        const secondCashier = pickBest(
-          e => (e.primaryRole || e.cargo || e.role) === 'Caixa',
-          e => isEmployeeCaixaEligible(e),
-          'caixa'
-        );
-        result[secondCashier.id] = 'Caixa';
-        counts.caixa[secondCashier.id] = (counts.caixa[secondCashier.id] || 0) + 1;
-        continue;
-      }
-
-      // Vendedor adicional ou Apoio
       const nextEmp = remaining.shift()!;
-      const primary = normalizeEmployeeRole(nextEmp.primaryRole || nextEmp.cargo || nextEmp.role);
-      const secondary = nextEmp.secondaryRole ? normalizeEmployeeRole(nextEmp.secondaryRole) : undefined;
-
-      if (primary === 'Apoio' || secondary === 'Apoio') {
-        result[nextEmp.id] = 'Apoio';
-      } else {
-        result[nextEmp.id] = 'Vendas';
-      }
+      result[nextEmp.id] = 'Vendas';
     }
   };
 
-  allocateTurnoCohort(abertura);
-  allocateTurnoCohort(fechamento);
+  allocateTurnoCohort(abertura, 'Abertura');
+  allocateTurnoCohort(fechamento, 'Fechamento');
 
   return result;
 }

@@ -41,9 +41,9 @@ export const TACTICAL_ROLE_MAP: Record<string, {
   Vendas: {
     positionCode: 'VEND',
     roleCode: 'VEND',
-    positionLabel: 'Vendas',
-    roleLabel: 'Vendas',
-    shortRoleLabel: 'Vendas',
+    positionLabel: 'Atendente',
+    roleLabel: 'Atendente',
+    shortRoleLabel: 'Atendente',
     colorBg: 'bg-emerald-600',
     colorText: 'text-white',
     colorRing: 'ring-emerald-400',

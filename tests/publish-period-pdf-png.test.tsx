@@ -179,7 +179,7 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(page1TableQ2.textContent).toContain('LF');
   });
 
-  it('3. AnalysisPanel (#individual-calendar-capture) suporta 1ª/2ª Quinzena, Semana (PNG) e Mensal 5x2 didático (Segunda a Domingo)', () => {
+  it('3. AnalysisPanel (#individual-calendar-capture) remove Quinzenas e Equipe Completa, suporta Período Específico entre meses (Folha 16→15), Semana (PNG) e Mensal 5x2', () => {
     const emp = makeDec2026Employee();
 
     act(() => {
@@ -196,17 +196,20 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     const captureBox = container.querySelector('#individual-calendar-capture') as HTMLElement;
     expect(captureBox).toBeTruthy();
 
-    // 1) Seleciona 1ª Quinzena (01–15): 13 dias trabalhados e 2 folgas
-    clickButtonContainingText(container, /1ª Quinzena \(01–15\)/i);
-    expect(captureBox.textContent).toContain('1ª Quinzena (01 a 15 de Dezembro de 2026)');
-    expect(captureBox.textContent).toContain('13 dias');
+    // Quinzenas e Equipe Completa foram removidos do Modo Análise
+    const allButtonsText = Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim() || '');
+    expect(allButtonsText.some(t => /1ª Quinzena/i.test(t))).toBe(false);
+    expect(allButtonsText.some(t => /2ª Quinzena/i.test(t))).toBe(false);
+    expect(allButtonsText.some(t => /Equipe Completa/i.test(t))).toBe(false);
 
-    // 2) Seleciona 2ª Quinzena (16–31): 11 trabalhados, 1 LF (não conta como folga), 4 folgas
-    clickButtonContainingText(container, /2ª Quinzena \(16–31\)/i);
-    expect(captureBox.textContent).toContain('2ª Quinzena (16 a 31 de Dezembro de 2026)');
-    expect(captureBox.textContent).toContain('11 dias');
+    // 1) Seleciona Período Específico (Folha): padrão 16/12/2026 a 15/01/2027 (31 dias entre meses)
+    clickButtonContainingText(container, /Período Específico/i);
+    expect(captureBox.textContent).toContain('Período Folha • 16/12/2026 a 15/01/2027 (31 dias)');
+    expect(captureBox.textContent).toContain('16/12');
+    expect(captureBox.textContent).toContain('01/01');
+    expect(captureBox.textContent).toContain('15/01');
 
-    // 3) Seleciona Semana (PNG) e seleciona o ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
+    // 2) Seleciona Semana (PNG) e seleciona o ciclo 14/12–20/12 de Segunda a Domingo (5 Trab. • 2 Folgas)
     clickButtonContainingText(container, /Semana \(PNG\)/i);
     clickButtonContainingText(container, '14/12–20/12');
     expect(captureBox.textContent).toContain('Ciclo Semanal 5x2 • Segunda a Domingo (14/12–20/12)');

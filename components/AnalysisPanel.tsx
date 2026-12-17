@@ -86,6 +86,36 @@ interface StandardWeekOption {
   label: string;
 }
 
+const SHORT_MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+function toIsoYmd(year: number, month: number, day: number): string {
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function parseIsoYmd(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function formatBrDate(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatShortBrDate(iso: string): string {
+  const [, m, d] = iso.split('-');
+  return `${d}/${m}`;
+}
+
+function getPayrollRange(year: number, month: number, offsetMonths: 0 | -1): { startDate: string; endDate: string } {
+  const startBase = new Date(year, month + offsetMonths, 16);
+  const endBase = new Date(year, month + offsetMonths + 1, 15);
+  return {
+    startDate: toIsoYmd(startBase.getFullYear(), startBase.getMonth(), startBase.getDate()),
+    endDate: toIsoYmd(endBase.getFullYear(), endBase.getMonth(), endBase.getDate()),
+  };
+}
+
 export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   employees,
   currentMY,
@@ -100,7 +130,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   publishConfig,
   onPublishConfigChange,
 }) => {
-  const [viewMode, setViewMode] = useState<'individual' | 'team'>('individual');
   const [calendarMode, setCalendarMode] = useState<'edit' | 'preview'>(onUpdateShift ? 'edit' : 'preview');
   const [searchTerm, setSearchTerm] = useState('');
   const [localPublishConfig, setLocalPublishConfig] = useState<SchedulePublishConfig>(
@@ -143,11 +172,72 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     });
   }, [currentMY.year, currentMY.month, customHolidays]);
 
-  // Na visão de equipe, modos exclusivos de PNG individual caem graciosamente para Mês Completo
+  // Quinzenas antigas (q1/q2) caem graciosamente para custom_range
   const effectivePeriodType: SchedulePublishPeriodType =
-    viewMode === 'team' && (activeConfig.periodType === 'week_5x2' || activeConfig.periodType === 'monthly_5x2')
-      ? 'full_month'
+    activeConfig.periodType === 'q1' || activeConfig.periodType === 'q2'
+      ? 'custom_range'
       : activeConfig.periodType;
+
+  // Presets de folha (16 de um mês até 15 do mês seguinte)
+  const currentPayrollRange = useMemo(
+    () => getPayrollRange(currentMY.year, currentMY.month, 0),
+    [currentMY.year, currentMY.month]
+  );
+  const prevPayrollRange = useMemo(
+    () => getPayrollRange(currentMY.year, currentMY.month, -1),
+    [currentMY.year, currentMY.month]
+  );
+
+  // Intervalo de datas YYYY-MM-DD quando em Período Específico (suporta virada entre meses, ex.: 16→15)
+  const customDateRange = useMemo<{ startDate: string; endDate: string; dayCount: number; crossesMonths: boolean } | null>(() => {
+    if (effectivePeriodType !== 'custom_range') return null;
+
+    let rawStart = activeConfig.startDate;
+    let rawEnd = activeConfig.endDate;
+
+    if (!rawStart || !rawEnd) {
+      if (activeConfig.startDay && activeConfig.endDay) {
+        const s = Math.min(daysInMonth, Math.max(1, activeConfig.startDay));
+        const e = Math.min(daysInMonth, Math.max(1, activeConfig.endDay));
+        rawStart = toIsoYmd(currentMY.year, currentMY.month, Math.min(s, e));
+        rawEnd = toIsoYmd(currentMY.year, currentMY.month, Math.max(s, e));
+      } else {
+        rawStart = currentPayrollRange.startDate;
+        rawEnd = currentPayrollRange.endDate;
+      }
+    }
+
+    const startDate = rawStart <= rawEnd ? rawStart : rawEnd;
+    const endDate = rawStart <= rawEnd ? rawEnd : rawStart;
+    const d1 = parseIsoYmd(startDate);
+    const d2 = parseIsoYmd(endDate);
+    const diffDays = Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1;
+    const clampedCount = Math.min(62, Math.max(1, diffDays));
+    const clampedEndDate =
+      diffDays > 62
+        ? (() => {
+            const c = new Date(d1.getFullYear(), d1.getMonth(), d1.getDate() + 61);
+            return toIsoYmd(c.getFullYear(), c.getMonth(), c.getDate());
+          })()
+        : endDate;
+
+    return {
+      startDate,
+      endDate: clampedEndDate,
+      dayCount: clampedCount,
+      crossesMonths: startDate.slice(0, 7) !== clampedEndDate.slice(0, 7),
+    };
+  }, [
+    effectivePeriodType,
+    activeConfig.startDate,
+    activeConfig.endDate,
+    activeConfig.startDay,
+    activeConfig.endDay,
+    daysInMonth,
+    currentMY.year,
+    currentMY.month,
+    currentPayrollRange,
+  ]);
 
   // Índice selecionado para o modo Semana (PNG)
   const selectedWeekIdx = useMemo(() => {
@@ -163,10 +253,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
     return 0;
   }, [activeConfig.weekCycleIndex, fiveByTwoWindows, standardMonthWeeks]);
 
-  // Intervalo de dias dentro do mês corrente (para full_month, q1, q2 e custom_range)
+  // Intervalo de dias dentro do mês corrente (para full_month e week_5x2 fallback)
   const [periodStartDay, periodEndDay] = useMemo<[number, number]>(() => {
-    if (effectivePeriodType === 'q1') return [1, Math.min(15, daysInMonth)];
-    if (effectivePeriodType === 'q2') return [Math.min(16, daysInMonth), daysInMonth];
     if (effectivePeriodType === 'custom_range') {
       const s = Math.min(daysInMonth, Math.max(1, activeConfig.startDay || 1));
       const e = Math.min(daysInMonth, Math.max(1, activeConfig.endDay || daysInMonth));
@@ -239,6 +327,37 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
             hasMonthData: !d.isAdjacentMonth || Boolean(emp.shifts[d.monthKey]),
           });
         }
+      }
+      return slots;
+    }
+
+    if (effectivePeriodType === 'custom_range' && customDateRange) {
+      const slots: EvaluatedDaySlot[] = [];
+      const cursor = parseIsoYmd(customDateRange.startDate);
+      const end = parseIsoYmd(customDateRange.endDate);
+      const holidaysByYear = new Map<number, Set<string>>();
+      const getHolSet = (yr: number) => {
+        if (!holidaysByYear.has(yr)) {
+          holidaysByYear.set(yr, buildHolidaySet(yr, customHolidays));
+        }
+        return holidaysByYear.get(yr)!;
+      };
+
+      while (cursor <= end && slots.length < 62) {
+        const y = cursor.getFullYear();
+        const m = cursor.getMonth();
+        const d = cursor.getDate();
+        const ds = toIsoYmd(y, m, d);
+        const mk = `${y}-${String(m + 1).padStart(2, '0')}`;
+        slots.push({
+          dateStr: ds,
+          monthKey: mk,
+          dayIdx: d - 1,
+          isSunday: cursor.getDay() === 0,
+          isHoliday: getHolSet(y).has(ds),
+          hasMonthData: mk === monthKey || Boolean(emp.shifts[mk]),
+        });
+        cursor.setDate(cursor.getDate() + 1);
       }
       return slots;
     }
@@ -394,18 +513,10 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   // Rótulo amigável do período exibido no cabeçalho do cartão individual (sai no PNG)
   const periodBannerTitle = useMemo(() => {
     const mName = MONTH_NAMES[currentMY.month];
-    if (effectivePeriodType === 'q1') {
-      return `Escala Quinzenal • 1ª Quinzena (01 a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year})`;
-    }
-    if (effectivePeriodType === 'q2') {
-      const suffix5x2 =
-        currentMY.year > 2026 || (currentMY.year === 2026 && currentMY.month === 11)
-          ? ' • Regime 5x2'
-          : '';
-      return `Escala Quinzenal • 2ª Quinzena (${String(periodStartDay).padStart(2, '0')} a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year})${suffix5x2}`;
-    }
-    if (effectivePeriodType === 'custom_range') {
-      return `Escala por Período • ${String(periodStartDay).padStart(2, '0')} a ${String(periodEndDay).padStart(2, '0')} de ${mName} de ${currentMY.year}`;
+    if (effectivePeriodType === 'custom_range' && customDateRange) {
+      const isPayroll =
+        (customDateRange.startDate.endsWith('-16') && customDateRange.endDate.endsWith('-15') && customDateRange.crossesMonths);
+      return `${isPayroll ? 'Período Folha' : 'Escala por Período'} • ${formatBrDate(customDateRange.startDate)} a ${formatBrDate(customDateRange.endDate)} (${customDateRange.dayCount} dias)`;
     }
     if (effectivePeriodType === 'week_5x2') {
       if (fiveByTwoWindows.length > 0) {
@@ -422,7 +533,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
       return `Escala Mensal 5x2 (Semanas de Segunda a Domingo) • ${mName} de ${currentMY.year}`;
     }
     return `Escala Mensal • ${mName} de ${currentMY.year}`;
-  }, [effectivePeriodType, currentMY, periodStartDay, periodEndDay, fiveByTwoWindows, standardMonthWeeks, selectedWeekIdx]);
+  }, [effectivePeriodType, currentMY, customDateRange, fiveByTwoWindows, standardMonthWeeks, selectedWeekIdx]);
 
   const handleShiftMutation = (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => {
     if (targetMonthKey === monthKey) {
@@ -458,17 +569,13 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
       });
       const empSlug = selectedSummary.emp.name.toLowerCase().replace(/\s+/g, '-');
       const modeSlug =
-        effectivePeriodType === 'q1'
-          ? '1a-quinzena'
-          : effectivePeriodType === 'q2'
-            ? '2a-quinzena'
-            : effectivePeriodType === 'custom_range'
-              ? `periodo-${periodStartDay}-a-${periodEndDay}`
-              : effectivePeriodType === 'week_5x2'
-                ? `semana-5x2-${(fiveByTwoWindows[selectedWeekIdx]?.label || `${selectedWeekIdx + 1}`).replace(/[^\w]+/g, '-')}`
-                : effectivePeriodType === 'monthly_5x2'
-                  ? 'mensal-5x2-seg-dom'
-                  : 'mes-completo';
+        effectivePeriodType === 'custom_range' && customDateRange
+          ? `periodo-${customDateRange.startDate}-a-${customDateRange.endDate}`
+          : effectivePeriodType === 'week_5x2'
+            ? `semana-5x2-${(fiveByTwoWindows[selectedWeekIdx]?.label || `${selectedWeekIdx + 1}`).replace(/[^\w]+/g, '-')}`
+            : effectivePeriodType === 'monthly_5x2'
+              ? 'mensal-5x2-seg-dom'
+              : 'mes-completo';
 
       const link = document.createElement('a');
       link.download = `calendario-${modeSlug}-${empSlug}-${monthKey}.png`;
@@ -511,19 +618,17 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 </span>
               </div>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
-                {viewMode === 'individual'
-                  ? selectedSummary
-                    ? `${selectedSummary.emp.name} • ${periodBannerTitle}`
-                    : 'Selecione um colaborador'
-                  : `Visão de equipe • ${periodBannerTitle}`}
+                {selectedSummary
+                  ? `${selectedSummary.emp.name} • ${periodBannerTitle}`
+                  : 'Selecione um colaborador'}
               </p>
             </div>
           </div>
 
           {/* Right: Controls & Actions */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Edit / Preview Mode Switcher (Individual mode) */}
-            {viewMode === 'individual' && onUpdateShift && (
+            {/* Edit / Preview Mode Switcher */}
+            {onUpdateShift && (
               <div className="bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl flex gap-1 border border-zinc-200/70 dark:border-zinc-700/70">
                 <button
                   type="button"
@@ -554,42 +659,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
               </div>
             )}
 
-            {/* Mode Switcher (Colaborador vs Equipe) com Pílula Deslizante */}
-            <div className="relative grid grid-cols-2 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl overflow-hidden">
-              <span
-                aria-hidden="true"
-                data-sliding-pill="analysis-mode"
-                style={{
-                  transform: `translateX(${viewMode === 'team' ? '100%' : '0%'})`,
-                }}
-                className="sliding-pill pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-white dark:bg-zinc-900 shadow-xs"
-              />
-              <button
-                onClick={() => setViewMode('individual')}
-                className={`tactile-press relative z-10 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
-                  viewMode === 'individual'
-                    ? 'text-orange-600 dark:text-orange-400'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-              >
-                <Icon name="person" className="text-sm" />
-                <span className="hidden sm:inline">Colaborador</span>
-              </button>
-              <button
-                onClick={() => setViewMode('team')}
-                className={`tactile-press relative z-10 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
-                  viewMode === 'team'
-                    ? 'text-orange-600 dark:text-orange-400'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-              >
-                <Icon name="groups" className="text-sm" />
-                <span className="hidden sm:inline">Equipe Completa</span>
-              </button>
-            </div>
-
-            {/* Download PNG (individual mode only) */}
-            {viewMode === 'individual' && selectedSummary && (
+            {/* Download PNG */}
+            {selectedSummary && (
               <button
                 onClick={handleDownloadPng}
                 className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white transition-colors shadow-xs"
@@ -647,35 +718,11 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
             <button
               type="button"
-              onClick={() => updateConfig({ periodType: 'q1' })}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                effectivePeriodType === 'q1'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
-              }`}
-            >
-              1ª Quinzena (01–15)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => updateConfig({ periodType: 'q2' })}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                effectivePeriodType === 'q2'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
-              }`}
-            >
-              2ª Quinzena (16–{daysInMonth})
-            </button>
-
-            <button
-              type="button"
               onClick={() =>
                 updateConfig({
                   periodType: 'custom_range',
-                  startDay: activeConfig.startDay || 1,
-                  endDay: activeConfig.endDay || Math.min(15, daysInMonth),
+                  startDate: activeConfig.startDate || currentPayrollRange.startDate,
+                  endDate: activeConfig.endDate || currentPayrollRange.endDate,
                 })
               }
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
@@ -684,12 +731,11 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                   : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
               }`}
             >
-              Período Específico
+              Período Específico (Folha)
             </button>
 
             {/* Modos exclusivos para o PNG de Calendário Individual (didática da escala 5x2) */}
-            {viewMode === 'individual' && (
-              <>
+            <>
                 <span className="h-4 w-px bg-zinc-200 dark:bg-zinc-700 mx-1 hidden sm:inline-block" />
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 dark:text-indigo-400 ml-0.5 mr-0.5 flex items-center gap-1">
                   <Icon name="school" className="text-xs" />
@@ -729,52 +775,89 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                   <span>Mensal 5x2 (Seg–Dom)</span>
                 </button>
               </>
-            )}
           </div>
 
-          {/* Subcontroles contextuais: Período Personalizado ou Seletor de Semana 5x2 */}
-          {effectivePeriodType === 'custom_range' && (
-            <div className="flex items-center gap-1.5 text-xs font-bold bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800/60 px-2.5 py-1 rounded-lg">
-              <span className="text-[11px] text-orange-800 dark:text-orange-200">Dia</span>
-              <select
-                aria-label="Dia inicial do período"
-                value={periodStartDay}
-                onChange={e =>
+          {/* Subcontroles contextuais: Período Específico entre meses (Folha 16→15) ou Seletor de Semana 5x2 */}
+          {effectivePeriodType === 'custom_range' && customDateRange && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800/60 px-2.5 py-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() =>
                   updateConfig({
-                    startDay: Number(e.target.value),
-                    endDay: Math.max(Number(e.target.value), periodEndDay),
+                    periodType: 'custom_range',
+                    startDate: currentPayrollRange.startDate,
+                    endDate: currentPayrollRange.endDate,
                   })
                 }
-                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-xs font-black"
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition-all ${
+                  customDateRange.startDate === currentPayrollRange.startDate &&
+                  customDateRange.endDate === currentPayrollRange.endDate
+                    ? 'bg-orange-500 text-white shadow-2xs'
+                    : 'bg-white dark:bg-zinc-900 text-orange-700 dark:text-orange-300 border border-orange-300/80 dark:border-orange-700 hover:bg-orange-100 dark:hover:bg-orange-900/40'
+                }`}
+                title="Período de folha: dia 16 deste mês até dia 15 do mês seguinte"
               >
-                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
-                  <option key={d} value={d}>
-                    {String(d).padStart(2, '0')}
-                  </option>
-                ))}
-              </select>
+                Folha {formatShortBrDate(currentPayrollRange.startDate)}→{formatShortBrDate(currentPayrollRange.endDate)}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateConfig({
+                    periodType: 'custom_range',
+                    startDate: prevPayrollRange.startDate,
+                    endDate: prevPayrollRange.endDate,
+                  })
+                }
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition-all ${
+                  customDateRange.startDate === prevPayrollRange.startDate &&
+                  customDateRange.endDate === prevPayrollRange.endDate
+                    ? 'bg-orange-500 text-white shadow-2xs'
+                    : 'bg-white dark:bg-zinc-900 text-orange-700 dark:text-orange-300 border border-orange-300/80 dark:border-orange-700 hover:bg-orange-100 dark:hover:bg-orange-900/40'
+                }`}
+                title="Período de folha anterior: dia 16 do mês anterior até dia 15 deste mês"
+              >
+                Folha {formatShortBrDate(prevPayrollRange.startDate)}→{formatShortBrDate(prevPayrollRange.endDate)}
+              </button>
+              <span className="h-4 w-px bg-orange-200 dark:bg-orange-800/70 mx-0.5" />
+              <span className="text-[11px] text-orange-800 dark:text-orange-200">De</span>
+              <input
+                type="date"
+                aria-label="Data inicial do período"
+                value={customDateRange.startDate}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  updateConfig({
+                    periodType: 'custom_range',
+                    startDate: val,
+                    endDate: val > customDateRange.endDate ? val : customDateRange.endDate,
+                  });
+                }}
+                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-[11px] font-black tabular-nums"
+              />
               <span className="text-[11px] text-orange-800 dark:text-orange-200">até</span>
-              <select
-                aria-label="Dia final do período"
-                value={periodEndDay}
-                onChange={e =>
+              <input
+                type="date"
+                aria-label="Data final do período"
+                value={customDateRange.endDate}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (!val) return;
                   updateConfig({
-                    startDay: Math.min(periodStartDay, Number(e.target.value)),
-                    endDay: Number(e.target.value),
-                  })
-                }
-                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-xs font-black"
-              >
-                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
-                  <option key={d} value={d}>
-                    {String(d).padStart(2, '0')}
-                  </option>
-                ))}
-              </select>
+                    periodType: 'custom_range',
+                    startDate: val < customDateRange.startDate ? val : customDateRange.startDate,
+                    endDate: val,
+                  });
+                }}
+                className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-700 rounded px-1.5 py-0.5 text-[11px] font-black tabular-nums"
+              />
+              <span className="px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-800 dark:text-orange-200 text-[10px] font-black tabular-nums">
+                {customDateRange.dayCount}d
+              </span>
             </div>
           )}
 
-          {effectivePeriodType === 'week_5x2' && viewMode === 'individual' && (
+          {effectivePeriodType === 'week_5x2' && (
             <div className="flex flex-wrap items-center gap-1 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 px-2 py-1 rounded-xl">
               <span className="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300 px-1">
                 Semana:
@@ -821,8 +904,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
       {/* ── Main Content Area ── */}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
-        {viewMode === 'individual' ? (
-          <>
             {/* ── Left Sidebar: Employee Selector ── */}
             <aside className="w-full md:w-80 lg:w-96 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 flex flex-col shrink-0 no-print">
               <div className="p-3.5 border-b border-zinc-200 dark:border-zinc-800">
@@ -847,15 +928,13 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 <div className="flex items-center justify-between text-[11px] font-bold text-zinc-400 mt-2 px-1">
                   <span>{filteredSummaries.length} colaboradores</span>
                   <span>
-                    {effectivePeriodType === 'q1'
-                      ? '1ª Quinzena'
-                      : effectivePeriodType === 'q2'
-                        ? '2ª Quinzena'
-                        : effectivePeriodType === 'week_5x2'
-                          ? 'Semana PNG'
-                          : effectivePeriodType === 'monthly_5x2'
-                            ? 'Mensal 5x2'
-                            : MONTH_NAMES[currentMY.month]}
+                    {effectivePeriodType === 'custom_range' && customDateRange
+                      ? `${formatShortBrDate(customDateRange.startDate)}–${formatShortBrDate(customDateRange.endDate)}`
+                      : effectivePeriodType === 'week_5x2'
+                        ? 'Semana PNG'
+                        : effectivePeriodType === 'monthly_5x2'
+                          ? 'Mensal 5x2'
+                          : MONTH_NAMES[currentMY.month]}
                   </span>
                 </div>
               </div>
@@ -972,15 +1051,11 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                                       : 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800'
                                 }`}
                               >
-                                {effectivePeriodType === 'q1'
-                                  ? '1ª Quinzena'
-                                  : effectivePeriodType === 'q2'
-                                    ? '2ª Quinzena'
-                                    : effectivePeriodType === 'custom_range'
-                                      ? `Dias ${String(periodStartDay).padStart(2, '0')}–${String(periodEndDay).padStart(2, '0')}`
-                                      : effectivePeriodType === 'week_5x2'
-                                        ? 'Recorte Semanal 5x2'
-                                        : 'Ciclo Mensal 5x2 (Seg–Dom)'}
+                                {effectivePeriodType === 'custom_range' && customDateRange
+                                  ? `${formatShortBrDate(customDateRange.startDate)}–${formatShortBrDate(customDateRange.endDate)}`
+                                  : effectivePeriodType === 'week_5x2'
+                                    ? 'Recorte Semanal 5x2'
+                                    : 'Ciclo Mensal 5x2 (Seg–Dom)'}
                               </span>
                             )}
                           </div>
@@ -1143,6 +1218,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     periodType={effectivePeriodType}
                     periodStartDay={periodStartDay}
                     periodEndDay={periodEndDay}
+                    customDateRange={customDateRange}
                     fiveByTwoWindows={fiveByTwoWindows}
                     selectedWeekIdx={selectedWeekIdx}
                     onFallbackToFullMonth={() => updateConfig({ periodType: 'full_month' })}
@@ -1201,49 +1277,12 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                 </div>
               )}
             </main>
-          </>
-        ) : (
-          /* ── Team Calendar (Seg–Dom) ── */
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-zinc-100/60 dark:bg-zinc-950 custom-scrollbar">
-            <div
-              id="printable-team-calendar"
-              className="max-w-7xl mx-auto bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5 sm:p-8 shadow-xs"
-            >
-              <div className="mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-black uppercase tracking-tight text-zinc-900 dark:text-zinc-100">
-                    Escala Geral de Equipe — {periodBannerTitle}
-                  </h3>
-                  <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                    Exibição dos colaboradores presentes por semana (Segunda a Domingo) — dias do mês vizinho aparecem esmaecidos para conferir as folgas na virada do mês
-                  </p>
-                </div>
-                <button
-                  onClick={() => window.print()}
-                  className="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white transition-all shadow-xs no-print"
-                >
-                  <Icon name="print" className="text-sm" /> Imprimir Escala
-                </button>
-              </div>
-
-              <TeamMonthlyCalendar
-                employees={employees}
-                currentMY={currentMY}
-                customHolidays={customHolidays}
-                getEffectiveShift={getEffectiveShift}
-                getEffectiveShiftForDate={getEffectiveShiftForDate}
-                periodStartDay={periodStartDay}
-                periodEndDay={periodEndDay}
-              />
-            </div>
-          </main>
-        )}
       </div>
     </div>
   );
 };
 
-// ─── Individual Weekly / Quinzenal / 5x2 Didactic Calendar Grid ───────────────
+// ─── Individual Weekly / Folha / 5x2 Didactic Calendar Grid ───────────────────
 
 interface IndividualWeeklyCalendarViewProps {
   employee: Employee;
@@ -1259,6 +1298,7 @@ interface IndividualWeeklyCalendarViewProps {
   periodType: SchedulePublishPeriodType;
   periodStartDay: number;
   periodEndDay: number;
+  customDateRange?: { startDate: string; endDate: string; dayCount: number; crossesMonths: boolean } | null;
   fiveByTwoWindows: FiveByTwoWeekWindow[];
   selectedWeekIdx: number;
   onFallbackToFullMonth: () => void;
@@ -1294,6 +1334,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   periodType,
   periodStartDay,
   periodEndDay,
+  customDateRange,
   fiveByTwoWindows,
   selectedWeekIdx,
   onFallbackToFullMonth,
@@ -1805,10 +1846,8 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   // Esses dias são só conferência visual: não entram nas
   // estatísticas do mês (que usam periodStartDay..periodEndDay) e
   // não são editáveis a partir daqui.
-  const mondayWeeks = getMondayWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
-
   type StandardCell =
-    | { type: 'out_of_period'; day: number }
+    | { type: 'out_of_period'; day: number; key: string }
     | {
         type: 'day';
         day: number;
@@ -1825,43 +1864,101 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         displayLabel: string;
         monthBadge?: string;
         hasMonthData: boolean;
+        readOnly?: boolean;
       };
 
   const rawCells: StandardCell[] = [];
-  for (const week of mondayWeeks) {
-    for (const slot of week.days) {
-      if (!slot.isAdjacentMonth && (slot.num < periodStartDay || slot.num > periodEndDay)) {
-        rawCells.push({ type: 'out_of_period', day: slot.num });
-        continue;
+
+  if (periodType === 'custom_range' && customDateRange) {
+    // Período Específico (inclui períodos entre meses, ex.: Folha 16→15):
+    // alinha na segunda-feira da primeira semana até o domingo da última semana.
+    const startDt = parseIsoYmd(customDateRange.startDate);
+    const endDt = parseIsoYmd(customDateRange.endDate);
+    const startOffset = (startDt.getDay() + 6) % 7;
+    const endOffset = (7 - endDt.getDay()) % 7;
+    const gridStart = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() - startOffset);
+    const gridEnd = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate() + endOffset);
+
+    const holidaysByYear = new Map<number, Set<string>>();
+    const getHolSet = (yr: number) => {
+      if (!holidaysByYear.has(yr)) {
+        holidaysByYear.set(yr, buildHolidaySet(yr, customHolidays));
       }
-      const hasMonthData = !slot.isAdjacentMonth || Boolean(employee.shifts[slot.monthKey]);
-      rawCells.push({
-        type: 'day',
-        day: slot.num,
-        dayIdx: slot.dayIdx,
-        dateStr: slot.dateStr,
-        shift: hasMonthData
-          ? getEffectiveShiftForDate(employee, slot.monthKey, slot.dayIdx, slot.dateStr)
-          : 'F',
-        isSunday: slot.isSunday,
-        isHoliday: slot.isHoliday,
-        hours: (employee.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || employee.workPeriod || '',
-        isAdjacentMonth: slot.isAdjacentMonth,
-        targetMonthKey: slot.monthKey,
-        year: slot.year,
-        month: slot.month,
-        displayLabel: slot.isAdjacentMonth
-          ? formatDayMonth(slot.num, slot.month)
-          : String(slot.num),
-        monthBadge: slot.isAdjacentMonth ? slot.shortMonthLabel : undefined,
-        hasMonthData,
-      });
+      return holidaysByYear.get(yr)!;
+    };
+
+    const cursor = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate());
+    let guard = 0;
+    while (cursor <= gridEnd && guard < 84) {
+      guard++;
+      const y = cursor.getFullYear();
+      const m = cursor.getMonth();
+      const d = cursor.getDate();
+      const ds = toIsoYmd(y, m, d);
+      const mk = `${y}-${String(m + 1).padStart(2, '0')}`;
+
+      if (ds < customDateRange.startDate || ds > customDateRange.endDate) {
+        rawCells.push({ type: 'out_of_period', day: d, key: `out-${ds}` });
+      } else {
+        const isOtherMonth = mk !== monthKey;
+        const hasMonthData = !isOtherMonth || Boolean(employee.shifts[mk]);
+        rawCells.push({
+          type: 'day',
+          day: d,
+          dayIdx: d - 1,
+          dateStr: ds,
+          shift: hasMonthData ? getEffectiveShiftForDate(employee, mk, d - 1, ds) : 'F',
+          isSunday: cursor.getDay() === 0,
+          isHoliday: getHolSet(y).has(ds),
+          hours: (employee.dailyHours?.[mk] || [])[d - 1] || employee.workPeriod || '',
+          isAdjacentMonth: false,
+          targetMonthKey: mk,
+          year: y,
+          month: m,
+          displayLabel: customDateRange.crossesMonths ? formatDayMonth(d, m) : String(d),
+          monthBadge: customDateRange.crossesMonths ? SHORT_MONTHS_PT[m] : undefined,
+          hasMonthData,
+          readOnly: !hasMonthData,
+        });
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  } else {
+    const mondayWeeks = getMondayWeeksForMonth(currentMY.year, currentMY.month, customHolidays);
+    for (const week of mondayWeeks) {
+      for (const slot of week.days) {
+        if (!slot.isAdjacentMonth && (slot.num < periodStartDay || slot.num > periodEndDay)) {
+          rawCells.push({ type: 'out_of_period', day: slot.num, key: `out-${slot.dateStr}` });
+          continue;
+        }
+        const hasMonthData = !slot.isAdjacentMonth || Boolean(employee.shifts[slot.monthKey]);
+        rawCells.push({
+          type: 'day',
+          day: slot.num,
+          dayIdx: slot.dayIdx,
+          dateStr: slot.dateStr,
+          shift: hasMonthData
+            ? getEffectiveShiftForDate(employee, slot.monthKey, slot.dayIdx, slot.dateStr)
+            : 'F',
+          isSunday: slot.isSunday,
+          isHoliday: slot.isHoliday,
+          hours: (employee.dailyHours?.[slot.monthKey] || [])[slot.dayIdx] || employee.workPeriod || '',
+          isAdjacentMonth: slot.isAdjacentMonth,
+          targetMonthKey: slot.monthKey,
+          year: slot.year,
+          month: slot.month,
+          displayLabel: slot.isAdjacentMonth
+            ? formatDayMonth(slot.num, slot.month)
+            : String(slot.num),
+          monthBadge: slot.isAdjacentMonth ? slot.shortMonthLabel : undefined,
+          hasMonthData,
+          readOnly: slot.isAdjacentMonth,
+        });
+      }
     }
   }
 
-  // Remove semanas inteiras fora do período selecionado (ex.: ao divulgar 1ª ou 2ª quinzena).
-  // Uma semana só aparece se tiver dia do mês dentro do período; os
-  // dias vizinhos dela acompanham para a semana Seg–Dom ficar completa.
+  // Remove semanas inteiras fora do período selecionado.
   const visibleCells: StandardCell[] = [];
   for (let rowStart = 0; rowStart < rawCells.length; rowStart += 7) {
     const weekSlice = rawCells.slice(rowStart, rowStart + 7);
@@ -1901,7 +1998,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
           if (cell.type === 'out_of_period') {
             return (
               <div
-                key={`out-${cell.day}`}
+                key={cell.key}
                 className="aspect-square sm:aspect-[4/3] rounded-2xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-200/60 dark:bg-zinc-900/50 bg-[repeating-linear-gradient(-45deg,rgba(71,85,105,0.12)_0px,rgba(71,85,105,0.12)_2.5px,transparent_2.5px,transparent_6px)] p-2 sm:p-2.5 flex flex-col justify-between opacity-65"
               >
                 <span className="text-xs font-bold tabular-nums text-slate-500 dark:text-zinc-500">
@@ -1930,7 +2027,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
             hours: cell.hours,
             hasMonthData: cell.hasMonthData,
             isAdjacentMonth: cell.isAdjacentMonth,
-            readOnly: cell.isAdjacentMonth,
+            readOnly: cell.readOnly ?? cell.isAdjacentMonth,
           });
         })}
       </div>

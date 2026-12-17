@@ -53,18 +53,17 @@ export function generateOperationalNotice(params: GenerateOperationalNoticeParam
   text += `• Organização das seções, reposição contínua e frenteamento de gôndolas.\n`;
   text += `• Quando assumir rendição, retornar imediatamente ao posto de origem depois.\n\n`;
 
-  text += isRoles ? `🟩 *Vendas / Atendimento*\n` : `🟩 *Vendas / Atendimento (P3)*\n`;
+  text += isRoles ? `🟩 *Atendente*\n` : `🟩 *Atendente (P3)*\n`;
   text += `• Largar qualquer tarefa de arrumação imediatamente se visualizar um cliente.\n`;
   text += `• Foco total em consultoria, demonstração de brinquedos e encantamento.\n\n`;
 
-  text += isRoles ? `🟦 *Fiscal*\n` : `🟦 *Fiscal (Prevenção e Entrada)*\n`;
-  text += `• Recepção acolhedora, porta de loja e prevenção de perdas.\n`;
-  text += `• Apoio e suporte operacional nos momentos de alta demanda.\n\n`;
+  text += isRoles ? `🟦 *Apoio*\n` : `🟦 *Apoio (Reposição / Aprendiz / Estoque / Fiscal)*\n`;
+  text += `• Organização das seções, reposição contínua, recepção e suporte operacional nos momentos de alta demanda.\n\n`;
 
   text += `⚡ *Dança de Cobertura*\n`;
   text += isRoles
-    ? `• Ida p/ Caixa: Fiscal > Vendas / Atendimento > Reposição (emergência extrema).\n• Retorno: Reposição > Vendas / Atendimento > Fiscal.\n\n`
-    : `• Ida p/ Caixa: Vai o Fiscal > Vendas (P3) > Reposição (P2) (emergência extrema).\n• Retorno: P2 > P3 > Fiscal.\n\n`;
+    ? `• Ida p/ Caixa: Apoio > Atendente (emergência).\n• Retorno: Apoio > Atendente.\n\n`
+    : `• Ida p/ Caixa: Apoio > Atendente (P3) (emergência).\n• Retorno: Apoio > Atendente (P3).\n\n`;
 
   const activeEmps = (employees || []).filter(e => e && !isEmployeeHiddenInMonth(e, monthKey) && e.status === 'active');
   const resolvedPositions = resolveTacticalDay(activeEmps, monthKey, dayIdx, isHoliday, isSunday, jornadaSettings);
@@ -88,19 +87,19 @@ export function generateOperationalNotice(params: GenerateOperationalNoticeParam
     allWorkingEmps.push({ ...e, firstName: getShortName(e.name, activeEmps), pos, shiftName });
   });
 
-  const p1Abertura = allWorkingEmps.find(e => (e.pos === 'P1' || e.pos === 'CX') && e.shiftName === 'Abertura');
-  const p1Fechamento = allWorkingEmps.find(e => (e.pos === 'P1' || e.pos === 'CX') && e.shiftName !== 'Abertura');
+  const p1Abertura = allWorkingEmps.find(e => (e.pos === 'Caixa' || e.pos === 'P1' || e.pos === 'CX') && e.shiftName === 'Abertura');
+  const p1Fechamento = allWorkingEmps.find(e => (e.pos === 'Caixa' || e.pos === 'P1' || e.pos === 'CX') && e.shiftName !== 'Abertura');
 
   if (p1Abertura && p1Fechamento) {
     text += `🤝 *Revezamento (Caixa)*\n`;
     text += `• O(a) ${p1Fechamento.firstName} (Fechamento) rende o almoço do(a) ${p1Abertura.firstName} (Abertura). Quando o(a) ${p1Abertura.firstName} retornar, o(a) ${p1Fechamento.firstName} almoça.\n`;
-    text += `• Quando ambos presentes, o(a) ${p1Abertura.firstName} tem prioridade no Caixa, e o(a) ${p1Fechamento.firstName} atua em Vendas/Atendimento.\n\n`;
+    text += `• Quando ambos presentes, o(a) ${p1Abertura.firstName} tem prioridade no Caixa, e o(a) ${p1Fechamento.firstName} atua como Atendente.\n\n`;
   }
 
   text += `*Tempo Ocioso:* Caixa abastece o balcão/saquinhos. No salão, foquem em arrumar a seção e abastecer no baixo fluxo.\n`;
 
   // Legenda de Funções no rodapé do texto de Apoio
-  text += `\n📋 🟥 Caixa · 🟧 Pacote · 🟨 Fiscal · 🟩 Vendas · 🟦 Apoio · 📦 Estoque\n`;
+  text += `\n📋 🟥 Caixa · 🟩 Atendente · 🟧 Pacote · 🟦 Apoio\n`;
 
   return text;
 }

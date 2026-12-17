@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Employee, MonthYear, Holiday, JornadaSettings, TacticalDisplayMode, EmployeeRole, EMPLOYEE_ROLES, ROLE_METADATA_MAP, normalizeEmployeeRole } from '../types';
+import { Employee, MonthYear, Holiday, JornadaSettings, TacticalDisplayMode, EmployeeRole, OPERATIONAL_FUNCTIONS, ROLE_METADATA_MAP, normalizeEmployeeRole, normalizeOperationalFunction } from '../types';
 import { Icon } from './Icon';
 import { useDialog } from '../contexts/DialogContext';
 import { copyToClipboard } from '../src/utils/clipboard';
@@ -55,7 +55,7 @@ const COMMON_LUNCH_TIMES = [
   '15h', '15h30', '16h', '16h30', '17h', '17h30', '18h'
 ];
 
-const TACTICAL_POSITIONS: EmployeeRole[] = EMPLOYEE_ROLES;
+const TACTICAL_POSITIONS: EmployeeRole[] = OPERATIONAL_FUNCTIONS;
 
 export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalProps> = ({
   isOpen,
@@ -159,8 +159,8 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
       );
       const savedPos = e.tacticalPositions?.[monthKey]?.[dayIdx];
       const pos = savedPos && savedPos !== 'AUTO'
-        ? normalizeEmployeeRole(savedPos)
-        : (resolvedPositions[e.id] || normalizeEmployeeRole(e.cargo || e.role));
+        ? normalizeOperationalFunction(savedPos)
+        : normalizeOperationalFunction(resolvedPositions[e.id] || (e.isYoungApprentice ? 'Apoio' : (e.cargo || e.role)));
       const posEmoji = getTacticalEmoji(pos);
 
       if (!initialGroups[hour]) initialGroups[hour] = [];
@@ -469,8 +469,8 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
 
     sortedGroupHours.forEach(hour => {
       const members = [...groups[hour]].sort((a, b) => {
-        const rA = EMPLOYEE_ROLES.indexOf(normalizeEmployeeRole(a.pos));
-        const rB = EMPLOYEE_ROLES.indexOf(normalizeEmployeeRole(b.pos));
+        const rA = OPERATIONAL_FUNCTIONS.indexOf(normalizeOperationalFunction(a.pos));
+        const rB = OPERATIONAL_FUNCTIONS.indexOf(normalizeOperationalFunction(b.pos));
         if (rA !== rB) return (rA === -1 ? 99 : rA) - (rB === -1 ? 99 : rB);
         return a.firstName.localeCompare(b.firstName);
       });
@@ -533,9 +533,9 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
       text += `\n📝 *Observação:*\n${customNote.trim()}\n`;
     }
 
-    // Legenda de Funções
+    // Legenda de Funções (4 funções operacionais: Caixa, Atendente, Pacote e Apoio)
     if (showLegend && showPositions) {
-      text += `\n📋 🟥 Caixa · 🟧 Pacote · 🟨 Fiscal · 🟩 Vendas · 🟦 Apoio · 📦 Estoque\n`;
+      text += `\n📋 🟥 Caixa · 🟩 Atendente · 🟧 Pacote · 🟦 Apoio\n`;
     }
 
     return text;
@@ -842,7 +842,7 @@ export const DailyScheduleModulatorModal: React.FC<DailyScheduleModulatorModalPr
                             >
                               {TACTICAL_POSITIONS.map(pos => (
                                 <option key={pos} value={pos}>
-                                  {pos} ({ROLE_METADATA_MAP[pos].code})
+                                  {ROLE_METADATA_MAP[pos].label}
                                 </option>
                               ))}
                             </select>

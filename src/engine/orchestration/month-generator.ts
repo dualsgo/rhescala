@@ -292,9 +292,6 @@ export function applyMonthUpdateWithReport(
     const prevMonthDate = new Date(year, month - 1, 1);
     const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
     const prevDaysInSharedWeek = firstDayDow === 1 ? 0 : firstDayDow === 0 ? 6 : firstDayDow - 1;
-    const lfCountsAsRestForCarry = Boolean(
-        effectiveGuidelines ? effectiveGuidelines.lfCountsAsRest : settings.rulesConfig?.lfCountsAsRest
-    );
 
     const holidaySet = buildHolidaySet(year, customHolidays, deletedNationalHolidays);
     const storeClosedDates = getEffectiveStoreClosedDates(year, month, employees, customHolidays, deletedNationalHolidays);
@@ -318,13 +315,7 @@ export function applyMonthUpdateWithReport(
 
         if (hasPrev && prevDaysInSharedWeek > 0) {
             const tail = prevShifts!.slice(Math.max(0, prevShifts!.length - prevDaysInSharedWeek));
-            const carry = tail.filter(
-                s =>
-                    s === 'F' ||
-                    s === 'DO' ||
-                    (lfCountsAsRestForCarry && s === 'LF') ||
-                    (typeof s === 'string' && s.startsWith('FF'))
-            ).length;
+            const carry = tail.filter(s => s === 'F').length;
             prevWeekCarryRestsByEmp.set(emp.id, carry);
         } else {
             prevWeekCarryRestsByEmp.set(emp.id, 0);
@@ -591,9 +582,7 @@ export function applyMonthUpdateWithReport(
             const carryRestsInThisWeek =
                 dayIdx < leadingCrossoverCount ? (prevWeekCarryRestsByEmp.get(emp.id) || 0) : 0;
             const inMonthRestsSoFar = shifts.slice(weekStartIdx, dayIdx).filter(s =>
-                ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) ||
-                (lfCountsAsRestForCarry && s === 'LF') ||
-                s?.startsWith('FF')
+                ['F', 'FE', 'AT', 'N/A'].includes(s)
             ).length;
             const totalWeekRestsSoFar = carryRestsInThisWeek + inMonthRestsSoFar;
             const hasRestInWeek = nextSunday !== undefined && totalWeekRestsSoFar > 0;
@@ -872,16 +861,12 @@ export function applyMonthUpdateWithReport(
         }
 
         // Helpers compartilhados de cobertura e validação CLT / 5x2 (usados em 3.9A-bis, 3.9B e 3.9C)
-        // LF interrompe a sequência física de trabalho, mas NÃO conta
-        // como folga do 5x2 no padrão (lfCountsAsRest=false): semana
-        // com LF continua devendo as 2 folgas reais.
-        const lfCountsAsRest = Boolean(settings.rulesConfig?.lfCountsAsRest);
+        // FF (folga de feriado), DO (day off) e LF (loja fechada) interrompem a sequência física
+        // de trabalho, mas NÃO entram na contagem das 2 folgas regulares do 5x2.
         const isRestOrOff = (s: ShiftType | undefined) =>
             ['F', 'LF', 'FE', 'AT', 'DO', 'N/A'].includes(s as string) || Boolean(s?.startsWith('FF'));
         const isJornadaRestOrOff = (s: ShiftType | undefined) =>
-            ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s as string) ||
-            (lfCountsAsRest && s === 'LF') ||
-            Boolean(s?.startsWith('FF'));
+            ['F', 'FE', 'AT', 'N/A'].includes(s as string);
 
         const protectedSet = new Set(Object.keys(normalizeProtectedDaysDetails(protectedDays)).map(Number));
 

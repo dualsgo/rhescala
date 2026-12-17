@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         SinergyRH - Saldo de Horas, Sugestão e Conferência Rhescala (v10.0)
+// @name         SinergyRH - Saldo de Horas, Sugestão e Conferência Rhescala (v10.1)
 // @namespace    http://tampermonkey.net/
-// @version      10.0
+// @version      10.1
 // @description  Mostra saldo de extras (+) ou débitos (-), alertas de escala e agora importa o JSON de folha (16 a 15) exportado pelo Rhescala para cruzar automaticamente (por matrícula ou nome) folgas, férias, atestados, cursos e horários previstos dia a dia, além de priorizar a escala do Rhescala na sugestão do modal de troca de horário.
 // @author       Maycon / Muse
 // @match        https://www.pontosinergyrh.com.br/Tratamento*
@@ -46,9 +46,10 @@
     const TIPOS_AUSENCIA_RHESCALA = new Set(['F', 'FF', 'DO', 'FE', 'AT', 'C', 'LF']);
 
     const DEBUG = false;
-    function log(...args) { if (DEBUG) console.log('[SinergyRH v10]', ...args); }
+    function log(...args) { if (DEBUG) console.log('[SinergyRH v10.1]', ...args); }
 
     const mapaRegistrosPorData = {};
+    let analisandoTabela = false;
 
     // =========================================================================
     // Persistência & Matching Rhescala (v10)
@@ -116,11 +117,11 @@
         const regexComAdmissao = /\b(\d{3,10})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]+?)\s*-\s*\d{2}\/\d{2}\/\d{4}/i;
         const regexSemAdmissao = /^\s*(\d{3,10})\s*-\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{2,})\s*$/i;
 
-        // 1) Procura primeiro em elementos próximos ao cabeçalho/painel da tabela
-        const candidatosTexto = document.querySelectorAll('h1, h2, h3, h4, h5, span, strong, b, label, p, div.panel-heading, div.ibox-title, td');
+        // 1) Procura primeiro em elementos de cabeçalho/painel (usa textContent para evitar reflow)
+        const candidatosTexto = document.querySelectorAll('h1, h2, h3, h4, h5, span, strong, b, label, p, div.panel-heading, div.ibox-title');
         for (const el of candidatosTexto) {
             if (el.closest('#tblEmpresaBody') || el.closest('#sinergy-resumo')) continue;
-            const txt = (el.innerText || '').trim();
+            const txt = (el.textContent || '').trim();
             if (!txt || txt.length > 220) continue;
             const m = txt.match(regexComAdmissao);
             if (m) {
@@ -343,7 +344,7 @@
 
         painel.innerHTML = `
             <div>
-                <b>Resumo SinergyRH v10.0:</b> ${nLinhas} dias &nbsp;|&nbsp; Saldo total <b>${paraHoraStr(totalSaldoMin)}</b> &nbsp;|&nbsp;
+                <b>Resumo SinergyRH v10.1:</b> ${nLinhas} dias &nbsp;|&nbsp; Saldo total <b>${paraHoraStr(totalSaldoMin)}</b> &nbsp;|&nbsp;
                 <span style="color:#dc3545">🔴 ${nErro} erro(s)</span> &nbsp;
                 <span style="color:#856404">🟡 ${nAtencao} incompleto(s)</span> &nbsp;
                 <span style="color:#fd7e14">🟠 ${nAviso} turno(s) deslocado(s)</span>
@@ -455,36 +456,47 @@
     // PARTE 1: ANALISADOR DA TABELA
     // =========================================================================
     function analisarTabela() {
+        if (analisandoTabela) return;
         const tbody = document.querySelector('#tblEmpresaBody');
         if (!tbody) return;
         const linhas = tbody.querySelectorAll('tr');
         if (linhas.length === 0) return;
 
-        for (const k of Object.keys(mapaRegistrosPorData)) delete mapaRegistrosPorData[k];
+        analisandoTabela = true;
+        if (observerTabela) observerTabela.disconnect();
 
-        const dadosRhescala = carregarDadosRhescala();
-        const colabTela = identificarColaboradorNaTela();
-        const matchInfo = encontrarColaboradorRhescala(colabTela, dadosRhescala);
-        const colabRhescala = matchInfo.colaborador;
+        try {
+            for (const k of Object.keys(mapaRegistrosPorData)) delete mapaRegistrosPorData[k];
 
-        let totalSaldo = 0;
-        let nErro = 0, nAtencao = 0, nAviso = 0, nDivRhescala = 0;
+            const dadosRhescala = carregarDadosRhescala();
+            const colabTela = identificarColaboradorNaTela();
+            const matchInfo = encontrarColaboradorRhescala(colabTela, dadosRhescala);
+            const colabRhescala = matchInfo.colaborador;
 
-        linhas.forEach(linha => {
-            try {
-                const resultado = analisarLinha(linha, colabRhescala);
-                if (!resultado) return;
-                if (resultado.saldoMin !== null && resultado.saldoMin !== undefined) totalSaldo += resultado.saldoMin;
-                if (resultado.nivel === 'erro') nErro++;
-                else if (resultado.nivel === 'atencao') nAtencao++;
-                else if (resultado.nivel === 'aviso') nAviso++;
-                if (resultado.divergenciaRhescala) nDivRhescala++;
-            } catch (e) {
-                log('Erro ao analisar linha, pulando:', e);
+            let totalSaldo = 0;
+            let nErro = 0, nAtencao = 0, nAviso = 0, nDivRhescala = 0;
+
+            linhas.forEach(linha => {
+                try {
+                    const resultado = analisarLinha(linha, colabRhescala);
+                    if (!resultado) return;
+                    if (resultado.saldoMin !== null && resultado.saldoMin !== undefined) totalSaldo += resultado.saldoMin;
+                    if (resultado.nivel === 'erro') nErro++;
+                    else if (resultado.nivel === 'atencao') nAtencao++;
+                    else if (resultado.nivel === 'aviso') nAviso++;
+                    if (resultado.divergenciaRhescala) nDivRhescala++;
+                } catch (e) {
+                    log('Erro ao analisar linha, pulando:', e);
+                }
+            });
+
+            atualizarResumo(totalSaldo, nErro, nAtencao, nAviso, nDivRhescala, linhas.length, dadosRhescala, colabTela, matchInfo);
+        } finally {
+            analisandoTabela = false;
+            if (observerTabela && tbody) {
+                observerTabela.observe(tbody, { childList: true, subtree: true });
             }
-        });
-
-        atualizarResumo(totalSaldo, nErro, nAtencao, nAviso, nDivRhescala, linhas.length, dadosRhescala, colabTela, matchInfo);
+        }
     }
 
     function analisarLinha(linha, colabRhescala) {
@@ -851,59 +863,53 @@
         const is5x2Modal = isRegime5x2(dataModal);
         const almocoSaiReal = batidasMin.length >= 4 ? batidasMin[1] : null;
 
-        let melhorOpcao = null;
-        let origemSugestao = null;
+        let melhorOpcaoBatidas = null;
+        let menorDiferenca = Infinity;
 
-        // 1) Prioridade v10: sugestão baseada na escala do Rhescala (quando carregada)
+        if (batidasMin.length >= 2) {
+            const entReal = batidasMin[0];
+            let saiReal = batidasMin[batidasMin.length - 1];
+            if (saiReal < entReal) saiReal += 1440;
+
+            const candidatos = [];
+            todasOpcoes.forEach(opt => {
+                const txt = opt.dataset.textoOriginal;
+                const parsed = parseHorarios(txt);
+                if (!parsed) return;
+                if (parsed.inicioMin === null || parsed.fimMin === null || parsed.jornadaMin === null) return;
+                candidatos.push({ opt, txt, parsed });
+            });
+            const comMetaExata = candidatos.filter(c => c.parsed.jornadaMin === metaJornadaModal);
+            const listaParaPontuar = comMetaExata.length ? comMetaExata : candidatos;
+
+            listaParaPontuar.forEach(({ opt, txt, parsed }) => {
+                const entOpcao = parsed.inicioMin;
+                const saiOpcao = parsed.fimMin;
+                const almocoOpcao = parsed.almocoSaidaMin;
+                const jornadaOpcao = parsed.jornadaMin;
+
+                let diff = Math.abs(entReal - entOpcao) * 3;
+                if (almocoSaiReal !== null && almocoOpcao !== null) diff += Math.abs(almocoSaiReal - almocoOpcao) * 2;
+                const diffSaida = saiReal - saiOpcao;
+                if (diffSaida <= 0) diff += Math.abs(diffSaida) * 1.0;
+                else diff += Math.min(Math.abs(diffSaida), 60) * 0.25;
+
+                if (!comMetaExata.length) diff += Math.abs(jornadaOpcao - metaJornadaModal) * 5;
+                if (classificarOpcaoFavorita(txt).favorito) diff -= 15;
+
+                if (diff < menorDiferenca) {
+                    menorDiferenca = diff;
+                    melhorOpcaoBatidas = opt;
+                }
+            });
+        } else if (batidasMin.length === 0 && dadosDia) {
+            melhorOpcaoBatidas = todasOpcoes.find(o => o.dataset.textoOriginal.toUpperCase().includes('DESCANSO SEMANAL REMUNERADO')) || null;
+        }
+
         const sugestaoRh = encontrarOpcaoPorRhescala(diaRhModal, todasOpcoes, almocoSaiReal);
-        if (sugestaoRh) {
-            melhorOpcao = sugestaoRh.opt;
-            origemSugestao = sugestaoRh.motivo;
-        }
-
-        // 2) Fallback v9.4/v9.5: sugestão pelas batidas reais ancorada na meta
-        if (!melhorOpcao) {
-            let menorDiferenca = Infinity;
-            if (batidasMin.length >= 2) {
-                const entReal = batidasMin[0];
-                let saiReal = batidasMin[batidasMin.length - 1];
-                if (saiReal < entReal) saiReal += 1440;
-
-                const candidatos = [];
-                todasOpcoes.forEach(opt => {
-                    const txt = opt.dataset.textoOriginal;
-                    const parsed = parseHorarios(txt);
-                    if (!parsed) return;
-                    if (parsed.inicioMin === null || parsed.fimMin === null || parsed.jornadaMin === null) return;
-                    candidatos.push({ opt, txt, parsed });
-                });
-                const comMetaExata = candidatos.filter(c => c.parsed.jornadaMin === metaJornadaModal);
-                const listaParaPontuar = comMetaExata.length ? comMetaExata : candidatos;
-
-                listaParaPontuar.forEach(({ opt, txt, parsed }) => {
-                    const entOpcao = parsed.inicioMin;
-                    const saiOpcao = parsed.fimMin;
-                    const almocoOpcao = parsed.almocoSaidaMin;
-                    const jornadaOpcao = parsed.jornadaMin;
-
-                    let diff = Math.abs(entReal - entOpcao) * 3;
-                    if (almocoSaiReal !== null && almocoOpcao !== null) diff += Math.abs(almocoSaiReal - almocoOpcao) * 2;
-                    const diffSaida = saiReal - saiOpcao;
-                    if (diffSaida <= 0) diff += Math.abs(diffSaida) * 1.0;
-                    else diff += Math.min(Math.abs(diffSaida), 60) * 0.25;
-
-                    if (!comMetaExata.length) diff += Math.abs(jornadaOpcao - metaJornadaModal) * 5;
-                    if (classificarOpcaoFavorita(txt).favorito) diff -= 15;
-
-                    if (diff < menorDiferenca) {
-                        menorDiferenca = diff;
-                        melhorOpcao = opt;
-                    }
-                });
-            } else if (batidasMin.length === 0 && dadosDia) {
-                melhorOpcao = todasOpcoes.find(o => o.dataset.textoOriginal.toUpperCase().includes('DESCANSO SEMANAL REMUNERADO')) || null;
-            }
-        }
+        const opcaoRhescala = sugestaoRh ? sugestaoRh.opt : null;
+        const melhorOpcao = melhorOpcaoBatidas || opcaoRhescala;
+        const origemSugestao = (!melhorOpcaoBatidas && sugestaoRh) ? sugestaoRh.motivo : null;
 
         const optSelecione = todasOpcoes.find(o => o.dataset.textoOriginal.toLowerCase().includes('selecione'));
 
@@ -982,7 +988,7 @@
             btnSugerido.type = 'button';
             btnSugerido.className = 'sinergy-atalho-btn sinergy-atalho-sugerido';
             btnSugerido.innerText = origemSugestao
-                ? `🎯 Rhescala: ${rotuloSugerido}`
+                ? `🎯 Sugerido (Rhescala): ${rotuloSugerido}`
                 : `🎯 Sugerido: ${rotuloSugerido}`;
             btnSugerido.title = `Aplicar horário sugerido: ${txtSugerido}`;
             btnSugerido.style.setProperty('color', '#ffffff', 'important');
@@ -993,6 +999,27 @@
                 selectHorario.dispatchEvent(new Event('change', { bubbles: true }));
             };
             painelBotoes.appendChild(btnSugerido);
+        }
+
+        if (opcaoRhescala && opcaoRhescala !== melhorOpcao) {
+            const txtRh = (opcaoRhescala.dataset.textoOriginal || '').trim();
+            const parsedRh = parseHorarios(txtRh);
+            const rotuloRh = parsedRh && parsedRh.strs.length >= 2
+                ? `${parsedRh.strs[0]} às ${parsedRh.strs[parsedRh.strs.length - 1]}`
+                : txtRh;
+            const btnRh = document.createElement('button');
+            btnRh.type = 'button';
+            btnRh.className = 'sinergy-atalho-btn';
+            btnRh.innerText = `📅 Rhescala: ${rotuloRh}`;
+            btnRh.title = `Aplicar horário previsto no Rhescala: ${txtRh}`;
+            btnRh.style.setProperty('color', '#ffffff', 'important');
+            btnRh.style.setProperty('background', '#0d9488', 'important');
+            btnRh.style.setProperty('border-color', '#0d9488', 'important');
+            btnRh.onclick = () => {
+                selectHorario.value = opcaoRhescala.value;
+                selectHorario.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            painelBotoes.appendChild(btnRh);
         }
 
         const atalhosTurnos = is5x2Modal ? [
@@ -1018,7 +1045,7 @@
                 const parsed = parseHorarios(o.dataset.textoOriginal);
                 return atalho.match(o.dataset.textoOriginal, parsed);
             });
-            if (opCorrespondente && opCorrespondente === melhorOpcao) return;
+            if (opCorrespondente && (opCorrespondente === melhorOpcao || opCorrespondente === opcaoRhescala)) return;
             if (opCorrespondente) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
@@ -1059,9 +1086,20 @@
     function observarModal() {
         if (observerModal || !document.body) return;
         let timerModal = null;
-        observerModal = new MutationObserver(() => {
+        observerModal = new MutationObserver((mutations) => {
+            if (analisandoTabela) return;
+            // Ignora mutações geradas na tabela ou no nosso próprio painel de resumo/atalhos
+            const relevante = mutations.some(m => {
+                const alvo = m.target && m.target.nodeType === 1 ? m.target : (m.target && m.target.parentElement);
+                if (!alvo) return false;
+                if (alvo.closest && (alvo.closest('#tblEmpresaBody') || alvo.closest('#sinergy-resumo') || alvo.closest('.painel-atalhos-sinergy'))) {
+                    return false;
+                }
+                return true;
+            });
+            if (!relevante) return;
             clearTimeout(timerModal);
-            timerModal = setTimeout(() => otimizarModalTrocaHorario(false), 200);
+            timerModal = setTimeout(() => otimizarModalTrocaHorario(false), 180);
         });
         observerModal.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     }

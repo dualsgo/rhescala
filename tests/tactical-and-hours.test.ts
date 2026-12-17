@@ -95,16 +95,95 @@ describe('Horários, Almoços e Posições Táticas', () => {
     const MONTH_KEY = '2028-10';
     const DAY_IDX = 0; // 1º dia do mês
 
-    it('atribui ESTQ automaticamente para Estoquistas', () => {
+    it('aloca Estoquista, Fiscal e Aprendiz sempre na função Apoio (mantendo cargo original)', () => {
       const estoque = createTestEmployee({
         id: 'emp-estq',
         cargo: 'Estoque',
         shifts: { [MONTH_KEY]: ['T'] },
         dailyHours: { [MONTH_KEY]: ['10h às 18h20'] }
       });
+      const fiscal = createTestEmployee({
+        id: 'emp-fisc',
+        cargo: 'Fiscal',
+        shifts: { [MONTH_KEY]: ['T'] },
+        dailyHours: { [MONTH_KEY]: ['13h40 às 22h'] }
+      });
+      const aprendiz = createTestEmployee({
+        id: 'emp-apr',
+        isYoungApprentice: true,
+        cargo: 'Apoio',
+        shifts: { [MONTH_KEY]: ['T'] },
+        dailyHours: { [MONTH_KEY]: ['09h às 15h'] }
+      });
 
-      const res = resolveTacticalDay([estoque], MONTH_KEY, DAY_IDX, false, false);
-      expect(res['emp-estq']).toBe('Estoque');
+      const res = resolveTacticalDay([estoque, fiscal, aprendiz], MONTH_KEY, DAY_IDX, false, false);
+      expect(res['emp-estq']).toBe('Apoio');
+      expect(res['emp-fisc']).toBe('Apoio');
+      expect(res['emp-apr']).toBe('Apoio');
+    });
+
+    it('aloca 5 na Abertura (1 Caixa, 2 Atendentes, 1 Pacote, 1 Apoio) e 7 no Fechamento (1 Caixa, 4 Atendentes, 1 Pacote, 1 Apoio)', () => {
+      // 2028-10-02 é segunda-feira (dia útil, dayIdx = 1)
+      const weekdayIdx = 1;
+      const makeEmp = (id: string, shiftHour: string, cargo: 'Caixa' | 'Vendas' | 'Pacote' | 'Apoio' = 'Vendas') =>
+        createTestEmployee({
+          id,
+          name: `Colab ${id}`,
+          cargo,
+          primaryRole: cargo,
+          workPeriod: shiftHour,
+          shifts: { [MONTH_KEY]: ['T', 'T', 'T'] },
+          dailyHours: { [MONTH_KEY]: [shiftHour, shiftHour, shiftHour] },
+        });
+
+      const abertura5 = [
+        makeEmp('a1', '10h às 18h20', 'Caixa'),
+        makeEmp('a2', '10h às 18h20', 'Vendas'),
+        makeEmp('a3', '10h às 18h20', 'Vendas'),
+        makeEmp('a4', '10h às 18h20', 'Pacote'),
+        makeEmp('a5', '10h às 18h20', 'Apoio'),
+      ];
+      const fechamento7 = [
+        makeEmp('f1', '13h40 às 22h', 'Caixa'),
+        makeEmp('f2', '13h40 às 22h', 'Vendas'),
+        makeEmp('f3', '13h40 às 22h', 'Vendas'),
+        makeEmp('f4', '13h40 às 22h', 'Vendas'),
+        makeEmp('f5', '13h40 às 22h', 'Vendas'),
+        makeEmp('f6', '13h40 às 22h', 'Pacote'),
+        makeEmp('f7', '13h40 às 22h', 'Apoio'),
+      ];
+
+      const res = resolveTacticalDay([...abertura5, ...fechamento7], MONTH_KEY, weekdayIdx, false, false);
+      const countIn = (ids: string[]) =>
+        ids.reduce<Record<string, number>>((acc, id) => {
+          const r = res[id];
+          acc[r] = (acc[r] || 0) + 1;
+          return acc;
+        }, {});
+
+      expect(countIn(abertura5.map(e => e.id))).toEqual({ Caixa: 1, Vendas: 2, Pacote: 1, Apoio: 1 });
+      expect(countIn(fechamento7.map(e => e.id))).toEqual({ Caixa: 1, Vendas: 4, Pacote: 1, Apoio: 1 });
+
+      // Com 4 na Abertura em dia útil -> sem Pacote, 4ª vaga vira Apoio
+      const ab4 = abertura5.slice(0, 4);
+      const resAb4Weekday = resolveTacticalDay(ab4, MONTH_KEY, weekdayIdx, false, false);
+      expect(
+        ab4.reduce<Record<string, number>>((acc, e) => {
+          const r = resAb4Weekday[e.id];
+          acc[r] = (acc[r] || 0) + 1;
+          return acc;
+        }, {})
+      ).toEqual({ Caixa: 1, Vendas: 2, Apoio: 1 });
+
+      // Com 4 na Abertura no fim de semana (2028-10-01 domingo, dayIdx = 0) -> ativa Pacote
+      const resAb4Weekend = resolveTacticalDay(ab4, MONTH_KEY, 0, false, true);
+      expect(
+        ab4.reduce<Record<string, number>>((acc, e) => {
+          const r = resAb4Weekend[e.id];
+          acc[r] = (acc[r] || 0) + 1;
+          return acc;
+        }, {})
+      ).toEqual({ Caixa: 1, Vendas: 2, Pacote: 1 });
     });
 
     it('preserva posições manuais definidas na grade', () => {

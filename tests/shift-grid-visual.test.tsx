@@ -166,11 +166,11 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
     expect(shiftButton?.textContent).toBe('F');
   });
 
-  it('modo foco destaca a coluna selecionada e não aplica classes blur', async () => {
+  it('remove filtros Foco, Ocultar Folgas, Restantes e Denso e exibe destaque semanal Seg–Dom nativo sem blur', async () => {
     const emp = createTestEmployee({
       id: 'emp-4',
       name: 'Carlos Oliveira',
-      shifts: { [monthKey]: ['T', 'T', 'T', 'T', 'T', 'T', 'T'] },
+      shifts: { [monthKey]: ['F', 'T', 'T', 'F', 'T', 'T', 'T'] },
       dailyHours: { [monthKey]: ['10h às 18h20', '10h às 18h20', '10h às 18h20', '10h às 18h20', '10h às 18h20', '10h às 18h20', '10h às 18h20'] },
     });
 
@@ -195,29 +195,23 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
       );
     });
 
-    // Locate the Focus toggle button
-    const focusBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Foco'));
-    expect(focusBtn).not.toBeNull();
-
-    // Toggle focus on
-    await act(async () => {
-      focusBtn?.click();
-    });
-
-    // Button should now indicate active focus for day 1
-    expect(focusBtn?.textContent).toContain('Dia 1');
+    // Botões removidos do menu superior: Foco, Ocultar Folgas, Restantes e Denso/Normal
+    const buttonsText = Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim() || '');
+    expect(buttonsText.some(t => t === 'Foco')).toBe(false);
+    expect(buttonsText.some(t => t.includes('Ocultar Folgas'))).toBe(false);
+    expect(buttonsText.some(t => t.includes('Restantes'))).toBe(false);
+    expect(buttonsText.some(t => t === 'Denso')).toBe(false);
 
     // Confirm NO blur filter classes are present on table cells (th or td)
     const blurredCells = container.querySelectorAll('th[class*="blur"], td[class*="blur"]');
     expect(blurredCells.length).toBe(0);
 
-    // Selected column cell has orange highlight ring
-    const selectedHeader = container.querySelector('th.ring-orange-500');
-    expect(selectedHeader).not.toBeNull();
+    // Destaque semanal Seg–Dom (contorno na semana vigente 5x2) ativo nativamente
+    const highlightedHeaders = container.querySelectorAll('th[class*="border-t-purple-600"]');
+    expect(highlightedHeaders.length).toBe(7);
 
-    // Non-selected columns have opacity-40 rather than blur
-    const dimmedCells = container.querySelectorAll('.opacity-40');
-    expect(dimmedCells.length).toBeGreaterThan(0);
+    const highlightedWeekCells = container.querySelectorAll('tbody td[class*="border-t-2"]');
+    expect(highlightedWeekCells.length).toBe(7);
   });
 
   it('exibe de 7 em 7 dias no modo Cubos (estilo Tabela Periódica) e permite alternar para a Visão Tradicional', async () => {

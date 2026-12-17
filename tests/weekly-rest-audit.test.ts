@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { detectInconsistencies } from '../components/InconsistencyPanel';
-import { auditEmployeeWeeklyRests } from '../src/engine/audit/schedule-intelligence';
+import { auditEmployeeWeeklyRests, buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
+import { evaluateEmployeeFiveByTwoWindow, getFiveByTwoWeeksForMonth } from '../src/engine/config/five-by-two-weeks';
 import { createTestEmployee } from './fixtures';
 
 /**
@@ -70,8 +71,8 @@ describe('Central de Alertas — auditoria por semana Seg–Dom', () => {
     expect(weekly[0].detail).toContain('falta(m) 2');
   });
 
-  it('LF só completa a folga semanal com lfCountsAsRest ligado', () => {
-    // 21–27/12: F 22, LF 25, trabalho nos demais dias úteis da semana.
+  it('LF nunca conta na contagem de folgas 5x2 (mesmo com lfCountsAsRest=true)', () => {
+    // 21–27/12: F 22, LF 25, trabalho nos demais dias da semana → só 1 folga regular.
     const emp = empWithWorkDays([21, 23, 24, 26, 27], { 25: 'LF' });
     const semLf = detectInconsistencies([emp], 2026, 11).filter(
       i => i.type === 'weekly_rest'
@@ -80,7 +81,51 @@ describe('Central de Alertas — auditoria por semana Seg–Dom', () => {
     const comLf = detectInconsistencies([emp], 2026, 11, undefined, {
       lfCountsAsRest: true,
     }).filter(i => i.type === 'weekly_rest');
-    expect(comLf).toEqual([]);
+    expect(comLf).toHaveLength(1);
+  });
+
+  it('FF e DO não entram na contagem 5x2: 2 F + 1 FF fecha 2/2; 2 FF + 1 F falta 1 regular; DO + LF + 1 F falta 1 regular', () => {
+    // Semana 14–20/12 (5x2):
+    // Caso 1: F 14, FF 16, F 18 (3 folgas totais, 1 de feriado) → 2 folgas regulares = OK, sem sugestão de retirar folga
+    const emp2F1FF = empWithWorkDays([15, 17, 19, 20], { 16: 'FF 2026-11-15' });
+    expect(issuesOf(emp2F1FF, 'weekly_rest')).toEqual([]);
+    const suggestions2F1FF = buildScheduleSuggestions([emp2F1FF], 2026, 11).filter(
+      s => s.kind === 'remove_extra_rest' && s.dateStr >= '2026-12-14' && s.dateStr <= '2026-12-20'
+    );
+    expect(suggestions2F1FF).toEqual([]);
+
+    // Caso 2: FF 14, FF 16, F 18 (3 folgas totais, 2 de feriado) → só 1 regular, falta 1
+    const emp2FF1F = empWithWorkDays([15, 17, 19, 20], { 14: 'FF', 16: 'FF 2026-11-15' });
+    const weekly2FF1F = issuesOf(emp2FF1F, 'weekly_rest');
+    expect(weekly2FF1F).toHaveLength(1);
+    expect(weekly2FF1F[0].detail).toContain('apenas 1 folga');
+    expect(weekly2FF1F[0].detail).toContain('falta(m) 1');
+
+    // Caso 3: DO 14, LF 16, F 18 → só 1 regular, falta 1
+    const empDoLfF = empWithWorkDays([15, 17, 19, 20], { 14: 'DO', 16: 'LF' });
+    const weeklyDoLfF = issuesOf(empDoLfF, 'weekly_rest');
+    expect(weeklyDoLfF).toHaveLength(1);
+    expect(weeklyDoLfF[0].detail).toContain('apenas 1 folga');
+    expect(weeklyDoLfF[0].detail).toContain('falta(m) 1');
+
+    // Validação direta da janela 5x2 (evaluateEmployeeFiveByTwoWindow)
+    const win14a20 = getFiveByTwoWeeksForMonth(2026, 11).find(w => w.startDate === '2026-12-14')!;
+    expect(win14a20).toBeDefined();
+
+    const ev2F1FF = evaluateEmployeeFiveByTwoWindow(emp2F1FF, win14a20.days, true);
+    expect(ev2F1FF.status).toBe('ok');
+    expect(ev2F1FF.restCount).toBe(2);
+    expect(ev2F1FF.badgeText).toBe('2/2 OK');
+
+    const ev2FF1F = evaluateEmployeeFiveByTwoWindow(emp2FF1F, win14a20.days, true);
+    expect(ev2FF1F.status).toBe('deficit');
+    expect(ev2FF1F.restCount).toBe(1);
+    expect(ev2FF1F.badgeText).toBe('1/2 Falta');
+
+    const evDoLfF = evaluateEmployeeFiveByTwoWindow(empDoLfF, win14a20.days, true);
+    expect(evDoLfF.status).toBe('deficit');
+    expect(evDoLfF.restCount).toBe(1);
+    expect(evDoLfF.badgeText).toBe('1/2 Falta');
   });
 
   it('7+ dias corridos continua violação do teto legal CLT', () => {

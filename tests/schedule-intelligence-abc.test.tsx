@@ -129,17 +129,36 @@ describe('A) Marcador de folga, contador e alerta obrigatório', () => {
     expect(impossivel[5].mandatoryRest).toBe(false);
   });
 
-  it('status de folga do 5x2: F/FF/DO contam; LF só com configuração; AT/C não marcam', () => {
+  it('status de folga do 5x2: apenas F regular conta; FF/DO/LF/AT/C não entram na contagem', () => {
     expect(isJornadaRestShift('F')).toBe(true);
-    expect(isJornadaRestShift('FF 2026-12-25')).toBe(true);
-    expect(isJornadaRestShift('DO')).toBe(true);
+    expect(isJornadaRestShift('FF')).toBe(false);
+    expect(isJornadaRestShift('FF 2026-12-25')).toBe(false);
+    expect(isJornadaRestShift('DO')).toBe(false);
     expect(isJornadaRestShift('LF')).toBe(false);
-    expect(isJornadaRestShift('LF', true)).toBe(true);
+    expect(isJornadaRestShift('LF', true)).toBe(false);
     expect(isJornadaRestShift('AT')).toBe(false);
     expect(isJornadaRestShift('C')).toBe(false);
-    const metrics = computeCycleMetrics(week('2027-01-04', ['F', 'T', 'FF', 'T', 'F', 'T', 'T']));
-    expect(metrics.map(m => m.restOrdinal)).toEqual([1, null, 2, null, 3, null, null]);
-    expect(metrics[4].restLabel).toContain('extra');
+
+    // 3 folgas na semana sendo 1 FF: FF não conta → fecha exatamente 2/2 (sem extra)
+    const comUmaFf = computeCycleMetrics(week('2027-01-04', ['F', 'T', 'FF', 'T', 'F', 'T', 'T']));
+    expect(comUmaFf.map(m => m.restOrdinal)).toEqual([1, null, null, null, 2, null, null]);
+    expect(comUmaFf[4].restsInWeek).toBe(2);
+    expect(comUmaFf[4].restLabel).not.toContain('extra');
+
+    // 3 folgas na semana sendo 2 FF: só 1 regular → falta 1 regular para completar 2
+    const comDuasFf = computeCycleMetrics(week('2027-01-04', ['FF', 'T', 'FF 2026-12-25', 'T', 'F', 'T', 'T']));
+    expect(comDuasFf.map(m => m.restOrdinal)).toEqual([null, null, null, null, 1, null, null]);
+    expect(comDuasFf[4].restsInWeek).toBe(1);
+    expect(comDuasFf[4].missingRestsInWeek).toBe(1);
+    expect(comDuasFf[6].mandatoryRest).toBe(true);
+
+    // DO e LF também não entram na contagem 5x2 (mesmo com lfCountsAsRest=true)
+    const comDoELf = computeCycleMetrics(week('2027-01-04', ['DO', 'T', 'LF', 'T', 'F', 'T', 'T']), {
+      lfCountsAsRest: true,
+    });
+    expect(comDoELf.map(m => m.restOrdinal)).toEqual([null, null, null, null, 1, null, null]);
+    expect(comDoELf[4].restsInWeek).toBe(1);
+    expect(comDoELf[4].missingRestsInWeek).toBe(1);
   });
 
   it('folga do mês vizinho conta na semana e recebe marcador', () => {

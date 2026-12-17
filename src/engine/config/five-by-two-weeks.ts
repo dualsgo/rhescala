@@ -215,22 +215,28 @@ export function evaluateEmployeeFiveByTwoWindow(
   let restCount = 0;
   let workCount = 0;
   let lfCount = 0;
+  let nonCountingOffCount = 0;
   let legalAwayCount = 0;
 
   for (const wd of windowDays) {
     const s = resolveEffectiveShift(emp, wd.dateStr, wd.monthKey, wd.dayIdx);
     if (s === 'LF') {
       lfCount++;
-      if (lfCountsAsRest) restCount++;
+      // Loja Fechada (LF) nunca entra na contagem de folgas 5x2.
+    } else if (s === 'DO' || (typeof s === 'string' && s.startsWith('FF'))) {
+      nonCountingOffCount++;
+      // Folga de feriado (FF) e Day Off (DO) não entram na contagem de folgas 5x2.
     } else if (s === 'FE' || s === 'AT' || s === 'N/A') {
       legalAwayCount++;
       restCount++;
-    } else if (s === 'F' || s === 'C' || s === 'DO' || (typeof s === 'string' && s.startsWith('FF'))) {
+    } else if (s === 'F') {
       restCount++;
     } else if (isWorkingShift(s)) {
       workCount++;
     }
   }
+
+  const extraNonCounting = lfCount + nonCountingOffCount;
 
   if (legalAwayCount >= 3) {
     return {
@@ -252,7 +258,7 @@ export function evaluateEmployeeFiveByTwoWindow(
       lfCount,
       legalAwayCount,
       badgeText: '2/2 OK',
-      tooltip: `Dentro do previsto 5x2: 2 folgas e ${workCount} dia(s) trabalhado(s) nos 7 dias${lfCount > 0 && !lfCountsAsRest ? ` (+ ${lfCount} LF que não conta como folga)` : ''}.`,
+      tooltip: `Dentro do previsto 5x2: 2 folgas regulares e ${workCount} dia(s) trabalhado(s) nos 7 dias${extraNonCounting > 0 ? ` (+ ${extraNonCounting} FF/DO/LF que não conta na regra 5x2)` : ''}.`,
     };
   }
 
@@ -265,7 +271,7 @@ export function evaluateEmployeeFiveByTwoWindow(
       lfCount,
       legalAwayCount,
       badgeText: `${restCount}/2 Falta`,
-      tooltip: `Fora do previsto 5x2: apenas ${restCount} folga(s) nos 7 dias (falta${missing > 1 ? 'm' : ''} ${missing} folga${missing > 1 ? 's' : ''})${lfCount > 0 && !lfCountsAsRest ? ` — lembrete: LF não conta como folga` : ''}.`,
+      tooltip: `Fora do previsto 5x2: apenas ${restCount} folga(s) regular(es) nos 7 dias (falta${missing > 1 ? 'm' : ''} ${missing} folga${missing > 1 ? 's' : ''})${extraNonCounting > 0 ? ` — lembrete: FF, DO e LF não entram na contagem 5x2` : ''}.`,
     };
   }
 

@@ -212,6 +212,24 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     } catch {}
   }, []);
 
+  const [menusMinimized, setMenusMinimized] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('rhescala_grid_menus_minimized') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleMenusMinimized = useCallback(() => {
+    setMenusMinimized(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('rhescala_grid_menus_minimized', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
+
   const [focusSelectedDay, setFocusSelectedDay] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [verifiedEmpIds, setVerifiedEmpIds] = useState<string[]>([]);
@@ -923,20 +941,46 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     return map;
   }, [activeMonthEmployees, currentMY.year, currentMY.month, customHolidays, effectiveLfCountsAsRest]);
 
+  const highlightedWeekWindow = useMemo(() => {
+    if (filter === 'week' && active5x2Window) return active5x2Window;
+    if (effectiveLayoutMode === 'cubes' && visibleDays.length === 7) {
+      return {
+        startDate: visibleDays[0].dateStr,
+        endDate: visibleDays[6].dateStr,
+        days: visibleDays,
+      };
+    }
+    if (fiveByTwoWindows.length === 0) return null;
+    const bySelected = fiveByTwoWindows.find(
+      w => selectedDayDateStr >= w.startDate && selectedDayDateStr <= w.endDate
+    );
+    return bySelected || fiveByTwoWindows[0];
+  }, [filter, active5x2Window, effectiveLayoutMode, visibleDays, fiveByTwoWindows, selectedDayDateStr]);
+
+  const highlightedWeekDateSet = useMemo(() => {
+    return new Set<string>(highlightedWeekWindow ? highlightedWeekWindow.days.map(d => d.dateStr) : []);
+  }, [highlightedWeekWindow]);
+
+  // Avaliação 5x2 nativa: funciona automaticamente em Cubos (7d) e na semana
+  // vigente (Seg–Dom) em destaque no modo Tradicional, sem depender de Filtro 5x2.
+  const activeEvalDays = useMemo<FiveByTwoDaySlot[] | null>(() => {
+    return highlightedWeekWindow ? highlightedWeekWindow.days : null;
+  }, [highlightedWeekWindow]);
+
   const fiveByTwoEvalByEmp = useMemo(() => {
     const map = new Map<string, EmployeeFiveByTwoEvaluation>();
-    if (!active5x2Window) return map;
+    if (!activeEvalDays) return map;
     for (const emp of activeMonthEmployees) {
-      map.set(emp.id, evaluateEmployeeFiveByTwoWindow(emp, active5x2Window.days, effectiveLfCountsAsRest));
+      map.set(emp.id, evaluateEmployeeFiveByTwoWindow(emp, activeEvalDays, effectiveLfCountsAsRest));
     }
     return map;
-  }, [active5x2Window, activeMonthEmployees, effectiveLfCountsAsRest]);
+  }, [activeEvalDays, activeMonthEmployees, effectiveLfCountsAsRest]);
 
   const fiveByTwoSummary = useMemo(() => {
     let ok = 0;
     let deficit = 0;
     let surplus = 0;
-    if (active5x2Window) {
+    if (activeEvalDays) {
       displayedEmployees.forEach(emp => {
         const ev = fiveByTwoEvalByEmp.get(emp.id);
         if (!ev) return;
@@ -946,10 +990,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       });
     }
     return { ok, deficit, surplus };
-  }, [active5x2Window, displayedEmployees, fiveByTwoEvalByEmp]);
+  }, [activeEvalDays, displayedEmployees, fiveByTwoEvalByEmp]);
 
   return (
-    <div className="flex flex-col gap-3 sm:gap-4 relative h-full">
+    <div className={`flex flex-col ${menusMinimized ? 'gap-1.5' : 'gap-2.5 sm:gap-3'} relative h-full`}>
       {/* ============================================================ */}
       {/* MOBILE CONTROLS & HEADER (< lg)                              */}
       {/* ============================================================ */}
@@ -1077,7 +1121,88 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       </div>
 
       {/* Top Controls: Barra Contextual do Dia Selecionado (Desktop >= lg) */}
-      {isReadOnly ? (
+      {menusMinimized ? (
+        <div
+          data-grid-menus-minimized="true"
+          className="hidden lg:flex items-center justify-between gap-2 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs w-full"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400 shrink-0">
+              <Icon name="view_week" className="text-sm" />
+              <span>Semana (Seg–Dom):</span>
+            </span>
+            <span className="text-xs font-black text-zinc-900 dark:text-zinc-100 tabular-nums px-2 py-0.5 rounded-lg bg-orange-500/10 border border-orange-500/25 shrink-0">
+              {visibleRangeLabel}
+            </span>
+            {gridLayoutMode === 'cubes' && filter !== 'week' && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleStepCubeDays(-7)}
+                  disabled={safeCubeStartIdx === 0}
+                  aria-label="Semana anterior"
+                  className="p-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none"
+                  title="Semana anterior (segunda a domingo)"
+                >
+                  <Icon name="chevron_left" className="text-xs" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepCubeDays(7)}
+                  disabled={safeCubeStartIdx >= maxCubeStart}
+                  aria-label="Próxima semana"
+                  className="p-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none"
+                  title="Próxima semana (segunda a domingo)"
+                >
+                  <Icon name="chevron_right" className="text-xs" />
+                </button>
+                {isCurrentMonth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const snapped = getSnappedCubeStartForDay(todayDayNum, cubeDaysPool, filter === 'all');
+                      setCubeStartIdx(snapped);
+                      onSelectDay(todayDayNum - 1);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider"
+                    title="Voltar para a semana atual (segunda a domingo)"
+                  >
+                    Semana atual
+                  </button>
+                )}
+              </div>
+            )}
+            {!isReadOnly && activeEvalDays && (
+              <div className="flex items-center gap-1.5 text-[10px] font-black tabular-nums ml-1">
+                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  {fiveByTwoSummary.ok} OK (5x2)
+                </span>
+                {fiveByTwoSummary.deficit > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                    {fiveByTwoSummary.deficit} Falta
+                  </span>
+                )}
+                {fiveByTwoSummary.surplus > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                    {fiveByTwoSummary.surplus} Extra
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleToggleMenusMinimized}
+            aria-expanded={false}
+            aria-label="Expandir menus superiores da grade"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] font-black uppercase tracking-wider text-zinc-600 dark:text-zinc-300 shrink-0 transition-all"
+            title="Expandir os menus superiores da grade"
+          >
+            <Icon name="expand_more" className="text-sm" />
+            <span>Expandir Menus</span>
+          </button>
+        </div>
+      ) : isReadOnly ? (
         <div className="hidden lg:flex flex-col gap-2 w-full">
           <div className="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-sm w-full">
             <div className="flex flex-wrap items-center gap-2">
@@ -1087,55 +1212,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   {isCurrentMonth && (safeSelectedDayIdx + 1) === todayDayNum ? 'Hoje' : 'Dia'}: {String(safeSelectedDayIdx + 1).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')} {days[safeSelectedDayIdx]?.weekday ? `(${days[safeSelectedDayIdx].weekday})` : ''}
                 </span>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setFocusSelectedDay(!focusSelectedDay)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                  focusSelectedDay
-                    ? 'bg-amber-500 border-amber-500 text-white shadow-amber-500/20'
-                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-                }`}
-                title={focusSelectedDay ? 'Desativar modo foco' : 'Destacar coluna do dia selecionado e suavizar as demais'}
-              >
-                <Icon name={focusSelectedDay ? 'filter_center_focus' : 'center_focus_weak'} className="text-xs" />
-                <span>{focusSelectedDay ? `Dia ${safeSelectedDayIdx + 1}` : 'Foco'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setOnlyWorkingToday(!onlyWorkingToday)}
-                aria-pressed={onlyWorkingToday}
-                aria-label="Filtrar somente quem está trabalhando no dia selecionado"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                  onlyWorkingToday
-                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-500/20'
-                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-                }`}
-                title={
-                  onlyWorkingToday
-                    ? `Exibindo somente quem trabalha no dia ${String(safeSelectedDayIdx + 1).padStart(2, '0')}/${String(currentMY.month + 1).padStart(2, '0')}. Clique para mostrar toda a equipe.`
-                    : `Ocultar quem está de folga ou ausente no dia ${String(safeSelectedDayIdx + 1).padStart(2, '0')}/${String(currentMY.month + 1).padStart(2, '0')}`
-                }
-              >
-                <Icon name={onlyWorkingToday ? 'check_circle' : 'group'} className="text-xs" />
-                <span>{onlyWorkingToday ? `Trabalhando (${displayedEmployees.length})` : 'Ocultar Folgas'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onFilterChange(filter === 'week' ? 'all' : 'week')}
-                aria-pressed={filter === 'week'}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                  filter === 'week'
-                    ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20'
-                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400'
-                }`}
-                title="Ativar ou desativar o Filtro 5x2 (semanas do ano Seg–Dom a partir de 14/12)"
-              >
-                <Icon name="date_range" className="text-xs" />
-                <span>Filtro 5x2</span>
-              </button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1182,6 +1258,17 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   <span>Tradicional</span>
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={handleToggleMenusMinimized}
+                aria-expanded={true}
+                aria-label="Minimizar menus superiores da grade"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] font-black uppercase tracking-wider text-zinc-600 dark:text-zinc-300 transition-all whitespace-nowrap"
+                title="Minimizar os dois menus superiores para manter a grade fixa em destaque"
+              >
+                <Icon name="expand_less" className="text-sm" />
+                <span>Minimizar</span>
+              </button>
             </div>
           </div>
 
@@ -1341,76 +1428,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 <span>Salvar CSV</span>
               </button>
             )}
-
-            {/* Foco no Dia Selecionado */}
-            <button
-              type="button"
-              onClick={() => setFocusSelectedDay(!focusSelectedDay)}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                focusSelectedDay 
-                  ? 'bg-amber-500 border-amber-500 text-white shadow-amber-500/20' 
-                  : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-              }`}
-              title={focusSelectedDay ? 'Desativar modo foco' : 'Destacar coluna do dia selecionado e suavizar as demais'}
-            >
-              <Icon name={focusSelectedDay ? 'filter_center_focus' : 'center_focus_weak'} className="text-xs" />
-              <span>{focusSelectedDay ? `Dia ${safeSelectedDayIdx + 1}` : 'Foco'}</span>
-            </button>
-
-            {/* Filtro Rápido: Exibir somente quem trabalha no dia selecionado */}
-            <button
-              type="button"
-              onClick={() => setOnlyWorkingToday(!onlyWorkingToday)}
-              aria-pressed={onlyWorkingToday}
-              aria-label="Filtrar somente quem está trabalhando no dia selecionado"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                onlyWorkingToday
-                  ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-500/20'
-                  : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-              }`}
-              title={
-                onlyWorkingToday
-                  ? `Exibindo somente quem trabalha no dia ${String(safeSelectedDayIdx + 1).padStart(2, '0')}/${String(currentMY.month + 1).padStart(2, '0')}. Clique para mostrar toda a equipe.`
-                  : `Ocultar quem está de folga ou ausente no dia ${String(safeSelectedDayIdx + 1).padStart(2, '0')}/${String(currentMY.month + 1).padStart(2, '0')}`
-              }
-            >
-              <Icon name={onlyWorkingToday ? 'check_circle' : 'group'} className="text-xs" />
-              <span>{onlyWorkingToday ? `Trabalhando (${displayedEmployees.length})` : 'Ocultar Folgas'}</span>
-            </button>
-
-            {/* Atalho Rápido: Filtro 5x2 (Semanas do ano Seg–Dom iniciando em 14/12) */}
-            <button
-              type="button"
-              onClick={() => onFilterChange(filter === 'week' ? 'all' : 'week')}
-              aria-pressed={filter === 'week'}
-              aria-label="Ativar Filtro 5x2 por semanas de 7 dias"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                filter === 'week'
-                  ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20 ring-2 ring-purple-500/25'
-                  : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 hover:border-purple-400 hover:text-purple-700 dark:hover:text-purple-300'
-              }`}
-              title="Filtro 5x2: Exibir ou destacar as semanas de 7 dias (Seg–Dom a partir de 14/12) e auditar 2 folgas por período"
-            >
-              <Icon name="date_range" className="text-xs" />
-              <span>Filtro 5x2</span>
-            </button>
-
-            {/* Restantes (se for mês corrente) */}
-            {isCurrentMonth && (
-              <button
-                type="button"
-                onClick={() => setHidePastDays(!hidePastDays)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                  hidePastDays 
-                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-indigo-500/20' 
-                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-                }`}
-                title={hidePastDays ? 'Exibir o mês inteiro' : 'Ocultar dias passados para focar no restante do mês'}
-              >
-                <Icon name={hidePastDays ? 'fast_forward' : 'history_toggle_off'} className="text-xs" />
-                <span>{hidePastDays ? `Restantes (${daysRemainingCount}d)` : 'Restantes'}</span>
-              </button>
-            )}
           </div>
 
           {/* Lado Direito: Modos de Exibição & Controles */}
@@ -1478,23 +1495,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               <span>{densityMode === 'audit' ? 'Auditoria' : 'Visão Limpa'}</span>
             </button>
 
-            {/* Modo Denso (Apenas na Visão Tradicional) */}
-            {gridLayoutMode === 'traditional' && (
-              <button
-                type="button"
-                onClick={() => setIsCompactMode(!isCompactMode)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all shadow-sm whitespace-nowrap ${
-                  isCompactMode 
-                    ? 'bg-purple-600 border-purple-600 text-white shadow-purple-500/20' 
-                    : 'bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700'
-                }`}
-                title="Alternar entre espaçamento normal e denso para exibir mais colaboradores"
-              >
-                <Icon name={isCompactMode ? 'view_agenda' : 'view_headline'} className="text-xs" />
-                <span>{isCompactMode ? 'Denso' : 'Normal'}</span>
-              </button>
-            )}
-
             {/* Legenda Toggle */}
             <button
               type="button"
@@ -1545,20 +1545,57 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 )}
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleToggleMenusMinimized}
+              aria-expanded={true}
+              aria-label="Minimizar menus superiores da grade"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] font-black uppercase tracking-wider text-zinc-600 dark:text-zinc-300 transition-all whitespace-nowrap"
+              title="Minimizar os dois menus superiores para manter a grade fixa em destaque"
+            >
+              <Icon name="expand_less" className="text-sm" />
+              <span>Minimizar</span>
+            </button>
           </div>
         </div>
 
-        {/* Barra de Navegação Semanal Seg–Dom (Visível quando Modo Cubos está ativo e Filtro 5x2 inativo) */}
+        {/* Barra de Navegação Semanal Seg–Dom (Visível quando Modo Cubos está ativo — 5x2 nativo) */}
         {gridLayoutMode === 'cubes' && filter !== 'week' && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-zinc-900 px-3 py-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 shadow-xs w-full">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400">
                 <Icon name="view_week" className="text-sm" />
-                <span>Visão em Cubos (Semana Seg–Dom):</span>
+                <span>Semana 5x2 (Seg–Dom):</span>
               </div>
               <span className="text-xs font-black text-zinc-900 dark:text-zinc-100 tabular-nums px-2.5 py-0.5 rounded-lg bg-orange-500/10 border border-orange-500/25">
                 {visibleRangeLabel} (Seg–Dom)
               </span>
+              {activeEvalDays && (
+                <div className="flex items-center gap-1 text-[10px] font-black tabular-nums">
+                  <span
+                    className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                    title="Colaboradores com 2 folgas regulares na semana 5x2"
+                  >
+                    {fiveByTwoSummary.ok} OK
+                  </span>
+                  {fiveByTwoSummary.deficit > 0 && (
+                    <span
+                      className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
+                      title="Colaboradores com menos de 2 folgas regulares na semana 5x2"
+                    >
+                      {fiveByTwoSummary.deficit} Falta
+                    </span>
+                  )}
+                  {fiveByTwoSummary.surplus > 0 && (
+                    <span
+                      className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                      title="Colaboradores com mais de 2 folgas regulares na semana 5x2"
+                    >
+                      {fiveByTwoSummary.surplus} Extra
+                    </span>
+                  )}
+                </div>
+              )}
               {isCurrentMonth && (
                 <button
                   type="button"
@@ -2032,9 +2069,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   const isProtected = !d.isAdjacentMonth && Boolean(protectedConfig && protectedConfig[d.num]);
                   const isPast = d.dateStr < todayStr;
                   const pastDimClass = filter !== 'week' && isPast && !isSelected && (!isEditable || !allowRetroactive) ? 'opacity-30 grayscale select-none' : '';
-                  const in5x2Win = Boolean(active5x2Window && active5x2DateSet.has(d.dateStr));
-                  const is5x2Start = Boolean(active5x2Window && d.dateStr === active5x2Window.startDate);
-                  const is5x2End = Boolean(active5x2Window && d.dateStr === active5x2Window.endDate);
+                  const in5x2Win = Boolean(highlightedWeekWindow && highlightedWeekDateSet.has(d.dateStr));
+                  const is5x2Start = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.startDate);
+                  const is5x2End = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.endDate);
                   const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
                     ? 'opacity-35 hover:opacity-90 transition-opacity'
                     : '';
@@ -2469,41 +2506,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                      )}
                                    </div>
                                  </div>
-
-                                 <div className="flex items-center justify-between gap-1 mt-1 pl-7">
-                                   <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 font-medium truncate">
-                                     {emp.workPeriod || '10h às 19h24'}
-                                   </span>
-                                   <div className="flex items-center gap-1 shrink-0">
-                                     {filter === 'week' && active5x2Window && !isReadOnly && (() => {
-                                       const ev = fiveByTwoEvalByEmp.get(emp.id);
-                                       if (!ev) return null;
-                                       const pillClass =
-                                         ev.status === 'ok'
-                                           ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
-                                           : ev.status === 'deficit'
-                                           ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700'
-                                           : ev.status === 'surplus'
-                                           ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
-                                           : 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800';
-                                       return (
-                                         <span
-                                           data-5x2-status={ev.status}
-                                           title={ev.tooltip}
-                                           className={`text-[10px] px-1.5 py-0.5 rounded border font-black uppercase tracking-tight tabular-nums ${pillClass}`}
-                                         >
-                                           {ev.badgeText}
-                                         </span>
-                                       );
-                                     })()}
-                                     {emp.contractType === 'Sazonal' && (
-                                       <span className="text-[11px] px-1 rounded bg-amber-100 text-amber-600 font-bold uppercase tracking-wider">Sazonal</span>
-                                     )}
-                                     {emp.jornada === '5x2' && (
-                                       <span className="text-[11px] px-1 rounded bg-purple-100 text-purple-600 font-bold uppercase tracking-wider">5x2</span>
-                                     )}
-                                   </div>
-                                 </div>
                                </button>
                              </td>
 
@@ -2657,9 +2659,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                const focusDimColClass = focusSelectedDay && !isSelectedCol ? 'opacity-40 hover:opacity-100 transition-opacity duration-150' : '';
                                const focusHighlight = isSelectedCol && focusSelectedDay ? 'ring-2 ring-inset ring-orange-500 bg-orange-500/10 dark:bg-orange-950/30' : isSelectedCol ? 'ring-2 ring-inset ring-orange-400/40' : '';
 
-                               const in5x2Win = Boolean(active5x2Window && active5x2DateSet.has(d.dateStr));
-                               const is5x2Start = Boolean(active5x2Window && d.dateStr === active5x2Window.startDate);
-                               const is5x2End = Boolean(active5x2Window && d.dateStr === active5x2Window.endDate);
+                               const in5x2Win = Boolean(highlightedWeekWindow && highlightedWeekDateSet.has(d.dateStr));
+                               const is5x2Start = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.startDate);
+                               const is5x2End = Boolean(highlightedWeekWindow && d.dateStr === highlightedWeekWindow.endDate);
                                const non5x2DimClass = filter === 'week' && fiveByTwoDisplayMode === 'highlight' && active5x2Window && !in5x2Win
                                  ? 'opacity-35 hover:opacity-95 transition-opacity'
                                  : '';

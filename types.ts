@@ -31,7 +31,7 @@ export const ROLE_METADATA_MAP: Record<EmployeeRole, RoleMetadata> = {
   Vendas: {
     role: 'Vendas',
     code: 'VEND',
-    label: 'Vendas',
+    label: 'Atendente',
     badgeColor: 'bg-orange-500/15 text-orange-800 dark:text-orange-300 border border-orange-500/30',
     textColor: 'text-orange-700 dark:text-orange-400',
     bgColor: 'bg-orange-500'
@@ -93,6 +93,30 @@ export function normalizeEmployeeRole(rawRole?: string | null): EmployeeRole {
   if (clean === 'APRENDIZ') return 'Apoio';
 
   return 'Vendas';
+}
+
+/**
+ * As 4 funções operacionais diárias na escala e na divulgação WhatsApp
+ * (distintas dos cargos cadastrados em Equipe — Aprendiz, Estoquista e Fiscal
+ * são sempre alocados na função Apoio).
+ */
+export type OperationalFunctionRole = 'Caixa' | 'Vendas' | 'Pacote' | 'Apoio';
+
+export const OPERATIONAL_FUNCTIONS: OperationalFunctionRole[] = [
+  'Caixa',
+  'Vendas',
+  'Pacote',
+  'Apoio',
+];
+
+/**
+ * Converte qualquer cargo/código para uma das 4 funções operacionais diárias.
+ * Estoquista e Fiscal sempre mapeiam para Apoio.
+ */
+export function normalizeOperationalFunction(rawRole?: string | null): OperationalFunctionRole {
+  const canonical = normalizeEmployeeRole(rawRole);
+  if (canonical === 'Estoque' || canonical === 'Fiscal') return 'Apoio';
+  return canonical;
 }
 
 export type DecisionReason =
@@ -290,8 +314,10 @@ export type SchedulePublishPeriodType =
 
 export interface SchedulePublishConfig {
   periodType: SchedulePublishPeriodType;
-  startDay?: number;       // 1-based (usado em custom_range)
-  endDay?: number;         // 1-based (usado em custom_range)
+  startDay?: number;       // 1-based (usado em custom_range dentro do mês)
+  endDay?: number;         // 1-based (usado em custom_range dentro do mês)
+  startDate?: string;      // YYYY-MM-DD (usado em custom_range entre meses, ex.: Folha 16→15)
+  endDate?: string;        // YYYY-MM-DD (usado em custom_range entre meses, ex.: Folha 16→15)
   weekCycleIndex?: number; // índice da semana (usado em week_5x2)
 }
 export interface ScheduleRulesConfig {

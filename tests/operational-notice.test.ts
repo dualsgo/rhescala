@@ -45,7 +45,7 @@ describe('operationalNoticeService - generateOperationalNotice', () => {
     expect(text).toContain('📍 *Funções Diárias (Correlatas)*');
     expect(text).toContain('🟥 *Caixa (P1)*');
     expect(text).toContain('⚡ *Dança de Cobertura*');
-    expect(text).toContain('• Ida p/ Caixa: Vai o Fiscal > Vendas (P3)');
+    expect(text).toContain('• Ida p/ Caixa: Apoio > Atendente (P3)');
   });
 
   it('deve formatar rótulos para modo roles quando tacticalDisplayMode for "roles"', () => {
@@ -57,8 +57,9 @@ describe('operationalNoticeService - generateOperationalNotice', () => {
     });
 
     expect(text).toContain('🟥 *Caixa*\n');
-    expect(text).toContain('🟦 *Fiscal*\n');
-    expect(text).toContain('• Ida p/ Caixa: Fiscal > Vendas / Atendimento');
+    expect(text).toContain('🟩 *Atendente*\n');
+    expect(text).toContain('🟦 *Apoio*\n');
+    expect(text).toContain('• Ida p/ Caixa: Apoio > Atendente');
   });
 
   it('deve incluir seção de Revezamento de Caixa quando houver Caixa na Abertura e no Fechamento', () => {

@@ -457,23 +457,19 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 cursor-pointer pt-3 border-t border-slate-200/70 dark:border-slate-700/70">
+              <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200/70 dark:border-slate-700/70">
                 <div>
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
-                    Loja Fechada (LF) conta como folga na janela 5x2?
+                    Folgas especiais (FF, DO e LF) fora da contagem 5x2
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Padrão: NÃO (25/12 e outros LF não substituem folga semanal, apenas zeram o streak).
+                    Regra fixa: Folga de Feriado (FF), Day Off (DO) e Loja Fechada (LF) não substituem folgas regulares na semana 5x2 (apenas zeram a sequência consecutiva).
                   </span>
                 </div>
-                <input
-                  type="checkbox"
-                  disabled={isReadOnly}
-                  checked={Boolean(rules.lfCountsAsRest)}
-                  onChange={(e) => updateRules({ lfCountsAsRest: e.target.checked })}
-                  className="w-4 h-4 accent-orange-500"
-                />
-              </label>
+                <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
+                  Regra fixa
+                </span>
+              </div>
 
               <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
                 <div className="flex flex-col">

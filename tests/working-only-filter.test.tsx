@@ -111,7 +111,15 @@ describe('Filtro "Somente quem está trabalhando" (ocultar folgas ao selecionar 
       const filters = useScheduleFilters();
 
       return (
-        <ShiftGrid
+        <>
+          <button
+            type="button"
+            data-testid="harness-toggle-working"
+            onClick={filters.toggleOnlyWorkingToday}
+          >
+            {filters.onlyWorkingToday ? 'Trabalhando' : 'Todos'}
+          </button>
+          <ShiftGrid
           employees={employees}
           currentMY={currentMY}
           selectedDayIdx={selectedDayIdx}
@@ -135,6 +143,7 @@ describe('Filtro "Somente quem está trabalhando" (ocultar folgas ao selecionar 
           onOpenEmployeeCard={vi.fn()}
           jornadaSettings={DEFAULT_JORNADA_SETTINGS}
         />
+        </>
       );
     }
 
@@ -152,19 +161,18 @@ describe('Filtro "Somente quem está trabalhando" (ocultar folgas ao selecionar 
     expect(getTbodyText()).toContain('ELENA');
     expect(getTbodyText()).toContain('FABIO');
 
-    // 2. Clicar no botão rápido "Ocultar Folgas"
-    const toggleWorkingBtn = container.querySelector(
-      'button[aria-label="Filtrar somente quem está trabalhando no dia selecionado"]'
-    ) as HTMLButtonElement;
-    expect(toggleWorkingBtn).not.toBeNull();
-    expect(toggleWorkingBtn.textContent).toContain('Ocultar Folgas');
+    // 2. O botão "Ocultar Folgas" foi removido do menu desktop da grade;
+    // mas a prop onlyWorkingToday continua funcionando quando acionada externamente
+    expect(
+      container.querySelector('button[aria-label="Filtrar somente quem está trabalhando no dia selecionado"]')
+    ).toBeNull();
 
+    const toggleWorkingBtn = container.querySelector('[data-testid="harness-toggle-working"]') as HTMLButtonElement;
     await act(async () => {
       toggleWorkingBtn.click();
     });
 
     // No Dia 1 (índice 0), somente ANA está trabalhando em loja ('T')
-    expect(toggleWorkingBtn.textContent).toContain('Trabalhando (1)');
     expect(getTbodyText()).toContain('ANA');
     expect(getTbodyText()).not.toContain('BRUNO'); // F
     expect(getTbodyText()).not.toContain('CARLA'); // FF
@@ -188,7 +196,6 @@ describe('Filtro "Somente quem está trabalhando" (ocultar folgas ao selecionar 
     // - ANA está de folga ('F') -> oculta!
     // - ELENA continua em férias por período -> oculta!
     // - BRUNO ('T'), CARLA ('T'), DIEGO ('T'), FABIO ('T' pois atestado era só dia 1) -> visíveis (4)!
-    expect(toggleWorkingBtn.textContent).toContain('Trabalhando (4)');
     expect(getTbodyText()).not.toContain('ANA');
     expect(getTbodyText()).not.toContain('ELENA');
     expect(getTbodyText()).toContain('BRUNO');

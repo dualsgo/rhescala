@@ -51,14 +51,14 @@ export interface SmartAllocatorInput {
 
 function isShiftRestForSchedule(
   s: ShiftType | undefined,
-  lfCountsAsRest: boolean
+  _lfCountsAsRest: boolean
 ): boolean {
   if (!s) return false;
-  if (s === 'LF') return lfCountsAsRest;
-  // 'C' (curso) NÃO entra aqui: dia de curso não é folga semanal — ele
-  // apenas não conta como dia trabalhado (ver isShiftRestForStreak).
-  // Contá-lo como folga faria o alocador colocar menos folgas reais.
-  return ['F', 'FE', 'AT', 'DO', 'N/A'].includes(s) || s.startsWith('FF');
+  // FF* (folga de feriado), DO (day off) e LF (loja fechada) NÃO entram
+  // na contagem de folgas da jornada 5x2 — apenas interrompem o streak
+  // físico consecutivo (ver isShiftRestForStreak).
+  // 'C' (curso) também não é folga semanal.
+  return ['F', 'FE', 'AT', 'N/A'].includes(s);
 }
 
 function isShiftRestForStreak(s: ShiftType | undefined): boolean {

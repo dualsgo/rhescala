@@ -37,27 +37,23 @@ import { isWorkingShift, resolveEffectiveShift } from '../shifts/shift-predicate
  *    próximo), vigente junto com a nova jornada Seg–Dom/5x2?
  *
  * Status que contam como folga da jornada (marcadas 1ª/2ª):
- * F, FF* e DO — e LF somente quando a configuração da loja
- * `lfCountsAsRest` estiver ligada (padrão: NÃO conta; LF é loja
- * fechada, não substitui a folga semanal). FE/AT/C/N/A são
- * ausências legais: não recebem marcador de folga, não contam
- * como trabalho e zeram a sequência consecutiva (regra anterior),
- * mas também não completam as 2 folgas do 5x2 por si sós na
- * leitura do marcador — quem avalia conformidade com afastamento
- * continua sendo `evaluateEmployeeFiveByTwoWindow`.
+ * apenas F (folga regular semanal). FF* (folga de feriado), DO (day off)
+ * e LF (loja fechada) NÃO entram na contagem de folgas da jornada 5x2 —
+ * apenas interrompem a sequência consecutiva de trabalho e pausam o
+ * contador do ciclo. FE/AT/C/N/A são ausências legais: não recebem
+ * marcador de folga, não contam como trabalho e zeram a sequência
+ * consecutiva (regra anterior), mas também não completam as 2 folgas
+ * do 5x2 por si sós na leitura do marcador — quem avalia conformidade
+ * com afastamento continua sendo `evaluateEmployeeFiveByTwoWindow`.
  */
 
 export { SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE, maxConsecutiveSundaysOnDate };
 
 export function isJornadaRestShift(
   shift: string | undefined | null,
-  lfCountsAsRest: boolean = false
+  _lfCountsAsRest: boolean = false
 ): boolean {
-  if (!shift) return false;
-  if (shift === 'F' || shift === 'DO') return true;
-  if (shift.startsWith('FF')) return true;
-  if (shift === 'LF') return lfCountsAsRest;
-  return false;
+  return shift === 'F';
 }
 
 export function isLegalAwayShift(shift: string | undefined | null): boolean {

@@ -111,10 +111,10 @@ describe('Motor de Escalas — Evoluções e Edge Cases Operacionais', () => {
 
       const positions = resolveTacticalDay(emps, monthKey, dayIdx, false, false, DEFAULT_JORNADA_SETTINGS);
 
-      // Garante 1 Caixa prioritário e 1 Fiscal na Abertura e Fechamento
+      // Garante 1 Caixa prioritário por turno e Fiscal sempre alocado na função Apoio
       expect(positions['e_ab1']).toBe('Caixa');
       expect(positions['e_ab2']).toBe('Vendas');
-      expect(positions['e_fe1']).toBe('Fiscal');
+      expect(positions['e_fe1']).toBe('Apoio');
       expect(positions['e_fe2']).toBe('Caixa');
     });
   });

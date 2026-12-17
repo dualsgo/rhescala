@@ -168,9 +168,10 @@ describe('Filtro 5x2 — Semanas do ano (Seg–Dom) ancoradas em 14/12/2026', ()
     expect(isolatedHeaders[4].textContent).toContain('DEZ');
     expect(isolatedHeaders[4].textContent).toContain('31');
 
-    // Esquema de cores: Carlos = ok (verde), Bruna = deficit (vermelho)
-    expect(container.querySelector('[data-5x2-status="ok"]')?.textContent).toBe('2/2 OK');
-    expect(container.querySelector('[data-5x2-status="deficit"]')?.textContent).toContain('1/2');
+    // Esquema de cores na grade: Carlos = ok (verde), Bruna = deficit (vermelho),
+    // e a coluna Colaborador exibe apenas o nome (sem horário/badge 2x2)
+    expect(container.querySelector('[data-5x2-status="ok"]')).toBeNull();
+    expect(container.querySelector('[data-5x2-status="deficit"]')).toBeNull();
     expect(container.querySelectorAll('td[data-5x2-cell="ok"]').length).toBe(7);
     expect(container.querySelectorAll('td[data-5x2-cell="deficit"]').length).toBe(7);
 
@@ -188,5 +189,58 @@ describe('Filtro 5x2 — Semanas do ano (Seg–Dom) ancoradas em 14/12/2026', ()
     expect(fullHeadersWithPrevSplit.length).toBe(36);
     expect(container.querySelectorAll('td[data-5x2-cell="ok"]').length).toBe(7);
     expect(container.querySelectorAll('td[data-5x2-cell="deficit"]').length).toBe(7);
+    // Modo Cubos (7d) nativo 5x2 (sem precisar ativar Filtro 5x2) e menus superiores minimizáveis
+    await act(async () => {
+      root.render(
+        <ShiftGrid
+          employees={[empOk, empDeficit]}
+          currentMY={{ month: 0, year: 2027 }}
+          selectedDayIdx={0}
+          customHolidays={[]}
+          filter="all"
+          isEditable={false}
+          isReadOnly={false}
+          lfCountsAsRest={false}
+          diffs={[]}
+          resolvedPositions={{}}
+          onUpdateEmployeeDailyHour={vi.fn()}
+          onUpdateTacticalPosition={vi.fn()}
+          onFilterChange={vi.fn()}
+          onOpenEmployeeCard={vi.fn()}
+          jornadaSettings={DEFAULT_JORNADA_SETTINGS}
+        />
+      );
+    });
+
+    // Não exige nem exibe botão "Filtro 5x2"
+    const filter5x2Btn = Array.from(container.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Filtro 5x2')
+    );
+    expect(filter5x2Btn).toBeUndefined();
+
+    // Em Cubos (7d) padrão, exibe resumo 5x2 na barra semanal e contorno colorido nas células
+    // enquanto a coluna Colaborador mostra apenas o nome (sem horário nem badge 2/2)
+    expect(container.querySelector('[data-5x2-status]')).toBeNull();
+    expect(container.textContent).toContain('1 OK');
+    expect(container.textContent).toContain('1 Falta');
+    expect(container.querySelectorAll('td[data-5x2-cell="ok"]').length).toBe(7);
+    expect(container.querySelectorAll('td[data-5x2-cell="deficit"]').length).toBe(7);
+
+    // Minimizar os dois menus superiores
+    const minimizeBtn = container.querySelector('button[aria-label="Minimizar menus superiores da grade"]') as HTMLButtonElement;
+    expect(minimizeBtn).toBeTruthy();
+    await act(async () => {
+      minimizeBtn.click();
+    });
+    expect(container.querySelector('[data-grid-menus-minimized="true"]')).toBeTruthy();
+
+    // Expandir novamente
+    const expandBtn = container.querySelector('button[aria-label="Expandir menus superiores da grade"]') as HTMLButtonElement;
+    expect(expandBtn).toBeTruthy();
+    await act(async () => {
+      expandBtn.click();
+    });
+    expect(container.querySelector('[data-grid-menus-minimized="true"]')).toBeNull();
+    window.localStorage.removeItem('rhescala_grid_menus_minimized');
   });
 });
