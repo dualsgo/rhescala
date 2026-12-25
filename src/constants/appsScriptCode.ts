@@ -161,11 +161,23 @@ function getData(key) {
   }
 }
 
+function computeGasHash(text) {
+  var str = String(text || '');
+  var h1 = 2166136261;
+  for (var i = 0; i < str.length; i++) {
+    h1 ^= str.charCodeAt(i);
+    h1 = Math.imul(h1, 16777619);
+  }
+  return (h1 >>> 0).toString(16);
+}
+
 function setData(key, value) {
   var valueStr = typeof value === 'string' ? value : JSON.stringify(value);
   try {
     var sheet = getOrCreateSheet('Database');
-    sheet.appendRow([key, valueStr, new Date()]);
+    var now = new Date();
+    var versionHash = computeGasHash(valueStr);
+    sheet.appendRow([key, valueStr, now, versionHash]);
     return true;
   } catch (e) {
     throw e;
@@ -182,7 +194,7 @@ function getOrCreateSheet(sheetName) {
     } else if (sheetName === 'DebugLog') {
       sheet.appendRow(['Data/Hora', 'Tipo', 'Detalhes', 'Payload']);
     } else {
-      sheet.appendRow(['Chave', 'Valor (JSON)', 'Última Atualização']);
+      sheet.appendRow(['Chave', 'Valor (JSON)', 'Última Atualização', 'Carimbo Hash']);
     }
     sheet.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#f3f3f3');
     
@@ -217,7 +229,8 @@ function logDebug(type, details, payload) {
 }
 
 /**
- * Remove versões antigas de dados, mantendo apenas a última de cada chave.
+ * Remove versões antigas excedentes, preservando as últimas 10 versões da escala
+ * de colaboradores (riHappyEmployeesData) e as últimas 3 versões das demais chaves.
  * Execução em lote (batch) para alta performance sem risco de timeout no GAS.
  */
 function cleanupDatabase() {
@@ -225,29 +238,37 @@ function cleanupDatabase() {
   var data = sheet.getDataRange().getValues();
   if (data.length <= 2) return 0;
   
-  var latestRows = {};
+  var rowsByKey = {};
   var headers = data[0];
   var totalOriginal = data.length - 1;
+  var colCount = headers.length;
   
-  // Mapeia a linha mais recente de cada chave
   for (var i = 1; i < data.length; i++) {
     var key = data[i][0];
     if (key) {
-      latestRows[key] = data[i];
+      if (!rowsByKey[key]) rowsByKey[key] = [];
+      rowsByKey[key].push(data[i]);
     }
   }
   
   var preservedRows = [headers];
-  for (var k in latestRows) {
-    if (latestRows.hasOwnProperty(k)) {
-      preservedRows.push(latestRows[k]);
+  for (var k in rowsByKey) {
+    if (rowsByKey.hasOwnProperty(k)) {
+      var list = rowsByKey[k];
+      var keepLimit = (k === 'riHappyEmployeesData' || k === 'riHappyRollingBackups') ? 10 : 3;
+      var sliceStart = Math.max(0, list.length - keepLimit);
+      for (var j = sliceStart; j < list.length; j++) {
+        var row = list[j];
+        while (row.length < colCount) row.push('');
+        preservedRows.push(row.slice(0, colCount));
+      }
     }
   }
   
   var removedCount = totalOriginal - (preservedRows.length - 1);
   if (removedCount > 0) {
     sheet.clearContents();
-    sheet.getRange(1, 1, preservedRows.length, preservedRows[0].length).setValues(preservedRows);
+    sheet.getRange(1, 1, preservedRows.length, colCount).setValues(preservedRows);
   }
   
   return removedCount;

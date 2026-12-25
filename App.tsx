@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
 import { useDialog } from './contexts/DialogContext';
-import { useLocalStorage, useLocalPreference, useSyncStatus, hasPendingCloudSync, setCloudEmployeesGuardEnabled } from './hooks/useLocalStorage';
+import { useLocalStorage, useLocalPreference, useSyncStatus, hasPendingCloudSync, setCloudEmployeesGuardEnabled, SyncConflictEventDetail } from './hooks/useLocalStorage';
 import { useScheduleFilters } from './hooks/useScheduleFilters';
 import { 
   applyMonthUpdate, 
@@ -37,16 +37,18 @@ import { ProtectedDaysModal } from './components/ProtectedDaysModal';
 import { CreateMonthModal } from './components/CreateMonthModal';
 import { DailyScheduleModulatorModal } from './components/DailyScheduleModulatorModal';
 import { RefreshMonthModal } from './components/RefreshMonthModal';
-import { SaveChangesModal, SaveChangesModalMode } from './components/SaveChangesModal';
+import { SaveChangesModal, SaveChangesModalMode, SyncConflictModalContext } from './components/SaveChangesModal';
 import {
   SaveChangeItem,
   SaveHistoryEntry,
   appendSaveHistory,
   computeEmployeeSaveDiffs,
+  computeGenericKeyDiffs,
   loadLastSavedEmployeesSnapshot,
   loadSaveHistory,
   persistLastSavedEmployeesSnapshot,
 } from './src/services/saveChangeTracker';
+import { mergeEmployeesThreeWay } from './src/services/syncVersionControl';
 import { PrintPeriodModal } from './components/PrintPeriodModal';
 import { analyzeMonthRefresh, applyMonthRefresh } from './src/engine/orchestration/refresh-month';
 import { applyMonthUpdateWithReport, generateCleanMonthScheduleWithReport } from './src/engine/orchestration/month-generator';
@@ -353,6 +355,10 @@ const App: React.FC = () => {
     cloudData: Employee[];
     resolve: (useCloud: boolean) => void;
   } | null>(null);
+  const [pendingSyncConflict, setPendingSyncConflict] = useState<{
+    detail: SyncConflictEventDetail;
+    context: SyncConflictModalContext;
+  } | null>(null);
 
   const pendingSaveChanges = useMemo(
     () => computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees),
@@ -481,22 +487,53 @@ const App: React.FC = () => {
 
   // Listeners globais para eventos de conflito e falha persistente de sincronização
   useEffect(() => {
-    const handleSyncConflict = async (event: Event) => {
-      const customEvent = event as CustomEvent<{ key: string; resolve: (useCloud: boolean) => void }>;
+    const handleSyncConflict = (event: Event) => {
+      const customEvent = event as CustomEvent<SyncConflictEventDetail>;
       if (!customEvent.detail || typeof customEvent.detail.resolve !== 'function') return;
 
-      const { key, resolve } = customEvent.detail;
-      const keyLabel = key === STORAGE_KEYS.employees ? 'Colaboradores / Escala' : key;
+      const detail = customEvent.detail;
+      const { key, baseData, localData, cloudData, source = 'polling', localHash, cloudHash } = detail;
+      const keyLabel =
+        key === STORAGE_KEYS.employees
+          ? 'Colaboradores e Escala'
+          : key === STORAGE_KEYS.validatedMonths
+            ? 'Oficialização do Mês'
+            : key === STORAGE_KEYS.monthNotes
+              ? 'Observações do Mês'
+              : key === STORAGE_KEYS.jornadaSettings
+                ? 'Configurações de Jornada'
+                : key === STORAGE_KEYS.protectedDays
+                  ? 'Dias Protegidos / Picos'
+                  : key === STORAGE_KEYS.customHolidays
+                    ? 'Feriados Customizados'
+                    : key;
 
-      const userChoseCloud = await showDialog({
-        title: 'Conflito de Sincronização',
-        message: `Os dados de "${keyLabel}" foram alterados na planilha remota enquanto você possuía modificações locais pendentes. Deseja carregar a versão da planilha (descartando as alterações locais deste computador) ou manter as alterações locais?`,
-        type: 'confirm',
-        confirmText: 'Usar Dados da Planilha',
-        cancelText: 'Manter Alterações Locais'
+      const baselineForCloudDiff = baseData ?? localData;
+      const cloudChanges = computeGenericKeyDiffs(key, baselineForCloudDiff, cloudData);
+      const localChanges = baseData ? computeGenericKeyDiffs(key, baseData, localData) : [];
+
+      const mergeResult =
+        key === STORAGE_KEYS.employees && Array.isArray(localData) && Array.isArray(cloudData)
+          ? mergeEmployeesThreeWay(
+              Array.isArray(baseData) ? (baseData as Employee[]) : null,
+              localData as Employee[],
+              cloudData as Employee[]
+            )
+          : null;
+
+      setPendingSyncConflict({
+        detail,
+        context: {
+          keyLabel,
+          source,
+          localHash,
+          cloudHash,
+          cloudChanges,
+          localChanges,
+          mergeResult,
+        },
       });
-
-      resolve(Boolean(userChoseCloud));
+      setSaveChangesModal({ isOpen: true, mode: 'sync_conflict' });
     };
 
     const handleSyncPersistentError = (event: Event) => {
@@ -2050,8 +2087,11 @@ const App: React.FC = () => {
           changes={
             saveChangesModal.mode === 'cloud_guard' && pendingCloudGuard
               ? pendingCloudGuard.diffs
-              : pendingSaveChanges
+              : saveChangesModal.mode === 'sync_conflict' && pendingSyncConflict
+                ? pendingSyncConflict.context.cloudChanges
+                : pendingSaveChanges
           }
+          conflictContext={pendingSyncConflict?.context || null}
           history={saveHistory}
           lastSync={syncStatus.lastSync}
           onConfirmSave={async () => {
@@ -2067,7 +2107,17 @@ const App: React.FC = () => {
             setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
           }}
           onAcceptCloud={() => {
-            if (pendingCloudGuard) {
+            if (saveChangesModal.mode === 'sync_conflict' && pendingSyncConflict) {
+              const { detail, context } = pendingSyncConflict;
+              if (detail.key === STORAGE_KEYS.employees && Array.isArray(detail.cloudData)) {
+                setSaveHistory(appendSaveHistory(context.cloudChanges, 'cloud_pull'));
+                lastSavedEmployeesRef.current = detail.cloudData;
+                persistLastSavedEmployeesSnapshot(detail.cloudData);
+                setSaveBaselineVersion(v => v + 1);
+              }
+              detail.resolve({ action: 'use_cloud' });
+              setPendingSyncConflict(null);
+            } else if (pendingCloudGuard) {
               setSaveHistory(appendSaveHistory(pendingCloudGuard.diffs, 'cloud_pull'));
               lastSavedEmployeesRef.current = pendingCloudGuard.cloudData;
               persistLastSavedEmployeesSnapshot(pendingCloudGuard.cloudData);
@@ -2078,9 +2128,43 @@ const App: React.FC = () => {
             setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
           }}
           onKeepLocal={() => {
-            if (pendingCloudGuard) {
+            if (saveChangesModal.mode === 'sync_conflict' && pendingSyncConflict) {
+              pendingSyncConflict.detail.resolve({ action: 'keep_local' });
+              setPendingSyncConflict(null);
+            } else if (pendingCloudGuard) {
               pendingCloudGuard.resolve(false);
               setPendingCloudGuard(null);
+            }
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+          }}
+          onOverwriteCloudWithLocal={() => {
+            if (pendingSyncConflict) {
+              const { detail, context } = pendingSyncConflict;
+              if (detail.key === STORAGE_KEYS.employees && Array.isArray(detail.localData)) {
+                if (context.localChanges.length > 0) {
+                  setSaveHistory(appendSaveHistory(context.localChanges, 'manual_save'));
+                }
+                lastSavedEmployeesRef.current = detail.localData;
+                persistLastSavedEmployeesSnapshot(detail.localData);
+                setSaveBaselineVersion(v => v + 1);
+              }
+              detail.resolve({ action: 'overwrite_cloud' });
+              setPendingSyncConflict(null);
+            }
+            setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
+          }}
+          onMergeConflict={() => {
+            if (pendingSyncConflict?.context.mergeResult) {
+              const merged = pendingSyncConflict.context.mergeResult.mergedEmployees;
+              const { detail } = pendingSyncConflict;
+              if (detail.key === STORAGE_KEYS.employees) {
+                setEmployees(merged);
+                lastSavedEmployeesRef.current = merged;
+                persistLastSavedEmployeesSnapshot(merged);
+                setSaveBaselineVersion(v => v + 1);
+              }
+              detail.resolve({ action: 'use_merged', mergedData: merged });
+              setPendingSyncConflict(null);
             }
             setSaveChangesModal(prev => ({ ...prev, isOpen: false }));
           }}

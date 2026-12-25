@@ -19,6 +19,7 @@ export const STORAGE_KEYS = {
   sectionAssignments: 'riHappySectionAssignments',
   validatedMonths: 'riHappyValidatedMonths',
   auditLogs: 'rhescala_audit_logs',
+  rollingBackups: 'riHappyRollingBackups',
 
   // Sessão de autenticação (sessionStorage)
   authSession: 'rhescala_auth_session',

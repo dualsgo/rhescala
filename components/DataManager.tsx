@@ -1,10 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SyncStatus, Employee, Holiday, JornadaSettings, OfficialScheduleSnapshot, ProtectedDaysMap, AuditLogEntry } from '../types';
 import { isEmployeeActiveOnDay } from '../constants';
 import { Icon } from './Icon';
 import { useDialog } from '../contexts/DialogContext';
 import { apiStore } from '../src/gas-api';
 import { toLocalISODate } from '../src/utils/date';
+import {
+  fetchCombinedRollingBackups,
+  loadLocalRollingBackups,
+  recordRollingBackup,
+  RollingBackupSnapshot,
+} from '../src/services/syncVersionControl';
+import { computeEmployeeSaveDiffs, summarizeSaveDiffs } from '../src/services/saveChangeTracker';
 import {
   buildPontoExportPayload,
   getDefaultPayrollClosingMonth,
@@ -73,6 +80,50 @@ export const DataManager: React.FC<DataManagerProps> = ({
   const [isUpdatingPass, setIsUpdatingPass] = useState(false);
   const [passForm, setPassForm] = useState({ role: 'admin' as 'admin' | 'viewer', currentAdminPassword: '', password: '' });
   const [pontoClosingMonth, setPontoClosingMonth] = useState<string>(() => getDefaultPayrollClosingMonth());
+  const [rollingBackups, setRollingBackups] = useState<RollingBackupSnapshot[]>(() => loadLocalRollingBackups());
+
+  useEffect(() => {
+    let active = true;
+    void fetchCombinedRollingBackups().then((list) => {
+      if (active) setRollingBackups(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleRestoreRollingBackup = async (bkp: RollingBackupSnapshot) => {
+    const diffs = computeEmployeeSaveDiffs(employees, bkp.employees);
+    const pills = summarizeSaveDiffs(diffs);
+    const summaryText =
+      pills.length > 0
+        ? `\n\nDiferenças que serão restauradas:\n• ${pills.join('\n• ')}`
+        : '\n\nEste ponto de restauração possui o mesmo conteúdo da versão atual.';
+
+    const confirmed = await showDialog({
+      title: `Restaurar Versão #${bkp.versionHash.slice(0, 6)} (${bkp.timestamp})`,
+      message: `Deseja restaurar a equipe/escala para este ponto salvo automaticamente? Um backup da versão atual será guardado antes da restauração.${summaryText}`,
+      type: 'confirm',
+      confirmText: 'Restaurar Agora',
+      cancelText: 'Cancelar',
+    });
+
+    if (!confirmed) return;
+
+    recordRollingBackup({
+      employees,
+      reason: 'pre_restore',
+      label: `Backup automático antes de restaurar #${bkp.versionHash.slice(0, 6)}`,
+      syncToCloud: true,
+    });
+    setEmployees(bkp.employees);
+    setRollingBackups(loadLocalRollingBackups());
+    await showDialog({
+      title: 'Versão Restaurada',
+      message: `A escala de ${bkp.timestamp} (#${bkp.versionHash.slice(0, 6)}) foi restaurada com sucesso!`,
+      type: 'alert',
+    });
+  };
 
   const pontoPeriodPreview = (() => {
     const [yStr, mStr] = pontoClosingMonth.split('-');
@@ -492,7 +543,7 @@ export const DataManager: React.FC<DataManagerProps> = ({
                 onClick={async () => {
                   const confirm = await showDialog({
                     title: 'Otimizar Nuvem',
-                    message: 'Isso irá apagar o histórico de versões antigas na sua planilha para deixá-la mais leve. Seus dados atuais não serão afetados. Deseja continuar?',
+                    message: 'Isso irá limpar linhas antigas excedentes na sua planilha, preservando com segurança as últimas 10 versões de backup da escala. Deseja continuar?',
                     type: 'confirm'
                   });
                   if (confirm) {
@@ -513,6 +564,59 @@ export const DataManager: React.FC<DataManagerProps> = ({
                 <Icon name="auto_fix_high" className="text-base" />
                 Otimizar Planilha (Nuvem)
               </button>
+            </div>
+          </div>
+
+          {/* Cofre de Pontos de Restauração Automáticos (Últimas Versões Reversíveis) */}
+          <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 flex flex-col max-h-[300px]">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">
+                Pontos de Restauração ({rollingBackups.length})
+              </h3>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                Auto-Backup Ativo
+              </span>
+            </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-2.5">
+              {rollingBackups.length > 0 ? (
+                rollingBackups.map((bkp) => (
+                  <div
+                    key={bkp.id}
+                    className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shadow-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-black text-slate-800 dark:text-slate-100">
+                          {bkp.timestamp}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          #{bkp.versionHash.slice(0, 6)}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-400">
+                          • {bkp.employeeCount} colab.
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {bkp.label}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreRollingBackup(bkp)}
+                      className="shrink-0 px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black uppercase tracking-wider transition-colors"
+                    >
+                      Restaurar
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <div className="text-center py-6">
+                  <Icon name="restore" className="text-3xl text-slate-300 dark:text-slate-700 mb-1.5" />
+                  <p className="text-[11px] font-bold text-slate-400">
+                    Os próximos salvamentos criarão pontos reversíveis automaticamente aqui.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

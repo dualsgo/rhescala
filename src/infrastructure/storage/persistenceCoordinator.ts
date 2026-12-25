@@ -9,7 +9,18 @@ import {
 import { STORAGE_KEYS, BROADCAST_CHANNELS } from './storageKeys';
 import { apiStore, getConfiguredApiUrl } from '../../gas-api';
 import { globalSyncQueue } from '../sync/syncQueue';
-import { markKeyDirty, updateGlobalSync } from '../../../hooks/useLocalStorage';
+import {
+  isKeyDirty,
+  markKeyDirty,
+  SyncConflictEventDetail,
+  updateGlobalSync,
+} from '../../../hooks/useLocalStorage';
+import {
+  computeContentHash,
+  getKeyCloudStamp,
+  recordRollingBackup,
+  setKeyCloudStamp,
+} from '../../services/syncVersionControl';
 
 export interface PersistencePayload {
   employees: Employee[];
@@ -79,9 +90,16 @@ export interface CloudSyncResult {
   total: number;
   succeeded: number;
   failed: number;
+  unchangedSkipped?: number;
+  conflictKeys?: string[];
   failedKeys: string[];
   errors: Array<{ key: string; error: unknown }>;
   skipped?: boolean;
+}
+
+export interface FlushCloudOptions {
+  forceAll?: boolean;
+  skipVersionCheck?: boolean;
 }
 
 export interface ManualSaveResult {
@@ -109,6 +127,14 @@ export function determineSaveFeedback(saveResult: ManualSaveResult): SaveFeedbac
     };
   }
 
+  if (saveResult.cloudResult.conflictKeys && saveResult.cloudResult.conflictKeys.length > 0) {
+    return {
+      status: 'partial_failure',
+      title: 'Diferença Detectada na Planilha',
+      message: 'A planilha foi alterada em outro aparelho/aba desde que você abriu a tela. Revise as diferenças exibidas antes de concluir a gravação.'
+    };
+  }
+
   if (saveResult.cloudResult.failed > 0) {
     return {
       status: 'partial_failure',
@@ -128,31 +154,154 @@ export function determineSaveFeedback(saveResult: ManualSaveResult): SaveFeedbac
  * estritamente em série, sem atropelar outros sincronismos e sem sobrecarregar o GAS.
  * Mantém Promise.allSettled para tolerância a falhas parciais e retorna o relatório estruturado.
  */
-export async function flushCloudStorage(payload: PersistencePayload): Promise<CloudSyncResult> {
+export async function flushCloudStorage(
+  payload: PersistencePayload,
+  options: FlushCloudOptions = {}
+): Promise<CloudSyncResult> {
   const url = getConfiguredApiUrl();
   if (!url) {
     return {
       total: 0,
       succeeded: 0,
       failed: 0,
+      unchangedSkipped: 0,
       failedKeys: [],
       errors: [],
       skipped: true
     };
   }
 
-  const items: Array<{ key: string; task: () => Promise<void> }> = [
-    { key: STORAGE_KEYS.employees, task: () => apiStore.set(STORAGE_KEYS.employees, payload.employees) },
-    { key: STORAGE_KEYS.validatedMonths, task: () => apiStore.set(STORAGE_KEYS.validatedMonths, payload.validatedMonths) },
-    { key: STORAGE_KEYS.protectedDays, task: () => apiStore.set(STORAGE_KEYS.protectedDays, payload.protectedDaysMap) },
-    { key: STORAGE_KEYS.monthNotes, task: () => apiStore.set(STORAGE_KEYS.monthNotes, payload.monthNotes) },
-    { key: STORAGE_KEYS.officialSnapshots, task: () => apiStore.set(STORAGE_KEYS.officialSnapshots, payload.officialSnapshots) },
-    { key: STORAGE_KEYS.customHolidays, task: () => apiStore.set(STORAGE_KEYS.customHolidays, payload.customHolidays) },
-    { key: STORAGE_KEYS.deletedNationalHolidays, task: () => apiStore.set(STORAGE_KEYS.deletedNationalHolidays, payload.deletedNationalHolidays) },
-    { key: STORAGE_KEYS.jornadaSettings, task: () => apiStore.set(STORAGE_KEYS.jornadaSettings, payload.jornadaSettings) },
-    { key: STORAGE_KEYS.sectionAssignments, task: () => apiStore.set(STORAGE_KEYS.sectionAssignments, payload.sectionAssignments) },
-    { key: STORAGE_KEYS.auditLogs, task: () => apiStore.set(STORAGE_KEYS.auditLogs, payload.auditLogs) }
+  const allEntries: Array<{ key: string; value: unknown }> = [
+    { key: STORAGE_KEYS.employees, value: payload.employees },
+    { key: STORAGE_KEYS.validatedMonths, value: payload.validatedMonths },
+    { key: STORAGE_KEYS.protectedDays, value: payload.protectedDaysMap },
+    { key: STORAGE_KEYS.monthNotes, value: payload.monthNotes },
+    { key: STORAGE_KEYS.officialSnapshots, value: payload.officialSnapshots },
+    { key: STORAGE_KEYS.customHolidays, value: payload.customHolidays },
+    { key: STORAGE_KEYS.deletedNationalHolidays, value: payload.deletedNationalHolidays },
+    { key: STORAGE_KEYS.jornadaSettings, value: payload.jornadaSettings },
+    { key: STORAGE_KEYS.sectionAssignments, value: payload.sectionAssignments },
+    { key: STORAGE_KEYS.auditLogs, value: payload.auditLogs }
   ];
+
+  // Envia apenas os conjuntos que mudaram desde o último carimbo sincronizado (ou que ainda não possuem carimbo conhecido)
+  let unchangedSkipped = 0;
+  const changedEntries = allEntries.filter(({ key, value }) => {
+    if (options.forceAll) return true;
+    const knownStamp = getKeyCloudStamp(key);
+    if (!knownStamp) return true;
+    const currentHash = computeContentHash(JSON.stringify(value));
+    if (knownStamp.hash === currentHash && !isKeyDirty(key)) {
+      unchangedSkipped++;
+      return false;
+    }
+    return true;
+  });
+
+  if (changedEntries.length === 0) {
+    if (typeof window !== 'undefined') {
+      updateGlobalSync('synced', STORAGE_KEYS.employees, 'Salvo na Planilha (Sem pendências)', false);
+    }
+    return {
+      total: 0,
+      succeeded: 0,
+      failed: 0,
+      unchangedSkipped,
+      conflictKeys: [],
+      failedKeys: [],
+      errors: [],
+      skipped: false,
+    };
+  }
+
+  const conflictKeys: string[] = [];
+
+  const items: Array<{ key: string; task: () => Promise<void> }> = changedEntries.map(({ key, value }) => ({
+    key,
+    task: async () => {
+      const serialized = JSON.stringify(value);
+      const localHash = computeContentHash(serialized);
+      const knownStamp = getKeyCloudStamp(key);
+
+      // Checagem de versão pré-salvamento quando há carimbo base conhecido
+      if (!options.skipVersionCheck && knownStamp) {
+        const remoteVal = await apiStore.get(key);
+        if (remoteVal !== null && remoteVal !== undefined) {
+          const remoteStr = JSON.stringify(remoteVal);
+          const remoteHash = computeContentHash(remoteStr);
+          if (remoteHash !== knownStamp.hash && remoteHash !== localHash) {
+            conflictKeys.push(key);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent<SyncConflictEventDetail>('sync-conflict', {
+                  detail: {
+                    key,
+                    source: 'pre_save',
+                    baseData: null,
+                    localData: value,
+                    cloudData: remoteVal,
+                    localHash,
+                    cloudHash: remoteHash,
+                    resolve: (decision) => {
+                      const action =
+                        typeof decision === 'boolean'
+                          ? (decision ? 'use_cloud' : 'keep_local')
+                          : decision.action;
+                      if (action === 'overwrite_cloud') {
+                        if (key === STORAGE_KEYS.employees && Array.isArray(remoteVal)) {
+                          recordRollingBackup({
+                            employees: remoteVal,
+                            reason: 'pre_overwrite',
+                            label: 'Backup automático da planilha antes de sobrescrever manualmente',
+                            syncToCloud: true,
+                          });
+                        }
+                        void globalSyncQueue.enqueue(async () => {
+                          await apiStore.set(key, value);
+                          setKeyCloudStamp(key, serialized);
+                          markKeyDirty(key, false);
+                          updateGlobalSync('synced', key, 'Salvo na Planilha', false);
+                        });
+                      } else if (action === 'use_merged' && typeof decision === 'object' && decision.mergedData !== undefined) {
+                        const mergedStr = JSON.stringify(decision.mergedData);
+                        if (key === STORAGE_KEYS.employees && Array.isArray(remoteVal)) {
+                          recordRollingBackup({
+                            employees: remoteVal,
+                            reason: 'conflict_backup',
+                            label: 'Backup automático pré-mesclagem manual',
+                            syncToCloud: true,
+                          });
+                        }
+                        void globalSyncQueue.enqueue(async () => {
+                          await apiStore.set(key, decision.mergedData);
+                          setKeyCloudStamp(key, mergedStr);
+                          markKeyDirty(key, false);
+                          updateGlobalSync('synced', key, 'Mesclado e Salvo na Planilha', false);
+                        });
+                      }
+                    },
+                  },
+                })
+              );
+            }
+            return;
+          }
+        }
+      }
+
+      if (key === STORAGE_KEYS.employees && Array.isArray(value)) {
+        recordRollingBackup({
+          employees: value as Employee[],
+          reason: 'manual_checkpoint',
+          label: 'Ponto de restauração em salvamento manual',
+          syncToCloud: false,
+        });
+      }
+
+      await apiStore.set(key, value);
+      setKeyCloudStamp(key, serialized);
+    },
+  }));
 
   // Ativa o bloqueio visual temporário durante o salvamento manual na planilha
   if (typeof window !== 'undefined') {
@@ -167,6 +316,9 @@ export async function flushCloudStorage(payload: PersistencePayload): Promise<Cl
 
   results.forEach((res, idx) => {
     const key = items[idx].key;
+    if (conflictKeys.includes(key)) {
+      return;
+    }
     if (res.status === 'fulfilled') {
       succeeded++;
       markKeyDirty(key, false);
@@ -177,7 +329,9 @@ export async function flushCloudStorage(payload: PersistencePayload): Promise<Cl
   });
 
   if (typeof window !== 'undefined') {
-    if (failedKeys.length > 0) {
+    if (conflictKeys.length > 0) {
+      updateGlobalSync('error', conflictKeys[0], 'Conflito de Versão Detectado', false);
+    } else if (failedKeys.length > 0) {
       updateGlobalSync('error', failedKeys[0], `${failedKeys.length} item(ns) falharam ao salvar`, false);
     } else {
       updateGlobalSync('synced', STORAGE_KEYS.employees, 'Salvo na Planilha', false);
@@ -188,6 +342,8 @@ export async function flushCloudStorage(payload: PersistencePayload): Promise<Cl
     total: items.length,
     succeeded,
     failed: failedKeys.length,
+    unchangedSkipped,
+    conflictKeys,
     failedKeys,
     errors,
     skipped: false

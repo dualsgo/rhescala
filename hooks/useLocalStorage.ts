@@ -3,6 +3,29 @@ import { SyncState, SyncStatus, SyncHistoryItem } from '../types';
 import { apiStore } from '../src/gas-api';
 import { formatDateTimeBr } from '../src/services/saveChangeTracker';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
+import {
+    computeContentHash,
+    recordRollingBackup,
+    setKeyCloudStamp,
+} from '../src/services/syncVersionControl';
+
+export type SyncConflictResolution<T = any> =
+    | boolean
+    | {
+          action: 'use_cloud' | 'keep_local' | 'overwrite_cloud' | 'use_merged';
+          mergedData?: T;
+      };
+
+export interface SyncConflictEventDetail<T = any> {
+    key: string;
+    source: 'polling' | 'pre_save';
+    baseData: T | null;
+    localData: T;
+    cloudData: T;
+    localHash: string;
+    cloudHash: string;
+    resolve: (decision: SyncConflictResolution<T>) => void;
+}
 
 const LAST_SYNC_STORAGE_KEY = 'rhescala_last_sync_at';
 
@@ -54,6 +77,10 @@ const dirtyKeysSet = new Set<string>();
 export function markKeyDirty(key: string, dirty: boolean): void {
     if (dirty) dirtyKeysSet.add(key);
     else dirtyKeysSet.delete(key);
+}
+
+export function isKeyDirty(key: string): boolean {
+    return dirtyKeysSet.has(key);
 }
 
 export function hasPendingCloudSync(): boolean {
@@ -149,9 +176,150 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
     const isFirstLoadDone = useRef(false);
     const initialLoadSuccess = useRef(false);
     const lastCloudValue = useRef<string | null>(null);
+    const pendingConflictRemoteStr = useRef<string | null>(null);
+    const approvedOverwriteRemoteStr = useRef<string | null>(null);
     const isDirty = useRef(false);
     const retryCount = useRef(0);
     const syncInProgress = useRef(false);
+
+    const parseJsonSafe = (raw: string | null): T | null => {
+        if (!raw) return null;
+        try {
+            return JSON.parse(raw) as T;
+        } catch {
+            return null;
+        }
+    };
+
+    const dispatchRichConflict = (params: {
+        source: 'polling' | 'pre_save';
+        cloudData: T;
+        dataStr: string;
+        localSnapshot: T;
+        localStr: string;
+    }) => {
+        const { source, cloudData, dataStr, localSnapshot, localStr } = params;
+        if (pendingConflictRemoteStr.current === dataStr) {
+            return;
+        }
+        pendingConflictRemoteStr.current = dataStr;
+        const baseSnapshot = parseJsonSafe(lastCloudValue.current);
+
+        updateGlobalSync('error', key, 'Conflito de Versão Detectado', false);
+        window.dispatchEvent(new CustomEvent<SyncConflictEventDetail<T>>('sync-conflict', {
+            detail: {
+                key,
+                source,
+                baseData: baseSnapshot,
+                localData: localSnapshot,
+                cloudData,
+                localHash: computeContentHash(localStr),
+                cloudHash: computeContentHash(dataStr),
+                resolve: (decision: SyncConflictResolution<T>) => {
+                    pendingConflictRemoteStr.current = null;
+                    const action =
+                        typeof decision === 'boolean'
+                            ? (decision ? 'use_cloud' : 'keep_local')
+                            : decision.action;
+
+                    if (action === 'use_cloud') {
+                        if (key === STORAGE_KEYS.employees && Array.isArray(localSnapshot)) {
+                            recordRollingBackup({
+                                employees: localSnapshot as unknown as any[],
+                                reason: 'conflict_backup',
+                                label: 'Backup automático das alterações locais antes de aplicar planilha',
+                                syncToCloud: true,
+                            });
+                        }
+                        setStoredValue(cloudData);
+                        lastCloudValue.current = dataStr;
+                        setKeyCloudStamp(key, dataStr);
+                        isDirty.current = false;
+                        markKeyDirty(key, false);
+                        updateGlobalSync('synced', key, 'Nuvem Restaurada', false);
+                        safeWriteLocalStorage(key, dataStr);
+                        safeBroadcast(key, cloudData);
+                        return;
+                    }
+
+                    if (action === 'overwrite_cloud') {
+                        if (key === STORAGE_KEYS.employees && Array.isArray(cloudData)) {
+                            recordRollingBackup({
+                                employees: cloudData as unknown as any[],
+                                reason: 'pre_overwrite',
+                                label: 'Backup automático da versão da planilha antes de sobrescrever',
+                                syncToCloud: true,
+                            });
+                        }
+                        lastCloudValue.current = dataStr;
+                        approvedOverwriteRemoteStr.current = dataStr;
+                        isDirty.current = true;
+                        markKeyDirty(key, true);
+                        const nextGen = (keyGenerationMap.get(key) || 0) + 1;
+                        keyGenerationMap.set(key, nextGen);
+                        globalSyncQueue.enqueue(async () => {
+                            try {
+                                await apiStore.set(key, storedValueRef.current);
+                                const latestLocalStr = JSON.stringify(storedValueRef.current);
+                                lastCloudValue.current = latestLocalStr;
+                                setKeyCloudStamp(key, latestLocalStr);
+                                approvedOverwriteRemoteStr.current = null;
+                                isDirty.current = false;
+                                markKeyDirty(key, false);
+                                updateGlobalSync('synced', key, 'Versão Local Salva na Planilha', false);
+                                safeBroadcast(key, storedValueRef.current);
+                            } catch (err) {
+                                console.error('Falha ao salvar versão local após resolução:', err);
+                                updateGlobalSync('error', key, 'Erro ao Salvar Resolução', false);
+                            }
+                        });
+                        return;
+                    }
+
+                    if (action === 'use_merged' && typeof decision === 'object' && decision.mergedData !== undefined) {
+                        const merged = decision.mergedData;
+                        const mergedStr = JSON.stringify(merged);
+                        if (key === STORAGE_KEYS.employees && Array.isArray(cloudData)) {
+                            recordRollingBackup({
+                                employees: cloudData as unknown as any[],
+                                reason: 'conflict_backup',
+                                label: 'Backup automático pré-mesclagem de conflito',
+                                syncToCloud: true,
+                            });
+                        }
+                        setStoredValue(merged);
+                        safeWriteLocalStorage(key, mergedStr);
+                        lastCloudValue.current = dataStr;
+                        approvedOverwriteRemoteStr.current = dataStr;
+                        isDirty.current = false;
+                        markKeyDirty(key, false);
+                        globalSyncQueue.enqueue(async () => {
+                            try {
+                                await apiStore.set(key, merged);
+                                lastCloudValue.current = mergedStr;
+                                setKeyCloudStamp(key, mergedStr);
+                                approvedOverwriteRemoteStr.current = null;
+                                updateGlobalSync('synced', key, 'Alterações Mescladas e Salvas', false);
+                                safeBroadcast(key, merged);
+                            } catch (err) {
+                                isDirty.current = true;
+                                markKeyDirty(key, true);
+                                console.error('Falha ao salvar versão mesclada:', err);
+                                updateGlobalSync('error', key, 'Mesclado Localmente (Pendente Nuvem)', false);
+                            }
+                        });
+                        return;
+                    }
+
+                    // 'keep_local' (padrão quando resolve(false) é chamado): mantém local sem sobrescrever nuvem silenciosamente
+                    lastCloudValue.current = dataStr;
+                    isDirty.current = true;
+                    markKeyDirty(key, true);
+                    updateGlobalSync('error', key, 'Alterações Locais Preservadas', false);
+                },
+            },
+        }));
+    };
 
     // Sincronização entre abas no mesmo computador
     useEffect(() => {
@@ -189,65 +357,14 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
 
                 if (dataStr !== lastCloudValue.current || force) {
                     if (isDirty.current && !force && dataStr !== localStr) {
-                        // CONFLITO - Exibe modal para decidir
-                        updateGlobalSync('error', key, 'Conflito de Versão', false);
-                        window.dispatchEvent(new CustomEvent('sync-conflict', {
-                            detail: {
-                                key,
-                                resolve: (useCloud: boolean) => {
-                                    if (useCloud) {
-                                        // Mecanismo de prevenção: nunca sobrescreve silenciosamente a escala de colaboradores
-                    // quando há divergência real entre o que está aberto localmente e a planilha remota.
-                    if (
-                        key === STORAGE_KEYS.employees &&
-                        cloudEmployeesGuardEnabled &&
-                        !force &&
-                        dataStr !== localStr &&
-                        Array.isArray(storedValueRef.current) &&
-                        storedValueRef.current.length > 0
-                    ) {
-                        window.dispatchEvent(new CustomEvent('sync-employees-guard', {
-                            detail: {
-                                localData: storedValueRef.current,
-                                cloudData,
-                                resolve: (useCloud: boolean) => {
-                                    if (useCloud) {
-                                        setStoredValue(cloudData);
-                                        lastCloudValue.current = dataStr;
-                                        isDirty.current = false;
-                                        markKeyDirty(key, false);
-                                        safeWriteLocalStorage(key, dataStr);
-                                        safeBroadcast(key, cloudData);
-                                        updateGlobalSync('synced', key, 'Planilha Aplicada', false);
-                                    } else {
-                                        lastCloudValue.current = dataStr;
-                                        isDirty.current = true;
-                                        markKeyDirty(key, true);
-                                        updateGlobalSync('synced', key, 'Escala Local Mantida', true);
-                                    }
-                                }
-                            }
-                        }));
-                        return;
-                    }
-
-                    setStoredValue(cloudData);
-                                        lastCloudValue.current = dataStr;
-                                        isDirty.current = false;
-                                        markKeyDirty(key, false);
-                                        updateGlobalSync('synced', key, 'Nuvem Restaurada', false);
-                                        safeWriteLocalStorage(key, dataStr);
-                                        safeBroadcast(key, cloudData);
-                                    } else {
-                                        // Usuário optou por manter as alterações locais
-                                        lastCloudValue.current = dataStr; 
-                                        isDirty.current = true;
-                                        markKeyDirty(key, true);
-                                        updateGlobalSync('error', key, 'Alterações Locais Preservadas', false);
-                                    }
-                                }
-                            }
-                        }));
+                        // CONFLITO - Exibe modal com diff completo para decidir
+                        dispatchRichConflict({
+                            source: 'polling',
+                            cloudData,
+                            dataStr,
+                            localSnapshot: storedValueRef.current,
+                            localStr,
+                        });
                         return;
                     }
 
@@ -267,8 +384,15 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                                 cloudData,
                                 resolve: (useCloud: boolean) => {
                                     if (useCloud) {
+                                        recordRollingBackup({
+                                            employees: storedValueRef.current as unknown as any[],
+                                            reason: 'conflict_backup',
+                                            label: 'Backup automático local antes de carregar planilha',
+                                            syncToCloud: true,
+                                        });
                                         setStoredValue(cloudData);
                                         lastCloudValue.current = dataStr;
+                                        setKeyCloudStamp(key, dataStr);
                                         isDirty.current = false;
                                         markKeyDirty(key, false);
                                         safeWriteLocalStorage(key, dataStr);
@@ -288,6 +412,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
 
                     setStoredValue(cloudData);
                     lastCloudValue.current = dataStr;
+                    setKeyCloudStamp(key, dataStr);
                     isDirty.current = false;
                     markKeyDirty(key, false);
                     // Atualiza o cache local
@@ -355,6 +480,40 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
 
                 try {
                     const parsedPayload = JSON.parse(dataToSync);
+
+                    // 1. Checagem otimista de versão antes de sobrescrever a planilha:
+                    // Se já tínhamos uma versão base carregada da nuvem, confere se outro aparelho/aba
+                    // salvou algo novo no meio-tempo. Se mudou, bloqueia a sobrescrita e abre o diff!
+                    if (lastCloudValue.current !== null && approvedOverwriteRemoteStr.current === null) {
+                        const latestRemote = await apiStore.get(key);
+                        if (latestRemote !== null && latestRemote !== undefined) {
+                            const remoteStr = JSON.stringify(latestRemote);
+                            if (remoteStr !== lastCloudValue.current && remoteStr !== dataToSync) {
+                                dispatchRichConflict({
+                                    source: 'pre_save',
+                                    cloudData: latestRemote,
+                                    dataStr: remoteStr,
+                                    localSnapshot: parsedPayload,
+                                    localStr: dataToSync,
+                                });
+                                return;
+                            }
+                        }
+                    }
+
+                    // 2. Backup automático reversível antes de sobrescrever a versão anterior de colaboradores
+                    if (key === STORAGE_KEYS.employees && lastCloudValue.current) {
+                        const prevEmps = parseJsonSafe(lastCloudValue.current);
+                        if (Array.isArray(prevEmps) && prevEmps.length > 0) {
+                            recordRollingBackup({
+                                employees: prevEmps as unknown as any[],
+                                reason: 'pre_overwrite',
+                                label: 'Ponto de restauração automático antes de atualização',
+                                syncToCloud: true,
+                            });
+                        }
+                    }
+
                     await apiStore.set(key, parsedPayload);
 
                     // Validação pós-rede: descarta finalização se nova alteração ocorreu durante a requisição
@@ -363,6 +522,9 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                     }
 
                     lastCloudValue.current = dataToSync;
+                    setKeyCloudStamp(key, dataToSync);
+                    approvedOverwriteRemoteStr.current = null;
+                    pendingConflictRemoteStr.current = null;
                     isDirty.current = false;
                     markKeyDirty(key, false);
                     retryCount.current = 0;

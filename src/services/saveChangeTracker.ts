@@ -1,6 +1,15 @@
 import { Employee } from '../../types';
+import { STORAGE_KEYS } from '../infrastructure/storage/storageKeys';
 
-export type SaveChangeKind = 'shift' | 'hour' | 'status' | 'employee';
+export type SaveChangeKind =
+  | 'shift'
+  | 'hour'
+  | 'status'
+  | 'employee'
+  | 'vacation'
+  | 'atestado'
+  | 'profile'
+  | 'config';
 
 export interface SaveChangeItem {
   id: string;
@@ -60,6 +69,155 @@ function formatDayLabel(monthKey: string, dayIdx: number): string {
   return `${dd}/${mm}`;
 }
 
+function formatIsoDateShort(iso?: string): string {
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return iso;
+}
+
+const MONTH_NAMES_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+
+function formatMonthKeyLabel(monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  const mIdx = Number(m) - 1;
+  if (mIdx >= 0 && mIdx < 12) return `${MONTH_NAMES_PT[mIdx]}/${y}`;
+  return monthKey;
+}
+
+/**
+ * Resume alterações de células de escala por mês (ex.: ["3 células da grade de Janeiro/2027", "1 alteração de férias"]).
+ */
+export function summarizeSaveDiffs(diffs: SaveChangeItem[]): string[] {
+  if (!Array.isArray(diffs) || diffs.length === 0) return [];
+  const pills: string[] = [];
+  const byMonth = new Map<string, number>();
+  let vacationCount = 0;
+  let atestadoCount = 0;
+  let profileCount = 0;
+  let teamCount = 0;
+  let configCount = 0;
+
+  for (const d of diffs) {
+    if ((d.kind === 'shift' || d.kind === 'hour') && d.monthKey) {
+      byMonth.set(d.monthKey, (byMonth.get(d.monthKey) || 0) + 1);
+    } else if (d.kind === 'vacation') {
+      vacationCount++;
+    } else if (d.kind === 'atestado') {
+      atestadoCount++;
+    } else if (d.kind === 'profile' || d.kind === 'status') {
+      profileCount++;
+    } else if (d.kind === 'employee') {
+      teamCount++;
+    } else if (d.kind === 'config') {
+      configCount++;
+    }
+  }
+
+  for (const [mk, count] of Array.from(byMonth.entries()).sort()) {
+    pills.push(`${count} célula(s) da grade de ${formatMonthKeyLabel(mk)}`);
+  }
+  if (vacationCount > 0) pills.push(`${vacationCount} alteração(ões) de férias`);
+  if (atestadoCount > 0) pills.push(`${atestadoCount} alteração(ões) de atestado`);
+  if (profileCount > 0) pills.push(`${profileCount} ajuste(s) cadastral(is)`);
+  if (teamCount > 0) pills.push(`${teamCount} inclusão(ões)/remoção(ões) na equipe`);
+  if (configCount > 0) pills.push(`${configCount} ajuste(s) de parâmetros/notas`);
+
+  return pills;
+}
+
+/**
+ * Gera resumo legível de diferenças para chaves que não são `Employee[]` (notas, meses oficializados, feriados, parâmetros).
+ */
+export function computeGenericKeyDiffs(
+  key: string,
+  previousVal: unknown,
+  currentVal: unknown
+): SaveChangeItem[] {
+  if (key === STORAGE_KEYS.employees && Array.isArray(previousVal) && Array.isArray(currentVal)) {
+    return computeEmployeeSaveDiffs(previousVal as Employee[], currentVal as Employee[]);
+  }
+
+  const prevStr = JSON.stringify(previousVal ?? null);
+  const currStr = JSON.stringify(currentVal ?? null);
+  if (prevStr === currStr) return [];
+
+  if (
+    key === STORAGE_KEYS.validatedMonths &&
+    previousVal &&
+    currentVal &&
+    typeof previousVal === 'object' &&
+    typeof currentVal === 'object'
+  ) {
+    const p = previousVal as Record<string, boolean>;
+    const c = currentVal as Record<string, boolean>;
+    const months = Array.from(new Set([...Object.keys(p), ...Object.keys(c)])).sort();
+    return months
+      .filter(mk => Boolean(p[mk]) !== Boolean(c[mk]))
+      .map(mk => ({
+        id: `val-${mk}`,
+        empId: '__config__',
+        empName: 'Oficialização',
+        monthKey: mk,
+        kind: 'config' as const,
+        before: p[mk] ? 'Oficializada' : 'Rascunho',
+        after: c[mk] ? 'Oficializada' : 'Rascunho',
+        summary: `Escala de ${formatMonthKeyLabel(mk)}: ${p[mk] ? 'Oficializada' : 'Rascunho'} → ${c[mk] ? 'Oficializada' : 'Rascunho'}`,
+      }));
+  }
+
+  if (
+    key === STORAGE_KEYS.monthNotes &&
+    previousVal &&
+    currentVal &&
+    typeof previousVal === 'object' &&
+    typeof currentVal === 'object'
+  ) {
+    const p = previousVal as Record<string, string>;
+    const c = currentVal as Record<string, string>;
+    const months = Array.from(new Set([...Object.keys(p), ...Object.keys(c)])).sort();
+    return months
+      .filter(mk => (p[mk] || '') !== (c[mk] || ''))
+      .map(mk => ({
+        id: `note-${mk}`,
+        empId: '__config__',
+        empName: 'Notas do Mês',
+        monthKey: mk,
+        kind: 'config' as const,
+        before: p[mk] || '(vazio)',
+        after: c[mk] || '(vazio)',
+        summary: `Observações de ${formatMonthKeyLabel(mk)} atualizadas`,
+      }));
+  }
+
+  const labelMap: Record<string, string> = {
+    [STORAGE_KEYS.jornadaSettings]: 'Configurações de Jornada e Horários',
+    [STORAGE_KEYS.customHolidays]: 'Feriados Customizados / Loja Fechada',
+    [STORAGE_KEYS.deletedNationalHolidays]: 'Feriados Nacionais Removidos',
+    [STORAGE_KEYS.protectedDays]: 'Dias Protegidos e Picos do Mês',
+    [STORAGE_KEYS.monthGuidelines]: 'Diretrizes Mensais de Cobertura',
+    [STORAGE_KEYS.officialSnapshots]: 'Snapshot Oficial da Escala',
+    [STORAGE_KEYS.sectionAssignments]: 'Distribuição de Setores da Loja',
+    [STORAGE_KEYS.auditLogs]: 'Registros de Auditoria',
+  };
+  const friendly = labelMap[key] || key;
+
+  return [
+    {
+      id: `cfg-${key}`,
+      empId: '__config__',
+      empName: friendly,
+      kind: 'config',
+      before: 'Versão anterior',
+      after: 'Nova versão',
+      summary: `${friendly}: parâmetros alterados na planilha remota`,
+    },
+  ];
+}
+
 /**
  * Compara dois snapshots de `Employee[]` e retorna uma lista legível de todas as
  * alterações relevantes (turnos, horários, inclusão/remoção ou status).
@@ -115,10 +273,101 @@ export function computeEmployeeSaveDiffs(
         id: `matricula-${curr.id}`,
         empId: curr.id,
         empName: curr.name,
-        kind: 'employee',
+        kind: 'profile',
         before: prevMatricula || '(sem matrícula)',
         after: currMatricula || '(sem matrícula)',
-        summary: `${curr.name}: matrícula atualizada (${prevMatricula || 'vazio'} → ${currMatricula || 'vazio'})`,
+        summary: `${curr.name}: matrícula ${prevMatricula || '(vazio)'} → ${currMatricula || '(vazio)'}`,
+      });
+    }
+
+    // Férias (ex.: "Erika: férias 16/06/2027 a 15/07/2027 → 19/07/2027 a 17/08/2027")
+    const prevVac = prev.vacationStart
+      ? `${formatIsoDateShort(prev.vacationStart)}${prev.vacationEnd ? ` a ${formatIsoDateShort(prev.vacationEnd)}` : ''}`
+      : '';
+    const currVac = curr.vacationStart
+      ? `${formatIsoDateShort(curr.vacationStart)}${curr.vacationEnd ? ` a ${formatIsoDateShort(curr.vacationEnd)}` : ''}`
+      : '';
+    if (prevVac !== currVac) {
+      diffs.push({
+        id: `vac-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'vacation',
+        before: prevVac || '(sem férias)',
+        after: currVac || '(sem férias)',
+        summary: `${curr.name}: férias ${prevVac || '(nenhuma)'} → ${currVac || '(removidas)'}`,
+      });
+    }
+
+    // Atestados médicos
+    const prevAtList = (prev.atestados || []).map(a => `${formatIsoDateShort(a.start)} a ${formatIsoDateShort(a.end)}`).join(', ')
+      || (prev.atestadoStart ? `${formatIsoDateShort(prev.atestadoStart)} a ${formatIsoDateShort(prev.atestadoEnd)}` : '');
+    const currAtList = (curr.atestados || []).map(a => `${formatIsoDateShort(a.start)} a ${formatIsoDateShort(a.end)}`).join(', ')
+      || (curr.atestadoStart ? `${formatIsoDateShort(curr.atestadoStart)} a ${formatIsoDateShort(curr.atestadoEnd)}` : '');
+    if (prevAtList !== currAtList) {
+      diffs.push({
+        id: `at-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'atestado',
+        before: prevAtList || '(nenhum)',
+        after: currAtList || '(nenhum)',
+        summary: `${curr.name}: atestado ${prevAtList || '(nenhum)'} → ${currAtList || '(removido)'}`,
+      });
+    }
+
+    // Cargo, Horário Base, Jornada e Folgas Prioritárias (Opção 1 / Opção 2)
+    const prevRole = prev.primaryRole || prev.cargo || prev.role || '';
+    const currRole = curr.primaryRole || curr.cargo || curr.role || '';
+    if (prevRole !== currRole) {
+      diffs.push({
+        id: `role-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'profile',
+        before: prevRole || '(padrão)',
+        after: currRole || '(padrão)',
+        summary: `${curr.name}: função ${prevRole || '(padrão)'} → ${currRole || '(padrão)'}`,
+      });
+    }
+
+    if ((prev.workPeriod || '') !== (curr.workPeriod || '')) {
+      diffs.push({
+        id: `wp-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'profile',
+        before: prev.workPeriod || '(padrão)',
+        after: curr.workPeriod || '(padrão)',
+        summary: `${curr.name}: horário base ${prev.workPeriod || '(padrão)'} → ${curr.workPeriod || '(padrão)'}`,
+      });
+    }
+
+    const prevPref = [prev.preferredDayOff, prev.preferredDayOff2].filter(Boolean).join(' / ');
+    const currPref = [curr.preferredDayOff, curr.preferredDayOff2].filter(Boolean).join(' / ');
+    if (prevPref !== currPref) {
+      diffs.push({
+        id: `pref-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'profile',
+        before: prevPref || '(rotativa)',
+        after: currPref || '(rotativa)',
+        summary: `${curr.name}: folgas prioritárias ${prevPref || '(rotativa)'} → ${currPref || '(rotativa)'}`,
+      });
+    }
+
+    if ((prev.hiredAt || '') !== (curr.hiredAt || '') || (prev.firedAt || '') !== (curr.firedAt || '')) {
+      const prevContract = `${formatIsoDateShort(prev.hiredAt) || '—'} até ${formatIsoDateShort(prev.firedAt) || 'ativo'}`;
+      const currContract = `${formatIsoDateShort(curr.hiredAt) || '—'} até ${formatIsoDateShort(curr.firedAt) || 'ativo'}`;
+      diffs.push({
+        id: `contract-${curr.id}`,
+        empId: curr.id,
+        empName: curr.name,
+        kind: 'profile',
+        before: prevContract,
+        after: currContract,
+        summary: `${curr.name}: vigência ${prevContract} → ${currContract}`,
       });
     }
 
