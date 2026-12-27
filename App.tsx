@@ -38,6 +38,7 @@ import { CreateMonthModal } from './components/CreateMonthModal';
 import { DailyScheduleModulatorModal } from './components/DailyScheduleModulatorModal';
 import { RefreshMonthModal } from './components/RefreshMonthModal';
 import { SaveChangesModal, SaveChangesModalMode, SyncConflictModalContext } from './components/SaveChangesModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import {
   SaveChangeItem,
   SaveHistoryEntry,
@@ -198,6 +199,7 @@ const App: React.FC = () => {
   const [validatedMonths, setValidatedMonths] = useLocalStorage<Record<string, boolean>>(STORAGE_KEYS.validatedMonths, {});
   const [selectedDayIdx, setSelectedDayIdx] = useState(new Date().getDate() - 1);
   const [showInconsistencyModal, setShowInconsistencyModal] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
   // Preferências por dispositivo: NÃO sincronizam com a nuvem (evita propagar a escolha de um celular para toda a loja)
   const [viewerModeType, setViewerModeType] = useLocalPreference<'personal' | 'grid'>(STORAGE_KEYS.viewerModeType, 'personal');
   const [viewerSelectedEmpId, setViewerSelectedEmpId] = useLocalPreference<string>(STORAGE_KEYS.viewerSelectedEmpId, '');
@@ -364,6 +366,8 @@ const App: React.FC = () => {
     () => computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees),
     [employees, saveBaselineVersion]
   );
+  const pendingSaveChangesCountRef = useRef(0);
+  pendingSaveChangesCountRef.current = pendingSaveChanges.length;
 
   // Inicializa snapshot persistido na primeira sessão se ainda não existir
   useEffect(() => {
@@ -454,15 +458,24 @@ const App: React.FC = () => {
   // Atalhos de teclado globais: Ctrl+S (Salvar), Ctrl+Z (Desfazer), Ctrl+Y / Ctrl+Shift+Z (Refazer)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const modifier = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      // Ctrl+K / Cmd+K funciona mesmo quando um campo está focado (P3: Busca / Comando Rápido)
+      if (modifier && key === 'k') {
+        e.preventDefault();
+        if (auth.role === 'admin') {
+          setShowCommandPalette(prev => !prev);
+        }
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
 
-      const modifier = e.ctrlKey || e.metaKey;
       if (!modifier) return;
-
-      const key = e.key.toLowerCase();
 
       if (key === 's') {
         e.preventDefault();
@@ -559,9 +572,9 @@ const App: React.FC = () => {
     };
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasPendingCloudSync() || isSaving) {
+      if (hasPendingCloudSync() || isSaving || pendingSaveChangesCountRef.current > 0) {
         e.preventDefault();
-        e.returnValue = 'Existem alterações pendentes de envio para a planilha. Aguarde a conclusão do salvamento antes de sair.';
+        e.returnValue = 'Existem alterações pendentes ainda não salvas na planilha. Deseja realmente sair?';
         return e.returnValue;
       }
     };
@@ -630,21 +643,31 @@ const App: React.FC = () => {
     const monthName = new Date(currentMY.year, currentMY.month).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 
     if (newVal) {
-      // Oficializar
+      // Oficializar com resumo explícito de impacto (P4)
       const hasExistingSnapshot = !!officialSnapshots[monthKey];
+      const activeTeamCount = employees.filter(e => e.status === 'active' && !isEmployeeHiddenInMonth(e, monthKey)).length;
+      const alertSummaryLine =
+        activeInconsistencies.length > 0
+          ? `\n• Alertas pendentes na escala: ${activeInconsistencies.length} (recomendado revisar antes de publicar)`
+          : '\n• Conformidade CLT / 5x2: 0 alertas pendentes';
+      const pendingSaveLine =
+        pendingSaveChanges.length > 0
+          ? `\n• Alterações locais aguardando salvamento: ${pendingSaveChanges.length}`
+          : '';
+      const impactSummary = `\n\nResumo de impacto:\n• Colaboradores ativos publicados: ${activeTeamCount}${alertSummaryLine}${pendingSaveLine}`;
       let createSnapshot = true;
 
       if (hasExistingSnapshot) {
         const choice = await showDialog({
-          title: 'Oficializar Escala',
-          message: `A escala de ${monthName} já possui um registro oficial anterior gravado. Deseja atualizar a linha de base oficial (novo snapshot) ou manter o registro oficial anterior para histórico de auditoria?`,
+          title: 'Oficializar e Publicar Escala',
+          message: `A escala de ${monthName} já possui uma versão oficial anterior. Deseja gravar um novo marco oficial para auditoria de mudanças futuras?${impactSummary}`,
           type: 'confirm'
         });
         createSnapshot = !!choice;
       } else {
         const confirmed = await showDialog({
-          title: 'Oficializar Escala',
-          message: `Deseja oficializar a escala de ${monthName}? Ela ficará visível para toda a equipe e uma cópia oficial congelada será registrada para auditoria de alterações.`,
+          title: 'Oficializar e Publicar Escala',
+          message: `Confirmar publicação oficial da escala de ${monthName}? Ela ficará visível para toda a equipe e congelará um marco oficial para rastrear ajustes posteriores.${impactSummary}`,
           type: 'confirm'
         });
         if (!confirmed) return;
@@ -1348,8 +1371,9 @@ const App: React.FC = () => {
               isValidated={isValidated}
               onToggleValidation={onToggleValidation}
               pendingRequestsCount={pendingRequestsCount}
-              inconsistencyCount={activeInconsistencies.length + activeSuggestionsCount}
+              inconsistencyCount={activeInconsistencies.length}
               onOpenInconsistencyModal={() => setShowInconsistencyModal(true)}
+              onOpenCommandPalette={auth.role === 'admin' ? () => setShowCommandPalette(true) : undefined}
               diffCount={scheduleDiffs.length}
               onOpenDiffModal={() => setShowDiffModal(true)}
               onOpenPresetModal={() => {
@@ -1937,6 +1961,7 @@ const App: React.FC = () => {
             employees={employees}
             currentMY={currentMY}
             today={new Date()}
+            issues={activeInconsistencies}
             allocationReport={lastAllocationReport}
             customHolidays={customHolidays}
             lfCountsAsRest={Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest)}
@@ -1951,6 +1976,28 @@ const App: React.FC = () => {
             onApplyBulkFixes={(updates) => {
               handleUpdateShifts(updates);
             }}
+          />
+        )}
+
+        {showCommandPalette && auth.role === 'admin' && (
+          <CommandPaletteModal
+            isOpen={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+            employees={employees}
+            onNavigate={(view) => setCurrentView(view)}
+            onOpenEmployeeCard={handleOpenEmployeeCard}
+            onEditEmployee={(empId) => {
+              setEditingTeamEmpId(empId);
+              setCurrentView('team');
+            }}
+            onManualSave={handleManualSave}
+            onOpenAlerts={() => setShowInconsistencyModal(true)}
+            onToggleDensityMode={() => setDensityMode(prev => (prev === 'clean' ? 'audit' : 'clean'))}
+            densityMode={densityMode}
+            onToggleEdit={() => setIsEditable(prev => !prev)}
+            isEditable={isEditable}
+            onPrint={() => setShowPrintPeriodModal(true)}
+            onExportCsv={handleExportScheduleCsv}
           />
         )}
 

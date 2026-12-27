@@ -66,6 +66,7 @@ interface HeaderProps {
   onToggleDensityMode?: () => void;
   pendingSaveChangesCount?: number;
   onOpenSaveHistory?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -130,6 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDensityMode,
   pendingSaveChangesCount = 0,
   onOpenSaveHistory,
+  onOpenCommandPalette,
 }) => {
   const [showConfigMenu, setShowConfigMenu] = useState(false); // Mantido por compatibilidade interna (Rotinas)
   const [showRoutinesMenu, setShowRoutinesMenu] = useState(false);
@@ -505,64 +507,94 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Indicador de Status de Sincronização + Data/Hora da Última Atualização */}
-          <button
-            type="button"
-            onClick={!isReadOnly && onOpenSaveHistory ? onOpenSaveHistory : undefined}
-            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 shrink-0 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 transition-colors ${
-              !isReadOnly && onOpenSaveHistory ? 'hover:bg-zinc-200/80 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'
-            }`}
-            title={
-              syncStatus.lastSync
-                ? `Última atualização: ${syncStatus.lastSync} (${syncStatus.state})${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico de mudanças' : ''}`
-                : `Sincronização Nuvem: ${syncStatus.state}`
-            }
-          >
-            <div className={`w-2 h-2 rounded-full shrink-0 ${
-              syncStatus.state === 'idle' || syncStatus.state === 'synced' ? 'bg-emerald-500' :
-              syncStatus.state === 'syncing' ? 'bg-amber-500 animate-pulse' :
-              syncStatus.state === 'error' ? 'bg-rose-500' : 'bg-zinc-400'
-            }`} />
-            {syncStatus.lastSync && (
-              <span className="hidden xl:inline tabular-nums whitespace-nowrap">
-                {syncStatus.lastSync}
-              </span>
-            )}
-            {!isReadOnly && pendingSaveChangesCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black tabular-nums">
-                {pendingSaveChangesCount}
-              </span>
-            )}
-          </button>
+          {/* Indicador de Status de Salvamento sempre legível (P0.3: "Salvo às HH:MM" / "Alterações pendentes: n", sem jargão) */}
+          {(() => {
+            const timeMatch = syncStatus.lastSync?.match(/(\d{2}:\d{2})/);
+            const timeHHMM = timeMatch ? timeMatch[1] : null;
+            const hasPending = !isReadOnly && pendingSaveChangesCount > 0;
+            const isSyncingNow = isSaving || syncStatus.state === 'syncing';
+            const isSyncError = syncStatus.state === 'error';
 
-          {/* Status Oficial vs Rascunho (Regra do Pico-Fim + Ação Secundária) */}
+            const statusLabel = isSyncingNow
+              ? 'Salvando...'
+              : hasPending
+              ? `Alterações pendentes: ${pendingSaveChangesCount}`
+              : isSyncError
+              ? 'Falha ao salvar na planilha'
+              : timeHHMM
+              ? `Salvo às ${timeHHMM}`
+              : 'Salvo localmente';
+
+            const statusTooltip = isSyncingNow
+              ? 'Gravando alterações na planilha...'
+              : hasPending
+              ? `${pendingSaveChangesCount} alteração(ões) pendente(s) de revisão • Clique para revisar por colaborador`
+              : isSyncError
+              ? 'Não foi possível enviar para a planilha (dados seguros neste computador)'
+              : syncStatus.lastSync
+              ? `Último salvamento concluído em ${syncStatus.lastSync}${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico' : ''}`
+              : 'Dados salvos neste navegador';
+
+            return (
+              <button
+                type="button"
+                data-testid="header-save-status"
+                onClick={!isReadOnly && onOpenSaveHistory ? onOpenSaveHistory : undefined}
+                className={`hidden sm:flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border shrink-0 text-xs font-medium tabular-nums transition-colors ${
+                  hasPending
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold'
+                    : isSyncError
+                    ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
+                    : 'bg-[#F7F8FA] dark:bg-zinc-800/80 border-[#E2E6EC] dark:border-zinc-700/70 text-[#5B6774] dark:text-zinc-300'
+                } ${!isReadOnly && onOpenSaveHistory ? 'hover:bg-zinc-200/70 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'}`}
+                title={statusTooltip}
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${
+                  isSyncingNow ? 'bg-amber-500' :
+                  hasPending ? 'bg-amber-500' :
+                  isSyncError ? 'bg-red-600' :
+                  'bg-emerald-600'
+                }`} />
+                <span className="hidden md:inline whitespace-nowrap">
+                  {statusLabel}
+                </span>
+                {hasPending && (
+                  <span className="md:hidden px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[11px] font-bold tabular-nums">
+                    {pendingSaveChangesCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+          {/* Publicação / Oficialização separada de Preparar (P4 + Regra do Pico-Fim) */}
           <button
             type="button"
             onClick={isReadOnly ? undefined : onToggleValidation}
             data-just-officialized={justOfficialized ? 'true' : undefined}
             aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
-            className={`tactile-press hidden md:flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 rounded-xl border font-bold text-[11px] tabular-nums uppercase tracking-wider shadow-xs shrink-0 min-h-[34px] ${
+            className={`tactile-press hidden md:flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border font-semibold text-xs tabular-nums shrink-0 ${
               isValidated
-                ? `bg-emerald-500 text-white border-emerald-600 shadow-emerald-500/20 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-400/50' : ''}`
-                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-            } ${isReadOnly ? 'cursor-default' : 'hover:scale-[1.02]'}`}
-            title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Oficializada! Clique para alternar para Rascunho' : 'Rascunho. Clique para oficializar escala')}
+                ? `bg-emerald-600 text-white border-emerald-700 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-400/50' : ''}`
+                : 'bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200 border-amber-300 dark:border-amber-800'
+            } ${isReadOnly ? 'cursor-default' : ''}`}
+            title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar com resumo de impacto')}
           >
-            <Icon name={isValidated ? 'verified' : 'pending_actions'} className={`text-xs sm:text-sm shrink-0 ${justOfficialized ? 'scale-110 transition-transform' : ''}`} />
-            <span className="hidden 2xl:inline">{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Rascunho'}</span>
+            <Icon name={isValidated ? 'verified' : 'publish'} className="text-sm shrink-0" />
+            <span className="hidden xl:inline">{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Oficializar'}</span>
           </button>
         </div>
 
         {/* ============================================================== */}
-        {/* BLOCO 2 (CENTRAL): NAVEGAÇÃO & OPERAÇÕES DA LOJA              */}
-        {/* Visão (Grade/Detalhada) • Solicitações • Rotinas • Compartilhar • Gestão */}
+        {/* BLOCO 2 (CENTRAL): NAVEGAÇÃO POR INTENÇÃO                      */}
+        {/* [Grade · Semanal · Equipe · Solicitações] + Menu Operações     */}
         {/* ============================================================== */}
         {!isReadOnly && (
           <div className="hidden lg:flex items-center justify-center shrink-0">
-            <nav className="flex items-center gap-1 xl:gap-1.5 shrink-0">
-              {/* 1. GRUPO VISÃO: GRADE & DETALHADA (ANALISE) COM PÍLULA DESLIZANTE */}
+            <nav className="flex items-center gap-1 xl:gap-1.5 shrink-0" aria-label="Navegação principal">
+              {/* 1. GRUPO VISÃO: GRADE & SEMANAL COM PÍLULA DESLIZANTE */}
               <div 
-                className="relative grid grid-cols-2 items-center bg-zinc-100 dark:bg-zinc-900 p-0.5 rounded-xl border border-zinc-200/60 dark:border-zinc-800 shrink-0 shadow-2xs overflow-hidden"
+                className="relative grid grid-cols-2 items-center bg-[#F1F4F8] dark:bg-zinc-900 p-0.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-800 shrink-0 overflow-hidden"
                 role="group"
                 aria-label="Modos de Visão da Escala"
               >
@@ -577,7 +609,7 @@ export const Header: React.FC<HeaderProps> = ({
                         ? undefined
                         : `translateX(${currentView === 'analysis' ? '100%' : '0%'})`,
                     } as React.CSSProperties}
-                    className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg bg-white dark:bg-zinc-800 shadow-xs"
+                    className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white dark:bg-zinc-800 shadow-2xs"
                   />
                 )}
                 <button
@@ -585,10 +617,10 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => handlePrimaryViewSwitch('grid')}
                   aria-label="Grade"
                   title="Visualizar Grade"
-                  className={`tactile-press relative z-10 px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`tactile-press relative z-10 px-2 xl:px-3.5 min-h-[32px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
                     currentView === 'grid' 
-                      ? 'text-orange-600 dark:text-orange-400 font-black' 
-                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      ? 'text-orange-600 dark:text-orange-400 font-semibold' 
+                      : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
                   <Icon name="grid_view" className="text-sm shrink-0" />
@@ -599,20 +631,38 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => handlePrimaryViewSwitch('analysis')}
                   aria-label="Análise"
-                  title="Visualizar Análise"
-                  className={`tactile-press relative z-10 px-2 xl:px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
+                  title="Visualizar Escala Semanal e Individual"
+                  className={`tactile-press relative z-10 px-2 xl:px-3.5 min-h-[32px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 ${
                     currentView === 'analysis' 
-                      ? 'text-orange-600 dark:text-orange-400 font-black' 
-                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      ? 'text-orange-600 dark:text-orange-400 font-semibold' 
+                      : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
-                  <Icon name="insights" className="text-sm shrink-0" />
-                  <span className="hidden xl:inline">Detalhada</span>
-                  <span className="inline xl:hidden">Análise</span>
+                  <Icon name="calendar_view_week" className="text-sm shrink-0" />
+                  <span>Semanal</span>
                 </button>
               </div>
 
-              {/* 2. SOLICITAÇÕES / PEDIDOS COM BADGE */}
+              {/* 2. EQUIPE (Acesso direto de 1º nível conforme layout aprovado) */}
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllMenus();
+                  onViewChange('team');
+                }}
+                aria-label="Equipe"
+                title="Gestão de Equipe e Cadastros"
+                className={`px-2 xl:px-3 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 xl:gap-1.5 border whitespace-nowrap shrink-0 ${
+                  currentView === 'team'
+                    ? 'bg-orange-500 border-orange-600 text-white font-semibold'
+                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                <Icon name="groups" className="text-sm shrink-0" />
+                <span>Equipe</span>
+              </button>
+
+              {/* 3. SOLICITAÇÕES / PEDIDOS COM BADGE ESTÁVEL (sem ping contínuo) */}
               <button
                 type="button"
                 onClick={() => {
@@ -621,10 +671,10 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Solicitações"
                 title="Visualizar Solicitações"
-                className={`relative px-2 xl:px-3.5 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1 xl:gap-1.5 border whitespace-nowrap shrink-0 shadow-2xs ${
+                className={`relative px-2 xl:px-3.5 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 xl:gap-1.5 border whitespace-nowrap shrink-0 ${
                   currentView === 'requests' 
-                    ? 'bg-white dark:bg-zinc-800 border-orange-200 dark:border-orange-900/50 text-orange-600 dark:text-orange-400 font-black' 
-                    : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200/60 dark:border-zinc-800 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    ? 'bg-orange-500 border-orange-600 text-white font-semibold' 
+                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
               >
                 <Icon name="assignment" className="text-sm shrink-0" />
@@ -632,20 +682,15 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="inline xl:hidden">Pedidos</span>
                 {pendingRequestsCount > 0 && (
                   <span 
-                    className="flex h-4 w-4 ml-0.5 shrink-0" 
+                    className="inline-flex rounded-full min-w-[18px] h-[18px] px-1 ml-0.5 shrink-0 bg-amber-500 items-center justify-center text-[11px] font-bold text-white tabular-nums" 
                     aria-label={`${pendingRequestsCount} solicitações pendentes`}
                   >
-                    <span className="animate-ping absolute inline-flex h-4 w-4 rounded-full bg-rose-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-4 w-4 bg-rose-500 items-center justify-center text-[10px] font-black text-white shadow-xs">
-                      {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
-                    </span>
+                    {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
                   </span>
                 )}
               </button>
 
-              <div className="w-[1px] h-5 bg-zinc-200 dark:bg-zinc-800 mx-0.5 hidden xl:block shrink-0" />
-
-              {/* 3. MENU UNIFICADO (HAMBÚRGUER): ROTINAS + COMPARTILHAR + GESTÃO */}
+              {/* 4. MENU OPERAÇÕES ANCORADO DENTRO DA VIEWPORT (2 colunas máx., caixa normal, sem corte em ~1438px) */}
               <div className="relative">
                 <button
                   type="button"
@@ -656,155 +701,131 @@ export const Header: React.FC<HeaderProps> = ({
                   }}
                   aria-label="Menu Operações & Loja"
                   aria-expanded={showRoutinesMenu}
-                  title="Menu Operações & Loja (Rotinas, Compartilhar/Exportar, Equipe, Jornada, Feriados e Dados)"
-                  className={`px-2 xl:px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 border ${
-                    ['daily','cleaning','patrol','sections','team','jornada','feriados','worked-holidays','data'].includes(currentView)
-                      ? 'bg-white dark:bg-zinc-800 shadow-xs border-orange-200 dark:border-orange-900/50 text-orange-600 dark:text-orange-400 font-black'
+                  title="Menu Operações & Loja (Rotinas, Exportar, Jornada, Feriados e Dados)"
+                  className={`px-2 xl:px-3 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 xl:gap-1.5 whitespace-nowrap shrink-0 border ${
+                    ['daily','cleaning','patrol','sections','jornada','feriados','worked-holidays','data'].includes(currentView)
+                      ? 'bg-orange-500 border-orange-600 text-white font-semibold'
                       : showRoutinesMenu
-                      ? 'bg-zinc-200 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-100'
-                      : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200/60 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      ? 'bg-[#E2E6EC] dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[#17202A] dark:text-zinc-100'
+                      : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] dark:text-zinc-300 hover:text-[#17202A] hover:bg-[#F7F8FA] dark:hover:text-zinc-100'
                   }`}
                 >
-                  <Icon name={showRoutinesMenu ? 'close' : 'menu'} className="text-sm shrink-0" />
-                  <span>Operações</span>
-                  <Icon name={showRoutinesMenu ? 'expand_less' : 'expand_more'} className="text-xs shrink-0 opacity-70" />
+                  <Icon name={showRoutinesMenu ? 'close' : 'apps'} className="text-sm shrink-0" />
+                  <span>
+                    {currentView === 'jornada' ? 'Operações • Jornada' :
+                     currentView === 'feriados' ? 'Operações • Feriados' :
+                     currentView === 'worked-holidays' ? 'Operações • Folgas FF' :
+                     currentView === 'data' ? 'Operações • Dados' :
+                     currentView === 'daily' ? 'Operações • Resumo' :
+                     currentView === 'cleaning' ? 'Operações • Copa' :
+                     currentView === 'patrol' ? 'Operações • Ronda' :
+                     currentView === 'sections' ? 'Operações • Setores' :
+                     'Operações'}
+                  </span>
+                  <Icon name={showRoutinesMenu ? 'expand_less' : 'expand_more'} className="text-xs shrink-0 opacity-75" />
                 </button>
 
                 {showRoutinesMenu && (
                   <div
+                    data-testid="operacoes-dropdown"
                     onClick={(e) => e.stopPropagation()}
-                    style={{ '--popover-origin': 'top center' } as React.CSSProperties}
-                    className="animate-popover-origin absolute top-full left-1/2 -translate-x-1/2 mt-2 w-[min(760px,92vw)] max-h-[80vh] overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-3 text-zinc-800 dark:text-zinc-100"
+                    style={{ '--popover-origin': 'top right' } as React.CSSProperties}
+                    className="animate-popover-origin absolute top-full right-0 mt-2 w-[min(540px,calc(100vw-24px))] max-h-[82vh] overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-3 text-[#17202A] dark:text-zinc-100"
                   >
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {/* Coluna 1: Rotinas de Loja */}
                       <div className="space-y-1">
-                        <div className="px-2 pb-1 mb-1 border-b border-zinc-100 dark:border-zinc-800">
-                          <span className="text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400 block">Rotinas de Loja</span>
-                          <span className="text-[10px] font-medium text-zinc-400">Operação do dia a dia</span>
+                        <div className="px-2.5 pb-1.5 mb-1 border-b border-[#E2E6EC] dark:border-zinc-800">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6774] dark:text-zinc-400 block">Rotinas da loja</span>
                         </div>
                         {[
-                          { id: 'daily', label: 'Resumo Diário & Almoços', desc: 'Presentes e intervalos', icon: 'today' },
-                          { id: 'cleaning', label: 'Limpeza da Copa', desc: '1 responsável por dia', icon: 'cleaning_services' },
-                          { id: 'patrol', label: 'Ronda da Loja', desc: 'Abertura e fechamento', icon: 'local_police' },
-                          { id: 'sections', label: 'Donos de Seção', desc: 'Setores da quinzena', icon: 'category' },
+                          { id: 'daily', label: 'Resumo diário e almoços', desc: 'Presentes por turno e intervalos', icon: 'today' },
+                          { id: 'cleaning', label: 'Limpeza da copa', desc: '1 responsável por dia', icon: 'cleaning_services' },
+                          { id: 'patrol', label: 'Ronda da loja', desc: 'Abertura e fechamento', icon: 'local_police' },
+                          { id: 'sections', label: 'Donos de seção', desc: 'Setores da quinzena', icon: 'category' },
                         ].map(item => (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => { onViewChange(item.id as any); closeAllMenus(); }}
-                            className={`w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold transition-all text-left ${
+                            className={`w-full min-h-[38px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors text-left ${
                               currentView === item.id
-                                ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400'
-                                : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                                ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 font-semibold border border-orange-200 dark:border-orange-800/60'
+                                : 'text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
                             }`}
                           >
-                            <Icon name={item.icon} className="text-base text-zinc-400 shrink-0" />
+                            <Icon name={item.icon} className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
                             <div className="flex flex-col min-w-0">
-                              <span className="font-black uppercase text-[11px] truncate">{item.label}</span>
-                              <span className="text-[10px] text-zinc-400 truncate">{item.desc}</span>
+                              <span className="text-[13px] leading-tight truncate">{item.label}</span>
+                              <span className="text-xs text-[#5B6774] dark:text-zinc-400 truncate">{item.desc}</span>
                             </div>
                           </button>
                         ))}
                         <button
                           type="button"
                           onClick={() => { onToggleNotes(); closeAllMenus(); }}
-                          className={`w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold transition-all text-left ${
-                            showNotes ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600' : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                          className={`w-full min-h-[38px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors text-left ${
+                            showNotes
+                              ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 font-semibold border border-orange-200 dark:border-orange-800/60'
+                              : 'text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
                           }`}
                         >
-                          <Icon name="edit_note" className="text-base text-indigo-500 shrink-0" />
+                          <Icon name="edit_note" className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
                           <div className="flex flex-col min-w-0">
-                            <span className="font-black uppercase text-[11px] truncate">{showNotes ? 'Ocultar Recados' : 'Mural de Recados'}</span>
-                            <span className="text-[10px] text-zinc-400 truncate">Rodapé da impressão</span>
+                            <span className="text-[13px] leading-tight truncate">{showNotes ? 'Ocultar mural de recados' : 'Mural de recados'}</span>
+                            <span className="text-xs text-[#5B6774] dark:text-zinc-400 truncate">Notas no rodapé da impressão</span>
                           </div>
                         </button>
                       </div>
 
-                      {/* Coluna 2: Compartilhar & Exportar */}
+                      {/* Coluna 2: Configurações, RH & Exportação Única */}
                       <div className="space-y-1">
-                        <div className="px-2 pb-1 mb-1 border-b border-zinc-100 dark:border-zinc-800">
-                          <span className="text-[11px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">Compartilhar</span>
-                          <span className="text-[10px] font-medium text-zinc-400">WhatsApp, PDF e planilha</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => { onShareWhatsApp(); closeAllMenus(); }}
-                          className="w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-left transition-all"
-                        >
-                          <Icon name="chat" className="text-base text-emerald-600 shrink-0" />
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-black uppercase text-[11px] truncate">WhatsApp: Dia</span>
-                            <span className="text-[10px] text-zinc-400 truncate">Turnos, posições e almoços</span>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { onShareApoioWhatsApp(); closeAllMenus(); }}
-                          className="w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold hover:bg-blue-50 dark:hover:bg-blue-950/40 text-left transition-all"
-                        >
-                          <Icon name="assignment" className="text-base text-blue-600 shrink-0" />
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-black uppercase text-[11px] truncate">WhatsApp: Apoio</span>
-                            <span className="text-[10px] text-zinc-400 truncate">Caixa, reposição e salão</span>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { onPrint(); closeAllMenus(); }}
-                          className="w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left transition-all"
-                        >
-                          <Icon name="print" className="text-base text-rose-600 shrink-0" />
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-black uppercase text-[11px] truncate">Imprimir / PDF</span>
-                            <span className="text-[10px] text-zinc-400 truncate">A4 paisagem oficial</span>
-                          </div>
-                        </button>
-                        {onExportCsv && (
-                          <button
-                            type="button"
-                            onClick={() => { onExportCsv(); closeAllMenus(); }}
-                            className="w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left transition-all"
-                          >
-                            <Icon name="table_view" className="text-base text-zinc-500 shrink-0" />
-                            <div className="flex flex-col min-w-0">
-                              <span className="font-black uppercase text-[11px] truncate">Exportar CSV</span>
-                              <span className="text-[10px] text-zinc-400 truncate">Compatível com Excel</span>
-                            </div>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Coluna 3: Gestão & Cadastros */}
-                      <div className="space-y-1">
-                        <div className="px-2 pb-1 mb-1 border-b border-zinc-100 dark:border-zinc-800">
-                          <span className="text-[11px] font-black uppercase tracking-wider text-purple-600 dark:text-purple-400 block">Gestão & Cadastros</span>
-                          <span className="text-[10px] font-medium text-zinc-400">Configurações da loja</span>
+                        <div className="px-2.5 pb-1.5 mb-1 border-b border-[#E2E6EC] dark:border-zinc-800">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6774] dark:text-zinc-400 block">Configurações e dados</span>
                         </div>
                         {[
-                          { id: 'team', label: 'Equipe', desc: 'Cadastro, cargos e férias', icon: 'groups' },
-                          { id: 'jornada', label: 'Parâmetros de Jornada', desc: 'Turnos e domingos', icon: 'schedule' },
-                          { id: 'feriados', label: 'Feriados da Loja', desc: 'Municipais e estaduais', icon: 'event_busy' },
-                          { id: 'worked-holidays', label: 'Folgas FF', desc: 'Créditos de feriados', icon: 'list_alt' },
-                          { id: 'data', label: 'Dados & Backup', desc: 'Backup, senhas e limpeza', icon: 'storage' },
+                          { id: 'jornada', label: 'Parâmetros de jornada', desc: 'Turnos, almoços e domingos', icon: 'schedule' },
+                          { id: 'feriados', label: 'Feriados da loja', desc: 'Nacionais, estaduais e municipais', icon: 'event_busy' },
+                          { id: 'worked-holidays', label: 'Créditos de feriado (FF)', desc: 'Folgas compensatórias pendentes', icon: 'list_alt' },
+                          { id: 'data', label: 'Dados, backup e senhas', desc: 'JSON, vendas e manutenção', icon: 'storage' },
                         ].map(item => (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => { onViewChange(item.id as any); closeAllMenus(); }}
-                            className={`w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold transition-all text-left ${
+                            className={`w-full min-h-[38px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors text-left ${
                               currentView === item.id
-                                ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400'
-                                : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                                ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 font-semibold border border-orange-200 dark:border-orange-800/60'
+                                : 'text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
                             }`}
                           >
-                            <Icon name={item.icon} className="text-base text-zinc-400 shrink-0" />
+                            <Icon name={item.icon} className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
                             <div className="flex flex-col min-w-0">
-                              <span className="font-black uppercase text-[11px] truncate">{item.label}</span>
-                              <span className="text-[10px] text-zinc-400 truncate">{item.desc}</span>
+                              <span className="text-[13px] leading-tight truncate">{item.label}</span>
+                              <span className="text-xs text-[#5B6774] dark:text-zinc-400 truncate">{item.desc}</span>
                             </div>
                           </button>
                         ))}
+                        <div className="pt-1 mt-1 border-t border-[#E2E6EC] dark:border-zinc-800 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => { onPrint(); closeAllMenus(); }}
+                            className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-200 transition-colors"
+                          >
+                            <Icon name="print" className="text-sm text-[#5B6774]" />
+                            <span>Imprimir / PDF</span>
+                          </button>
+                          {onExportCsv && (
+                            <button
+                              type="button"
+                              onClick={() => { onExportCsv(); closeAllMenus(); }}
+                              className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-200 transition-colors"
+                            >
+                              <Icon name="table_view" className="text-sm text-[#5B6774]" />
+                              <span>Planilha CSV</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -866,19 +887,36 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         ) : (
           <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0">
-            {/* 1. GRUPO AUDITORIA & ALERTAS (Diffs + Inconsistências CLT Agrupados em Pod) */}
+            {/* 0. BUSCA / COMANDO RÁPIDO (Ctrl+K — P3) */}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label="Busca e comando rápido (Ctrl+K)"
+                title="Buscar colaborador, tela ou ação frequente (Atalho: Ctrl+K)"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#5B6774] dark:text-zinc-300 text-xs font-medium transition-colors shrink-0"
+              >
+                <Icon name="search" className="text-sm shrink-0" />
+                <span className="hidden 2xl:inline">Buscar</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-[#F1F4F8] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 text-[11px] font-mono font-semibold text-[#17202A] dark:text-zinc-200">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
+
+            {/* 1. GRUPO AUDITORIA & ALERTAS (Fonte única de contagem, sem animação contínua) */}
             {((isValidated && onOpenDiffModal && diffCount > 0) || (onOpenInconsistencyModal && inconsistencyCount > 0)) && (
-              <div className="hidden sm:inline-flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-800/80 p-0.5 shadow-xs shrink-0">
+              <div className="hidden sm:inline-flex items-center rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-[#F7F8FA] dark:bg-zinc-800/80 p-0.5 shrink-0">
                 {onOpenInconsistencyModal && inconsistencyCount > 0 && (
                   <button
                     type="button"
                     onClick={onOpenInconsistencyModal}
                     aria-label={`${inconsistencyCount} alerta${inconsistencyCount === 1 ? '' : 's'} de inconsistência CLT`}
-                    className="flex items-center gap-1 px-2.5 min-h-[34px] rounded-md bg-rose-500 hover:bg-rose-600 text-white font-bold text-[11px] tabular-nums uppercase tracking-wider transition-all animate-pulse"
-                    title={`Central de Alertas: ${inconsistencyCount} inconformidade${inconsistencyCount === 1 ? '' : 's'} com regras da CLT ou escalas`}
+                    className="flex items-center gap-1 px-2.5 min-h-[34px] rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold text-[11px] tabular-nums uppercase tracking-wider transition-colors"
+                    title={`Central de Alertas: ${inconsistencyCount} inconformidade${inconsistencyCount === 1 ? '' : 's'} detectada${inconsistencyCount === 1 ? '' : 's'} na escala`}
                   >
                     <Icon name="warning" className="text-xs shrink-0" />
-                    <span className="font-black">{inconsistencyCount}</span>
+                    <span className="font-bold">{inconsistencyCount}</span>
                     <span className="hidden 2xl:inline">{inconsistencyCount === 1 ? 'Alerta' : 'Alertas'}</span>
                   </button>
                 )}
@@ -888,28 +926,28 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     onClick={onOpenDiffModal}
                     aria-label={`${diffCount} divergência${diffCount === 1 ? '' : 's'} pós-oficialização`}
-                    className={`flex items-center gap-1 px-2.5 min-h-[34px] rounded-md bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] tabular-nums uppercase tracking-wider transition-all ${
+                    className={`flex items-center gap-1 px-2.5 min-h-[34px] rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] tabular-nums uppercase tracking-wider transition-colors ${
                       onOpenInconsistencyModal && inconsistencyCount > 0 ? 'ml-0.5' : ''
                     }`}
-                    title={`Auditoria: ${diffCount} divergência${diffCount === 1 ? '' : 's'} em relação à versão oficial impressa`}
+                    title={`Alterações após oficializar: ${diffCount} mudança${diffCount === 1 ? '' : 's'} em relação à escala publicada`}
                   >
                     <Icon name="difference" className="text-xs shrink-0" />
-                    <span className="font-black">{diffCount}</span>
-                    <span className="hidden 2xl:inline">{diffCount === 1 ? 'Alt.' : 'Alts.'}</span>
+                    <span className="font-bold">{diffCount}</span>
+                    <span className="hidden 2xl:inline">{diffCount === 1 ? 'Mudança' : 'Mudanças'}</span>
                   </button>
                 )}
               </div>
             )}
 
             {/* 2. GRUPO VISUALIZAÇÃO & FILTROS (Filtros da Grade) */}
-            <div className="hidden lg:inline-flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 shadow-xs shrink-0">
+            <div className="hidden lg:inline-flex items-center rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 shrink-0">
               {renderFilterDropdown(true)}
             </div>
 
-            {/* GRUPO DESFAZER / REFAZER (HISTÓRICO DA ESCALA) */}
+            {/* GRUPO DESFAZER / REFAZER COM ATALHOS VISÍVEIS (Ctrl+Z / Ctrl+Y) */}
             {!isReadOnly && (onUndo || onRedo) && (
               <div 
-                className="hidden sm:inline-flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 shadow-xs shrink-0"
+                className="hidden sm:inline-flex items-center rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 shrink-0"
                 role="group"
                 aria-label="Histórico de alterações da escala"
               >
@@ -919,25 +957,26 @@ export const Header: React.FC<HeaderProps> = ({
                   disabled={!canUndo}
                   aria-label={canUndo ? `Desfazer: ${lastUndoDescription || 'última alteração'} (Ctrl+Z)` : 'Nada para desfazer (Ctrl+Z)'}
                   title={canUndo ? `Desfazer: ${lastUndoDescription || 'última alteração'} (Atalho: Ctrl+Z)` : 'Nada para desfazer (Atalho: Ctrl+Z)'}
-                  className={`flex items-center gap-1 px-2 min-h-[30px] rounded-md text-xs font-bold transition-all ${
+                  className={`flex items-center gap-1 px-2 min-h-[32px] rounded-md text-xs font-medium transition-colors ${
                     canUndo 
-                      ? 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-amber-600 dark:hover:text-amber-400 active:scale-95' 
+                      ? 'text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800' 
                       : 'text-zinc-300 dark:text-zinc-700 cursor-not-allowed opacity-50'
                   }`}
                 >
                   <Icon name="undo" className="text-sm shrink-0" />
+                  <span className="hidden min-[1520px]:inline text-[11px] font-mono text-[#5B6774] dark:text-zinc-400">Ctrl+Z</span>
                   <span className="sr-only">Desfazer</span>
                 </button>
-                <div className="w-[1px] h-4 bg-zinc-200 dark:border-zinc-800 mx-0.5" />
+                <div className="w-[1px] h-4 bg-[#E2E6EC] dark:bg-zinc-800 mx-0.5" />
                 <button
                   type="button"
                   onClick={onRedo}
                   disabled={!canRedo}
                   aria-label={canRedo ? `Refazer: ${lastRedoDescription || 'alteração'} (Ctrl+Y)` : 'Nada para refazer (Ctrl+Y)'}
                   title={canRedo ? `Refazer: ${lastRedoDescription || 'alteração'} (Atalho: Ctrl+Y)` : 'Nada para refazer (Atalho: Ctrl+Y)'}
-                  className={`flex items-center gap-1 px-2 min-h-[30px] rounded-md text-xs font-bold transition-all ${
+                  className={`flex items-center gap-1 px-2 min-h-[32px] rounded-md text-xs font-medium transition-colors ${
                     canRedo 
-                      ? 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95' 
+                      ? 'text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800' 
                       : 'text-zinc-300 dark:text-zinc-700 cursor-not-allowed opacity-50'
                   }`}
                 >
@@ -976,7 +1015,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* 4. PREPARAR ESCALA (PLANEJAMENTO & MONTAGEM DA NOVA ESCALA) */}
+            {/* 4. PREPARAR ESCALA (Apenas ações reversíveis de planejamento — P4: separado de Oficializar) */}
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -986,60 +1025,48 @@ export const Header: React.FC<HeaderProps> = ({
                   setShowPrepareMenu(next);
                 }}
                 aria-label="Menu Preparar Escala"
-                className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-bold uppercase tracking-wider transition-all shadow-xs ${
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-[13px] font-semibold transition-colors ${
                   !isValidated
-                    ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-500/20'
+                    ? 'bg-orange-500 hover:bg-orange-600 text-white'
                     : showPrepareMenu
                     ? 'bg-zinc-800 text-white'
-                    : 'bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 border border-zinc-200/80 dark:border-zinc-700/80'
+                    : 'bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 border border-[#E2E6EC] dark:border-zinc-700'
                 }`}
-                title="Preparar Escala: Gerar Mês, Sortear Domingos, Folgas 5x2, Presets e Oficializar"
+                title="Preparar Escala: ferramentas reversíveis de geração, sorteio de domingos, folgas 5x2 e pré-definições"
               >
                 <Icon name="auto_fix_high" className="text-sm shrink-0" />
-                <span className="hidden 2xl:inline">Preparar Escala</span>
-                <span className="hidden xl:inline 2xl:hidden">Preparar</span>
-                {!isValidated && (
-                  <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" title="Escala em preparação" />
-                )}
-                <Icon name={showPrepareMenu ? 'expand_less' : 'expand_more'} className="text-xs opacity-70 shrink-0" />
+                <span className="hidden xl:inline">Preparar</span>
+                <Icon name={showPrepareMenu ? 'expand_less' : 'expand_more'} className="text-xs opacity-75 shrink-0" />
               </button>
 
               {showPrepareMenu && (
                 <div 
                   onClick={(e) => e.stopPropagation()}
                   style={{ '--popover-origin': 'top right' } as React.CSSProperties}
-                  className="animate-popover-origin absolute top-full right-0 mt-2 w-80 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-2.5 flex flex-col gap-2 text-zinc-800 dark:text-zinc-100"
+                  className="animate-popover-origin absolute top-full right-0 mt-2 w-[min(320px,calc(100vw-24px))] bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-2.5 flex flex-col gap-1.5 text-[#17202A] dark:text-zinc-100"
                 >
-                  {/* Header */}
-                  <div className="px-2 py-1.5 border-b border-zinc-100 dark:border-zinc-800">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400 block">
-                      Preparar Escala (Planejamento)
+                  <div className="px-2.5 py-1.5 border-b border-[#E2E6EC] dark:border-zinc-800">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6774] dark:text-zinc-400 block">
+                      Planejamento reversível
                     </span>
-                    <span className="text-[10px] font-medium text-zinc-400">
-                      Criação, regras trabalhistas e algoritmos da nova escala
+                    <span className="text-xs text-[#5B6774] dark:text-zinc-400">
+                      Todas as ações abaixo podem ser desfeitas com Ctrl+Z
                     </span>
                   </div>
 
-                  {/* Seção: Montagem & Automação da Escala */}
                   <div className="space-y-1">
-                    <div className="px-2 text-[10px] font-black uppercase text-zinc-400 tracking-wider">
-                      Montagem & Automação
-                    </div>
-
                     <button
                       type="button"
                       onClick={() => {
                         onCreateMonth();
                         closeAllMenus();
                       }}
-                      className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-orange-50 dark:hover:bg-orange-950/40 transition-all text-left"
+                      className="w-full min-h-[40px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors text-left"
                     >
-                      <div className="p-1.5 rounded-lg bg-orange-100 dark:bg-orange-900/50 text-orange-600 shrink-0">
-                        <Icon name="add_circle" className="text-sm" />
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="font-black uppercase text-[11px]">Gerar Nova Escala</span>
-                        <span className="text-[10px] text-zinc-400">Sugestão inteligente CLT ou base trabalhada</span>
+                      <Icon name="add_circle" className="text-base text-orange-500 shrink-0" />
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-semibold text-[13px]">Gerar nova escala</span>
+                        <span className="text-xs text-[#5B6774] dark:text-zinc-400">Sugestão inteligente 5x2 ou base limpa</span>
                       </div>
                     </button>
 
@@ -1049,14 +1076,12 @@ export const Header: React.FC<HeaderProps> = ({
                         onSortearDomingo();
                         closeAllMenus();
                       }}
-                      className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                      className="w-full min-h-[40px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors text-left"
                     >
-                      <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-600 shrink-0">
-                        <Icon name="casino" className="text-sm" />
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="font-black uppercase text-[11px]">Sortear Domingos</span>
-                        <span className="text-[10px] text-zinc-400">Revezamento 1x1 de domingos</span>
+                      <Icon name="casino" className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-semibold text-[13px]">Sortear domingos</span>
+                        <span className="text-xs text-[#5B6774] dark:text-zinc-400">Revezamento 1x1 com piso de equipe</span>
                       </div>
                     </button>
 
@@ -1066,14 +1091,12 @@ export const Header: React.FC<HeaderProps> = ({
                         onApplyFolgas();
                         closeAllMenus();
                       }}
-                      className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                      className="w-full min-h-[40px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors text-left"
                     >
-                      <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 shrink-0">
-                        <Icon name="event_available" className="text-sm" />
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="font-black uppercase text-[11px]">Aplicar Folgas 5x2</span>
-                        <span className="text-[10px] text-zinc-400">Distribuição com preferências de equipe</span>
+                      <Icon name="event_available" className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-semibold text-[13px]">Redistribuir folgas 5x2</span>
+                        <span className="text-xs text-[#5B6774] dark:text-zinc-400">Respeita opções prioritárias da equipe</span>
                       </div>
                     </button>
 
@@ -1084,14 +1107,12 @@ export const Header: React.FC<HeaderProps> = ({
                           onOpenProtectedDaysModal();
                           closeAllMenus();
                         }}
-                        className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                        className="w-full min-h-[40px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors text-left"
                       >
-                        <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-600 shrink-0">
-                          <Icon name="shield" className="text-sm" />
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="font-black uppercase text-[11px]">Dias Protegidos</span>
-                          <span className="text-[10px] text-zinc-400">Bloquear folgas em picos sazonais</span>
+                        <Icon name="shield" className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-semibold text-[13px]">Dias protegidos e picos</span>
+                          <span className="text-xs text-[#5B6774] dark:text-zinc-400">Limitar folgas em datas de alta demanda</span>
                         </div>
                       </button>
                     )}
@@ -1104,48 +1125,16 @@ export const Header: React.FC<HeaderProps> = ({
                           else setShowActionsModal(true);
                           closeAllMenus();
                         }}
-                        className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                        className="w-full min-h-[40px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors text-left"
                       >
-                        <div className="p-1.5 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-600 shrink-0">
-                          <Icon name="tune" className="text-sm" />
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="font-black uppercase text-[11px]">Aplicar Presets</span>
-                          <span className="text-[10px] text-zinc-400">Redefinir horários, folgas ou escala completa</span>
+                        <Icon name="tune" className="text-base text-[#5B6774] dark:text-zinc-400 shrink-0" />
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-semibold text-[13px]">Aplicar pré-definições</span>
+                          <span className="text-xs text-[#5B6774] dark:text-zinc-400">Atualizar horários ou folgas por pessoa</span>
                         </div>
                       </button>
                     )}
                   </div>
-
-                  <div className="h-px bg-zinc-100 dark:bg-zinc-800" />
-
-                  {/* Seção: Conclusão / Oficialização */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleValidation();
-                      closeAllMenus();
-                    }}
-                    className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl text-xs font-bold text-left transition-all ${
-                      isValidated
-                        ? 'bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-300'
-                        : 'bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300'
-                    }`}
-                  >
-                    <div className={`p-1.5 rounded-lg shrink-0 ${
-                      isValidated ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-600' : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600'
-                    }`}>
-                      <Icon name={isValidated ? 'lock_reset' : 'verified'} className="text-sm" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="font-black uppercase text-[11px]">
-                        {isValidated ? 'Voltar para Rascunho' : 'Oficializar Escala'}
-                      </span>
-                      <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                        {isValidated ? 'Destrava edição para ajustes' : 'Congela a versão oficial para a loja'}
-                      </span>
-                    </div>
-                  </button>
                 </div>
               )}
             </div>

@@ -613,8 +613,8 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
 
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
-                  Calendário Semanal (Seg–Dom)
+                <h2 className="text-lg font-bold tracking-tight text-[#17202A] dark:text-zinc-100">
+                  Escala Semanal e Individual (Seg–Dom)
                 </h2>
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
                   {MONTH_NAMES[currentMY.month]} {currentMY.year}
@@ -1009,7 +1009,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-lg sm:text-xl font-black text-zinc-900 dark:text-zinc-100 tracking-tight uppercase truncate">
+                            <h3 className="text-lg sm:text-xl font-bold text-[#17202A] dark:text-zinc-100 tracking-tight uppercase break-words">
                               {selectedSummary.emp.name}
                             </h3>
                             {(() => {
@@ -1054,38 +1054,7 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                         </div>
                       </div>
 
-                      {/* Inline Mode Selector Banner (Hidden on PNG Download & Print) */}
-                      {onUpdateShift && (
-                        <div
-                          data-export-hide="true"
-                          className="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-800/80 p-1 rounded-xl border border-zinc-200 dark:border-zinc-700 self-start sm:self-center shrink-0 no-print print:hidden"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setCalendarMode('edit')}
-                            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
-                              calendarMode === 'edit'
-                                ? 'bg-orange-500 text-white shadow-xs'
-                                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                            }`}
-                          >
-                            <Icon name="edit_calendar" className="text-xs" />
-                            <span>Modo Edição</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCalendarMode('preview')}
-                            className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
-                              calendarMode === 'preview'
-                                ? 'bg-emerald-600 text-white shadow-xs'
-                                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                            }`}
-                          >
-                            <Icon name="visibility" className="text-xs" />
-                            <span>Visualizar (Colaborador)</span>
-                          </button>
-                        </div>
-                      )}
+                      {/* P4: Controle duplicado de Modo Edição removido daqui (permanece apenas na barra superior da tela) */}
                     </div>
 
                     {/* Pending Holiday Credits Connection Bar */}

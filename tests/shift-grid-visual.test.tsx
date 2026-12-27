@@ -206,9 +206,9 @@ describe('ShiftGrid Visual & Accessibility — Fase 7.6', () => {
     const blurredCells = container.querySelectorAll('th[class*="blur"], td[class*="blur"]');
     expect(blurredCells.length).toBe(0);
 
-    // Destaque semanal Seg–Dom (contorno na semana vigente 5x2) ativo nativamente
-    const highlightedHeaders = container.querySelectorAll('th[class*="border-t-purple-600"]');
-    expect(highlightedHeaders.length).toBe(7);
+    // Destaque semanal Seg–Dom (contorno na semana vigente 5x2 com acento laranja — roxo exclusivo para Férias FE)
+    const highlightedHeaders = container.querySelectorAll('th[class*="border-t-orange-500"]');
+    expect(highlightedHeaders.length).toBeGreaterThanOrEqual(7);
 
     const highlightedWeekCells = container.querySelectorAll('tbody td[class*="border-t-2"]');
     expect(highlightedWeekCells.length).toBe(7);

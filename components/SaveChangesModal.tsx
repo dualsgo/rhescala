@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Badge, Button, Dialog, DialogHeader } from '@astryxdesign/core';
 import { Icon } from './Icon';
 import {
@@ -71,6 +71,10 @@ export const SaveChangesModal: React.FC<SaveChangesModalProps> = ({
   onOverwriteCloudWithLocal,
   onMergeConflict,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState<SaveChangeKind | 'all'>('all');
+  const [collapsedEmpIds, setCollapsedEmpIds] = useState<Record<string, boolean>>({});
+
   if (!isOpen) return null;
 
   const isBlockingConflict = mode === 'cloud_guard' || mode === 'sync_conflict';
@@ -82,54 +86,197 @@ export const SaveChangesModal: React.FC<SaveChangesModalProps> = ({
 
   const title =
     mode === 'confirm_save'
-      ? 'Revisar Mudanças Antes de Salvar'
+      ? 'Revisar alterações antes de salvar'
       : mode === 'sync_conflict'
-      ? `Conflito Detectado: ${conflictContext?.keyLabel || 'Planilha Alterada'}`
+      ? `Conflito detectado: ${conflictContext?.keyLabel || 'Planilha alterada'}`
       : mode === 'cloud_guard'
-      ? 'Proteção de Escala: Diferença Detectada na Planilha'
-      : 'Histórico de Mudanças Recentes';
+      ? 'Proteção de escala: diferença na planilha'
+      : 'Histórico de salvamentos';
 
   const subtitle =
     mode === 'confirm_save'
-      ? `${changes.length} alteração(ões) detectada(s) desde o último salvamento`
+      ? `${changes.length} alteração(ões) pendente(s) desde o último salvamento`
       : mode === 'sync_conflict'
       ? conflictContext?.source === 'pre_save'
-        ? 'A planilha foi alterada após você abrir a tela — sobrescrita pausada para sua revisão'
-        : 'Outra aba ou aparelho salvou na planilha enquanto você editava localmente'
+        ? 'A planilha mudou após você abrir a tela — revise antes de gravar'
+        : 'Outra aba ou aparelho salvou na planilha enquanto você editava'
       : mode === 'cloud_guard'
-      ? `${changes.length} diferença(s) entre a planilha remota e a escala aberta`
+      ? `${changes.length} diferença(s) entre a planilha e a escala aberta`
       : lastSync
-      ? `Última atualização registrada: ${lastSync}`
-      : 'Acompanhamento de alterações entre salvamentos';
+      ? `Último salvamento concluído em ${lastSync}`
+      : 'Registro de alterações entre salvamentos';
 
-  const renderDiffList = (items: SaveChangeItem[], emptyLabel: string) => {
+  const toggleGroupCollapse = (groupKey: string) => {
+    setCollapsedEmpIds((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
+  };
+
+  const renderDiffList = (items: SaveChangeItem[], emptyLabel: string, listNamespace = 'main') => {
     if (items.length === 0) {
       return (
-        <div className="px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200/70 dark:border-zinc-700/50 text-xs text-zinc-500">
+        <div className="px-3 py-2.5 rounded-xl bg-[#F7F8FA] dark:bg-zinc-800/40 border border-[#E2E6EC] dark:border-zinc-700/50 text-xs text-[#5B6774]">
           {emptyLabel}
         </div>
       );
     }
+
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = items.filter((ch) => {
+      if (kindFilter !== 'all' && ch.kind !== kindFilter) return false;
+      if (!q) return true;
+      const kindLabel = (KIND_BADGE[ch.kind]?.label || '').toLowerCase();
+      return (
+        (ch.empName || '').toLowerCase().includes(q) ||
+        (ch.summary || '').toLowerCase().includes(q) ||
+        kindLabel.includes(q) ||
+        (ch.dateLabel || '').toLowerCase().includes(q)
+      );
+    });
+
+    const availableKinds = Array.from(new Set(items.map((i) => i.kind)));
+
+    // Agrupamento por colaborador (P0.4: leitura rápida sem centenas de linhas soltas)
+    const groupsMap = new Map<string, { empId: string; empName: string; items: SaveChangeItem[] }>();
+    for (const ch of filtered) {
+      const key = ch.empId || ch.empName || 'geral';
+      const existing = groupsMap.get(key);
+      if (existing) {
+        existing.items.push(ch);
+      } else {
+        groupsMap.set(key, {
+          empId: key,
+          empName: ch.empName || 'Configuração geral',
+          items: [ch],
+        });
+      }
+    }
+    const groups = Array.from(groupsMap.values());
+
     return (
-      <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-        {items.slice(0, 80).map((ch) => {
-          const badge = KIND_BADGE[ch.kind] || KIND_BADGE.profile;
-          return (
-            <div
-              key={ch.id}
-              className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-700/60 text-xs"
-            >
-              <span className="font-medium text-zinc-800 dark:text-zinc-100 break-words">
-                {ch.summary}
-              </span>
-              <Badge variant={badge.variant} label={badge.label} />
+      <div className="space-y-2.5">
+        {items.length > 3 && (
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Icon name="search" className="text-sm text-[#5B6774] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar colaborador, data ou tipo de alteração..."
+                aria-label="Buscar nas alterações pendentes"
+                className="w-full min-h-[34px] pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-[#17202A] dark:text-zinc-100"
+              />
             </div>
-          );
-        })}
-        {items.length > 80 && (
-          <p className="text-[11px] text-zinc-400 text-center py-1">
-            + {items.length - 80} alteração(ões) adicional(is)...
-          </p>
+            {availableKinds.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setKindFilter('all')}
+                  className={`px-2.5 min-h-[32px] rounded-lg text-xs font-semibold border transition-colors ${
+                    kindFilter === 'all'
+                      ? 'bg-orange-500 border-orange-600 text-white'
+                      : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300'
+                  }`}
+                >
+                  Todos ({items.length})
+                </button>
+                {availableKinds.map((k) => {
+                  const count = items.filter((i) => i.kind === k).length;
+                  const meta = KIND_BADGE[k] || KIND_BADGE.profile;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setKindFilter(k)}
+                      className={`px-2.5 min-h-[32px] rounded-lg text-xs font-semibold border transition-colors ${
+                        kindFilter === k
+                          ? 'bg-orange-500 border-orange-600 text-white'
+                          : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300'
+                      }`}
+                    >
+                      {meta.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {groups.length === 0 ? (
+          <div className="px-3 py-4 rounded-xl bg-[#F7F8FA] dark:bg-zinc-800/40 border border-[#E2E6EC] dark:border-zinc-700/50 text-xs text-[#5B6774] text-center">
+            Nenhuma alteração encontrada para o filtro "{searchQuery}".
+          </div>
+        ) : (
+          <div className="max-h-72 overflow-y-auto space-y-2 pr-1" data-testid="grouped-save-changes">
+            {groups.map((group) => {
+              const groupKey = `${listNamespace}_${group.empId}`;
+              const isCollapsed = Boolean(collapsedEmpIds[groupKey]);
+              const kindSummary = Array.from(
+                group.items.reduce((acc, it) => {
+                  const label = (KIND_BADGE[it.kind] || KIND_BADGE.profile).label.toLowerCase();
+                  acc.set(label, (acc.get(label) || 0) + 1);
+                  return acc;
+                }, new Map<string, number>())
+              )
+                .map(([lbl, n]) => `${n} ${lbl}`)
+                .join(', ');
+
+              return (
+                <div
+                  key={groupKey}
+                  data-collaborator-group={group.empName}
+                  className="rounded-xl border border-[#E2E6EC] dark:border-zinc-700/70 bg-white dark:bg-zinc-900/70 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapse(groupKey)}
+                    aria-expanded={!isCollapsed}
+                    className="w-full min-h-[36px] px-3 py-2 bg-[#F7F8FA] dark:bg-zinc-800/70 flex items-center justify-between gap-2 text-left hover:bg-[#EFF3F8] dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Icon
+                        name={isCollapsed ? 'chevron_right' : 'expand_more'}
+                        className="text-sm text-[#5B6774] shrink-0"
+                      />
+                      <span className="text-[13px] font-semibold text-[#17202A] dark:text-zinc-100 truncate">
+                        {group.empName}
+                      </span>
+                      <span className="text-xs text-[#5B6774] dark:text-zinc-400 truncate">
+                        ({kindSummary})
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-700 text-[11px] font-bold tabular-nums text-[#17202A] dark:text-zinc-200 shrink-0">
+                      {group.items.length}
+                    </span>
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="divide-y divide-[#E2E6EC]/70 dark:divide-zinc-800">
+                      {group.items.slice(0, 25).map((ch) => {
+                        const badge = KIND_BADGE[ch.kind] || KIND_BADGE.profile;
+                        return (
+                          <div
+                            key={ch.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                          >
+                            <span className="font-medium text-[#17202A] dark:text-zinc-100 break-words">
+                              {ch.summary}
+                            </span>
+                            <Badge variant={badge.variant} label={badge.label} />
+                          </div>
+                        );
+                      })}
+                      {group.items.length > 25 && (
+                        <p className="text-xs text-[#5B6774] px-3 py-1.5">
+                          + {group.items.length - 25} alteração(ões) deste colaborador...
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     );
@@ -230,7 +377,8 @@ export const SaveChangesModal: React.FC<SaveChangesModalProps> = ({
                   </div>
                   {renderDiffList(
                     conflictContext.cloudChanges,
-                    'Sem itens detalhados adicionais na versão da planilha.'
+                    'Sem itens detalhados adicionais na versão da planilha.',
+                    'cloud'
                   )}
                 </div>
 
@@ -241,7 +389,8 @@ export const SaveChangesModal: React.FC<SaveChangesModalProps> = ({
                     </div>
                     {renderDiffList(
                       conflictContext.localChanges,
-                      'Nenhuma alteração local listada.'
+                      'Nenhuma alteração local listada.',
+                      'local'
                     )}
                   </div>
                 )}

@@ -7,25 +7,39 @@
     <title>Gestão de Escala - Ri Happy</title>
     
     
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <style>
         :root {
-            /* Cores semânticas (60/30/10 — Zinc + Orange Ri Happy) */
+            /* Tokens Semânticos — Sistema Visual Funcional & Previsível (P1) */
             --color-primary: #f97316;
             --color-primary-hover: #ea580c;
-            --color-secondary: #64748b;
+            --color-secondary: #5B6774;
             --color-success: #16a34a;
             --color-error: #dc2626;
             --color-warning: #d97706;
-            --color-background: #fafafa;
-            --color-surface: #ffffff;
-            --color-surface-subtle: #f4f4f5;
-            --color-text: #18181b;
-            --color-muted: #71717a;
-            --color-border: #e4e4e7;
+            --color-background: #F7F8FA;
+            --color-surface: #FFFFFF;
+            --color-surface-subtle: #F1F4F8;
+            --color-text: #17202A;
+            --color-muted: #5B6774;
+            --color-border: #E2E6EC;
 
-            /* Escala de espaçamento (múltiplos de 4px / 8px) */
+            /* Folga neutra (descanso, nunca perigo) */
+            --color-rest-bg: #EFF3F8;
+            --color-rest-bg-hover: #E4EBF3;
+            --color-rest-border: #CBD5E1;
+            --color-rest-text: #243242;
+
+            /* Escala tipográfica fixa (nada < 11px; 11px restrito a badge) */
+            --font-badge: 11px;
+            --font-meta: 12px;
+            --font-body: 13px;
+            --font-name: 15px;
+            --font-title: 18px;
+            --font-hero: 24px;
+
+            /* Escala de espaçamento em grade de 4px (4/8/12/16/24/32) */
             --space-1: 4px;
             --space-2: 8px;
             --space-3: 12px;
@@ -34,43 +48,55 @@
             --space-8: 32px;
             --space-12: 48px;
 
-            /* Bordas e elevação */
-            --radius-sm: 6px;
-            --radius-md: 10px;
+            /* Raios em 3 níveis: 8px controles/células · 12px cards · 16px modais */
+            --radius-sm: 8px;
+            --radius-md: 12px;
             --radius-lg: 16px;
-            --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06);
+            --shadow-elevated: 0 8px 24px -4px rgba(23, 32, 42, 0.12), 0 2px 6px -1px rgba(23, 32, 42, 0.06);
 
-            /* Microinterações e curvas de movimento (150–250ms) */
-            --dur-instant: 75ms;
-            --dur-fast: 150ms;
-            --dur-ui: 210ms;
-            --dur-enter: 250ms;
+            /* Transições curtas e funcionais (120–180ms) */
+            --dur-instant: 80ms;
+            --dur-fast: 130ms;
+            --dur-ui: 160ms;
+            --dur-enter: 180ms;
             --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
             --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
-            --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+            --ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
         }
         .dark {
-            --color-background: #09090b;
-            --color-surface: #18181b;
-            --color-surface-subtle: #27272a;
-            --color-text: #fafafa;
-            --color-muted: #a1a1aa;
-            --color-border: #27272a;
-            --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
+            --color-background: #0B0E14;
+            --color-surface: #141922;
+            --color-surface-subtle: #1D2430;
+            --color-text: #F1F5F9;
+            --color-muted: #94A3B8;
+            --color-border: #263040;
+            --color-rest-bg: #1E293B;
+            --color-rest-bg-hover: #273549;
+            --color-rest-border: #334155;
+            --color-rest-text: #E2E8F0;
+            --shadow-elevated: 0 10px 28px -4px rgba(0, 0, 0, 0.5);
         }
         body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             background-color: var(--color-background);
             color: var(--color-text);
-            transition: background-color 0.25s ease, color 0.25s ease;
+            font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+            transition: background-color 150ms ease, color 150ms ease;
+        }
+        table, td, th, time, .tabular-nums {
+            font-variant-numeric: tabular-nums;
         }
         .dark body {
             background-color: var(--color-background);
             color: var(--color-text);
         }
         :focus-visible {
-            outline: 2px solid #f97316;
+            outline: 2px solid var(--color-primary);
             outline-offset: 2px;
+        }
+        button:active:not(:disabled),
+        [role="button"]:active:not([aria-disabled="true"]) {
+            filter: brightness(0.96);
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -176,14 +202,13 @@
             animation: shakeDeny 220ms var(--ease-out-quint) both;
         }
         .tactile-press {
-            transition: transform var(--dur-instant) var(--ease-out-quint),
-                        background-color 120ms ease,
-                        border-color 120ms ease,
-                        box-shadow 120ms ease,
-                        opacity 120ms ease;
+            transition: background-color 140ms ease,
+                        border-color 140ms ease,
+                        color 140ms ease,
+                        opacity 140ms ease;
         }
         .tactile-press:active:not(:disabled) {
-            transform: scale3d(1.025, 0.96, 1);
+            filter: brightness(0.95);
         }
         .sliding-pill {
             transition: transform var(--dur-ui) var(--ease-spring),
@@ -231,18 +256,15 @@
             animation: spinSlow 4s linear infinite;
         }
         .glass-overlay {
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
+            background-color: rgba(23, 32, 42, 0.45);
         }
         .glass-card {
-            background: rgba(255, 255, 255, 0.88);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            border: 1px solid rgba(255, 255, 255, 0.4);
+            background: var(--color-surface);
+            border: 1px solid var(--color-border);
         }
         .dark .glass-card {
-            background: rgba(15, 23, 42, 0.88);
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            background: var(--color-surface);
+            border: 1px solid var(--color-border);
         }
         @keyframes fadeIn {
             from { opacity: 0; transform: translate3d(0, 4px, 0); }
@@ -357,7 +379,7 @@ tailwind.config = {
             theme: {
                 extend: {
                     fontFamily: {
-                        sans: ['Plus Jakarta Sans', 'sans-serif'],
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
                     }
     </script>
 </head>

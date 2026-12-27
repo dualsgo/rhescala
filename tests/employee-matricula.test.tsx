@@ -67,7 +67,7 @@ describe('Matrícula no cadastro de colaboradores', () => {
 
     const diffs = computeEmployeeSaveDiffs(prev, curr);
     expect(diffs).toHaveLength(1);
-    expect(diffs[0].kind).toBe('employee');
+    expect(diffs[0].kind).toBe('profile');
     expect(diffs[0].before).toBe('(sem matrícula)');
     expect(diffs[0].after).toBe('110883');
   });

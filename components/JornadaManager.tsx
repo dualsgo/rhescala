@@ -1,8 +1,9 @@
 
 import React, { useState } from 'react';
 import { JornadaSettings, ScheduleRulesConfig, SeasonalShiftPeriod } from '../types';
-import { DEFAULT_SCHEDULE_RULES } from '../src/engine/config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES } from '../src/engine/config/schedule-constants';
 import { resolveRulesConfig } from '../src/engine/config/guidelines';
+import { useDialog } from '../contexts/DialogContext';
 import { Icon } from './Icon';
 
 interface JornadaManagerProps {
@@ -18,10 +19,28 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
   onClose,
   isReadOnly = false 
 }) => {
+  const { showDialog } = useDialog();
   const [localSettings, setLocalSettings] = useState<JornadaSettings>(() => ({
     ...settings,
     rulesConfig: resolveRulesConfig(settings),
   }));
+
+  const handleRestoreDefaults = async () => {
+    const confirmed = await showDialog({
+      type: 'confirm',
+      title: 'Restaurar parâmetros padrão',
+      message:
+        'Isto restaurará os horários oficiais 5x2 (10h às 19h24 / 12h36 às 22h, domingo 11h50 às 21h14), janelas de almoço e regras de cobertura para o padrão de fábrica. Você ainda poderá revisar antes de clicar em Salvar. Continuar?',
+      confirmText: 'Restaurar padrão',
+      cancelText: 'Cancelar',
+    });
+    if (confirmed) {
+      setLocalSettings({
+        ...DEFAULT_JORNADA_SETTINGS,
+        rulesConfig: { ...DEFAULT_SCHEDULE_RULES },
+      });
+    }
+  };
 
   const rules = localSettings.rulesConfig || DEFAULT_SCHEDULE_RULES;
   const updateRules = (patch: Partial<ScheduleRulesConfig>) => {
@@ -165,22 +184,39 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
   return (
     <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90vh] overflow-hidden animate-fade-in">
       {/* Header */}
-      <div className="px-8 py-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 rounded-2xl flex items-center justify-center">
+      <div className="px-6 sm:px-8 py-5 border-b border-[#E2E6EC] dark:border-slate-800 flex items-center justify-between gap-4 sticky top-0 bg-white dark:bg-slate-900 z-10 shrink-0">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 bg-[#F1F4F8] dark:bg-slate-800 text-[#17202A] dark:text-slate-200 rounded-xl flex items-center justify-center border border-[#E2E6EC] dark:border-slate-700">
             <Icon name="schedule" className="text-2xl" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">Configurações de Jornada</h2>
-            <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">Defina horários padrão e regras de escala</p>
+            <h2 className="text-lg font-bold text-[#17202A] dark:text-slate-100">Parâmetros de Jornada e Operação</h2>
+            <p className="text-xs text-[#5B6774] dark:text-slate-400">
+              Impacto declarado: afeta cálculos de geração 5x2, auditoria de domingos 1x1, horários diários e intervalos de almoço.
+            </p>
           </div>
         </div>
-        <button 
-          onClick={onClose}
-          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors text-slate-400"
-        >
-          <Icon name="close" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={handleRestoreDefaults}
+              className="px-3 min-h-[36px] rounded-lg border border-[#E2E6EC] dark:border-slate-700 bg-[#F7F8FA] hover:bg-[#EFF3F8] dark:bg-slate-800 text-xs font-semibold text-[#17202A] dark:text-slate-200 transition-colors flex items-center gap-1.5"
+              title="Restaurar horários, almoços e regras para o padrão oficial 5x2"
+            >
+              <Icon name="restart_alt" className="text-sm" />
+              <span>Restaurar padrão</span>
+            </button>
+          )}
+          <button 
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar configurações de jornada"
+            className="w-9 h-9 flex items-center justify-center hover:bg-[#F7F8FA] dark:hover:bg-slate-800 rounded-lg transition-colors text-[#5B6774]"
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
@@ -188,11 +224,16 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
           
           {/* Sunday Rules */}
           <section>
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-8 h-8 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 rounded-lg flex items-center justify-center">
-                <Icon name="calendar_today" className="text-lg" />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-[#F1F4F8] dark:bg-slate-800 text-[#17202A] dark:text-slate-200 rounded-lg flex items-center justify-center border border-[#E2E6EC] dark:border-slate-700">
+                  <Icon name="calendar_today" className="text-base" />
+                </div>
+                <h3 className="text-[15px] font-bold text-[#17202A] dark:text-slate-200">Regras de domingo</h3>
               </div>
-              <h3 className="text-sm font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">Regras de Domingo</h3>
+              <span className="text-xs text-[#5B6774] dark:text-slate-400">
+                Afeta cálculos de sorteio de domingos 1x1 e alertas de piso mínimo
+              </span>
             </div>
             
             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-6 border border-slate-100 dark:border-slate-800">
@@ -667,15 +708,32 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
         </div>
       </div>
 
-      {/* Footer */}
+      {/* Footer fixo com Restaurar padrão à esquerda e Salvar primário à direita (P3/P4) */}
       {!isReadOnly && (
-        <div className="px-8 py-6 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 sticky bottom-0">
-          <button 
-            onClick={handleSave}
-            className="w-full bg-slate-950 dark:bg-white dark:text-slate-950 text-white font-black py-4 rounded-2xl shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all uppercase tracking-widest text-xs"
+        <div className="px-6 sm:px-8 py-4 border-t border-[#E2E6EC] dark:border-slate-800 bg-white dark:bg-slate-900 sticky bottom-0 flex items-center justify-between gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={handleRestoreDefaults}
+            className="px-4 min-h-[40px] rounded-lg border border-[#E2E6EC] dark:border-slate-700 text-[13px] font-semibold text-[#5B6774] dark:text-slate-300 hover:bg-[#F7F8FA] dark:hover:bg-slate-800 transition-colors"
           >
-            Salvar Alterações
+            Restaurar padrão
           </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 min-h-[40px] rounded-lg border border-[#E2E6EC] dark:border-slate-700 text-[13px] font-semibold text-[#5B6774] dark:text-slate-300 hover:bg-[#F7F8FA] dark:hover:bg-slate-800 transition-colors"
+            >
+              Cancelar
+            </button>
+            <button 
+              type="button"
+              onClick={handleSave}
+              className="px-6 min-h-[40px] bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-lg transition-colors text-[13px]"
+            >
+              Salvar alterações
+            </button>
+          </div>
         </div>
       )}
     </div>

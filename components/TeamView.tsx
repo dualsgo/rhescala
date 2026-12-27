@@ -199,7 +199,16 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
   const [newWorkPeriod, setNewWorkPeriod] = useState('10h às 19h24');
   const [newPreferredDayOff, setNewPreferredDayOff] = useState('Segunda-feira');
   const [newPreferredDayOff2, setNewPreferredDayOff2] = useState('Quinta-feira');
+  const [nameTouched, setNameTouched] = useState(false);
   const { showDialog } = useDialog();
+
+  const nameError = nameTouched && newName.trim().length < 2
+    ? 'Informe o nome completo do colaborador (mínimo de 2 caracteres).'
+    : '';
+  const contractDateError =
+    newHiredAt && newFiredAt && newFiredAt < newHiredAt
+      ? 'A data de término não pode ser anterior à data de admissão.'
+      : '';
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -211,6 +220,10 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setNameTouched(true);
+    if (newName.trim().length < 2 || contractDateError) {
+      return;
+    }
     if (newName.trim()) {
       const confirmed = await showDialog({
         type: 'confirm',
@@ -239,51 +252,63 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-zinc-950/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 rounded-2xl max-w-lg w-full shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Modal Header */}
-        <div className="p-5 sm:p-6 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-          <h4 className="text-lg sm:text-xl font-black text-zinc-900 dark:text-zinc-100 flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-orange-100 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-zinc-950/55 animate-fade-in">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl max-w-lg w-full shadow-2xl border border-[#E2E6EC] dark:border-zinc-800 overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Modal Header fixo (P3) */}
+        <div className="px-5 py-4 border-b border-[#E2E6EC] dark:border-zinc-800 flex items-center justify-between shrink-0 bg-white dark:bg-zinc-900">
+          <h4 className="text-lg font-bold text-[#17202A] dark:text-zinc-100 flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 flex items-center justify-center border border-orange-200 dark:border-orange-900">
               <Icon name="person_add" className="text-xl" />
             </div>
-            Cadastrar Colaborador
+            Cadastrar colaborador
           </h4>
           <button 
             type="button" 
             onClick={onClose}
             aria-label="Fechar modal de cadastro"
             title="Fechar (Esc)"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:outline-none"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#5B6774] hover:text-[#17202A] dark:hover:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors"
           >
             <Icon name="close" className="text-lg" />
           </button>
         </div>
 
-        {/* Modal Form Body */}
-        <form onSubmit={handleAddSubmit} className="overflow-y-auto custom-scrollbar p-5 sm:p-6 space-y-4 flex-1">
+        {/* Modal Form com corpo rolável e rodapé fixo */}
+        <form onSubmit={handleAddSubmit} noValidate className="flex flex-col flex-1 min-h-0">
+          <div className="overflow-y-auto custom-scrollbar p-5 sm:p-6 space-y-4 flex-1">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo *</label>
+              <label className="text-[13px] font-medium text-[#17202A] dark:text-zinc-200 block mb-1">Nome completo *</label>
               <input 
                 autoFocus 
                 required
                 type="text" 
                 value={newName} 
+                onBlur={() => setNameTouched(true)}
                 onChange={(e) => setNewName(e.target.value)} 
-                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-3 font-bold text-sm text-slate-800 dark:text-zinc-100 focus:ring-2 focus:ring-orange-500 outline-none uppercase" 
+                aria-invalid={Boolean(nameError)}
+                className={`w-full bg-[#F7F8FA] dark:bg-zinc-800 border rounded-lg px-3 py-2.5 font-semibold text-sm text-[#17202A] dark:text-zinc-100 outline-none uppercase ${
+                  nameError
+                    ? 'border-red-500 ring-1 ring-red-500/30'
+                    : 'border-[#E2E6EC] dark:border-zinc-700 focus:border-orange-500'
+                }`}
                 placeholder="Ex: João da Silva" 
               />
+              {nameError && (
+                <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">
+                  {nameError}
+                </p>
+              )}
             </div>
             <div>
-              <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Matrícula (Ponto)</label>
+              <label className="text-[13px] font-medium text-[#17202A] dark:text-zinc-200 block mb-1">Matrícula (ponto)</label>
               <input 
                 type="text" 
                 inputMode="numeric"
                 aria-label="Matrícula do colaborador"
                 value={newMatricula} 
                 onChange={(e) => setNewMatricula(e.target.value)} 
-                className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl p-3 font-bold text-sm text-slate-800 dark:text-zinc-100 focus:ring-2 focus:ring-orange-500 outline-none tabular-nums" 
+                className="w-full bg-[#F7F8FA] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 rounded-lg px-3 py-2.5 font-semibold text-sm text-[#17202A] dark:text-zinc-100 outline-none tabular-nums" 
                 placeholder="Ex: 110883" 
               />
             </div>
@@ -515,20 +540,27 @@ const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onAddEmplo
             </div>
           )}
 
-          {/* Modal Actions */}
-          <div className="flex gap-3 pt-4 border-t border-zinc-200 dark:border-zinc-800">
+          {contractDateError && (
+            <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+              {contractDateError}
+            </p>
+          )}
+          </div>
+
+          {/* Rodapé fixo do modal (ação primária à direita) */}
+          <div className="flex items-center justify-end gap-2.5 px-5 py-4 border-t border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
             <button 
               type="button" 
               onClick={onClose} 
-              className="flex-1 px-4 py-2.5 h-11 min-h-[44px] md:h-10 md:min-h-[38px] border border-zinc-200 dark:border-zinc-700 rounded-xl font-bold text-xs uppercase text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:outline-none"
+              className="px-4 min-h-[40px] border border-[#E2E6EC] dark:border-zinc-700 rounded-lg font-semibold text-[13px] text-[#5B6774] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors"
             >
               Cancelar
             </button>
             <button 
               type="submit" 
-              className="flex-1 px-4 py-2.5 h-11 min-h-[44px] md:h-10 md:min-h-[38px] bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-xs uppercase shadow-md shadow-orange-500/20 transition-all focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:outline-none"
+              className="px-5 min-h-[40px] bg-orange-500 hover:bg-orange-600 text-white rounded-lg font-semibold text-[13px] transition-colors"
             >
-              Cadastrar Colaborador
+              Cadastrar colaborador
             </button>
           </div>
         </form>
@@ -801,18 +833,29 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Nome Completo</label>
+                  <label className="text-[13px] font-medium text-[#17202A] dark:text-zinc-200 block mb-1">Nome completo</label>
                   <input
+                    autoFocus
                     type="text"
                     disabled={isReadOnly}
                     value={employee.name}
                     onChange={(e) => onUpdateEmployee(employee.id, { name: e.target.value })}
                     placeholder="Nome do colaborador"
-                    className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-black text-slate-900 dark:text-zinc-100 uppercase outline-none focus:ring-2 focus:ring-orange-500/20"
+                    aria-invalid={employee.name.trim().length < 2}
+                    className={`w-full bg-[#F7F8FA] dark:bg-zinc-800 border rounded-lg px-3.5 py-2.5 text-sm font-semibold text-[#17202A] dark:text-zinc-100 uppercase outline-none ${
+                      employee.name.trim().length < 2
+                        ? 'border-red-500 ring-1 ring-red-500/30'
+                        : 'border-[#E2E6EC] dark:border-zinc-700 focus:border-orange-500'
+                    }`}
                   />
+                  {employee.name.trim().length < 2 && (
+                    <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">
+                      O nome completo não pode ficar em branco.
+                    </p>
+                  )}
                 </div>
                 <div>
-                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mb-1">Matrícula (Ponto)</label>
+                  <label className="text-[13px] font-medium text-[#17202A] dark:text-zinc-200 block mb-1">Matrícula (ponto)</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -821,7 +864,7 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                     value={employee.matricula || ''}
                     onChange={(e) => onUpdateEmployee(employee.id, { matricula: e.target.value.trim() || undefined })}
                     placeholder="Ex: 110883"
-                    className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-black text-slate-900 dark:text-zinc-100 tabular-nums outline-none focus:ring-2 focus:ring-orange-500/20"
+                    className="w-full bg-[#F7F8FA] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 rounded-lg px-3.5 py-2.5 text-sm font-semibold text-[#17202A] dark:text-zinc-100 tabular-nums outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -1950,99 +1993,93 @@ export const TeamView: React.FC<TeamViewProps> = ({
               return (
                 <div 
                   key={emp.id} 
+                  role="button"
+                  tabIndex={0}
+                  data-testid={`employee-card-${emp.id}`}
                   onClick={() => setEditingEmpId(emp.id)}
-                  className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 hover:border-orange-300 dark:hover:border-orange-500/40 transition-all shadow-sm hover:shadow-lg relative overflow-hidden flex flex-col cursor-pointer group select-none"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setEditingEmpId(emp.id);
+                    }
+                  }}
+                  aria-label={`Abrir cadastro de ${emp.name}`}
+                  className="bg-white dark:bg-zinc-900 rounded-xl border border-[#E2E6EC] dark:border-zinc-800 hover:border-slate-400 dark:hover:border-zinc-600 transition-colors relative overflow-hidden flex flex-col cursor-pointer group select-none"
                 >
                   {/* Top Accent Indicator */}
-                  <div className={`h-1.5 w-full transition-colors ${
+                  <div className={`h-1 w-full ${
                     emp.contractType === 'Sazonal' ? 'bg-amber-400' : 'bg-emerald-500'
                   }`} />
 
-                  {/* Card Body */}
-                  <div className="p-4 flex flex-col gap-3 flex-1">
-                    {/* Header: Avatar, Name, Cargo */}
+                  {/* Card Body — Ordem P3: Nome → Cargo/Turno → Matrícula → Férias (com ano) */}
+                  <div className="p-4 flex flex-col gap-2.5 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs shadow-sm uppercase shrink-0 transition-transform group-hover:scale-105 ${
+                        <div className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-xs uppercase shrink-0 ${
                           emp.isYoungApprentice
-                            ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                            ? 'bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300'
                             : role === 'Estoque'
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-[#F1F4F8] text-[#17202A] border border-[#E2E6EC] dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700'
                         }`}>
                           {emp.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
                         </div>
 
                         <div className="min-w-0 flex-1">
+                          {/* 1. Nome (15px ênfase) */}
                           <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-black uppercase truncate text-slate-900 dark:text-zinc-100 group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors" title={emp.name.toUpperCase()}>
+                            <span className="text-[15px] font-semibold truncate text-[#17202A] dark:text-zinc-100" title={emp.name}>
                               {emp.name}
                             </span>
-                            <div className="w-2 h-2 rounded-full shrink-0 bg-emerald-500" />
+                            <span className="w-2 h-2 rounded-full shrink-0 bg-emerald-600" aria-hidden="true" />
                           </div>
-                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                            <span className={`text-[11px] font-black uppercase px-2 py-0.5 rounded-md border ${meta.badgeColor}`}>
+                          {/* 2. Cargo e Turno */}
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            <span className={`text-[11px] font-semibold uppercase px-2 py-0.5 rounded-md border ${meta.badgeColor}`}>
                               {meta.label} ({meta.code})
                             </span>
-                            {emp.matricula && (
-                              <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 tabular-nums">
-                                Mat. {emp.matricula}
-                              </span>
-                            )}
-                            {emp.secondaryRole && (
-                              <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
-                                2ª: {emp.secondaryRole}
-                              </span>
-                            )}
+                            <span className="text-xs text-[#5B6774] dark:text-zinc-400 tabular-nums">
+                              {emp.workPeriod || '10h às 19h24'}
+                            </span>
                             {emp.contractType === 'Sazonal' && (
-                              <span className="text-[11px] px-1.5 py-0.2 rounded font-black bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 uppercase">Sazonal</span>
-                            )}
-                            {emp.jornada === '5x2' && (
-                              <span className="text-[11px] px-1.5 py-0.2 rounded font-black bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-400 uppercase">5x2</span>
+                              <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 uppercase">
+                                Sazonal
+                              </span>
                             )}
                             {emp.isHidden && (
-                              <span className="text-[11px] px-1.5 py-0.2 rounded font-black bg-slate-100 dark:bg-zinc-800 text-slate-500 uppercase">Oculto</span>
+                              <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold bg-[#F1F4F8] dark:bg-zinc-800 text-[#5B6774] uppercase">
+                                Oculto
+                              </span>
                             )}
                           </div>
                         </div>
-                      </div>
-
-                      <div className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 group-hover:text-orange-500 group-hover:bg-orange-50 dark:group-hover:bg-orange-950/40 transition-all shrink-0">
-                        <Icon name="edit" className="text-sm" />
                       </div>
                     </div>
 
-                    {/* Key Chips */}
-                    <div className="flex flex-col gap-1.5 text-[11px] font-bold text-slate-600 dark:text-zinc-300 pt-2 border-t border-slate-100 dark:border-zinc-800">
-                      {/* Período de Contrato / Início & Término */}
-                      {(emp.hiredAt || emp.firedAt) && (
-                        <div className={`flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-lg border w-fit ${
-                          emp.contractType === 'Sazonal'
-                            ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/40 font-black'
-                            : 'text-orange-600 dark:text-orange-400 bg-orange-50/70 dark:bg-orange-950/30 border-orange-100 dark:border-orange-900/30'
-                        }`}>
-                          <Icon name="date_range" className="text-xs shrink-0" />
-                          <span>
-                            {emp.contractType === 'Sazonal'
-                              ? `Contrato: ${formatDateBR(emp.hiredAt) || '...'} a ${formatDateBR(emp.firedAt) || 'Em aberto'}`
-                              : emp.hiredAt && emp.firedAt
-                              ? `Início: ${formatDateBR(emp.hiredAt)} • Término: ${formatDateBR(emp.firedAt)}`
-                              : emp.hiredAt
-                              ? `Início: ${formatDateBR(emp.hiredAt)}`
-                              : `Término: ${formatDateBR(emp.firedAt)}`}
+                    {/* 3. Matrícula → 4. Férias (com ano DD/MM/AAAA) → Folgas / Contrato */}
+                    <div className="flex flex-col gap-1.5 text-xs text-[#5B6774] dark:text-zinc-300 pt-2.5 border-t border-[#E2E6EC] dark:border-zinc-800">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#17202A] dark:text-zinc-200 tabular-nums">
+                          {emp.matricula ? `Mat. ${emp.matricula}` : 'Sem matrícula'}
+                        </span>
+                        {emp.jornada && (
+                          <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#F1F4F8] dark:bg-zinc-800 text-[#5B6774] dark:text-zinc-300 border border-[#E2E6EC] dark:border-zinc-700 tabular-nums">
+                            {emp.jornada}
                           </span>
+                        )}
+                      </div>
+
+                      {/* Férias com ANO completo (DD/MM/AAAA — P3 + Roxo exclusivo para Férias P1) */}
+                      {emp.vacationStart && emp.vacationEnd && (
+                        <div className="flex items-center gap-1.5 text-purple-900 dark:text-purple-200 text-xs font-semibold bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/70 px-2 py-0.5 rounded-md w-fit tabular-nums">
+                          <Icon name="beach_access" className="text-xs shrink-0" />
+                          <span>Férias: {formatDateBR(emp.vacationStart)} a {formatDateBR(emp.vacationEnd)}</span>
                         </div>
                       )}
 
-                      {/* Horário Base */}
-                      <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
-                        <Icon name="schedule" className="text-xs text-orange-500 shrink-0" />
-                        <span>{emp.workPeriod || '10h às 19h24'}</span>
-                      </div>
-
                       {/* Folgas Prioritárias */}
-                      <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
-                        <Icon name="event_busy" className="text-xs text-rose-500 shrink-0" />
+                      <div className="flex items-center gap-1.5 text-[#5B6774] dark:text-zinc-400">
+                        <Icon name="event_available" className="text-xs text-[#5B6774] shrink-0" />
                         <span>
                           {emp.preferredDayOff && emp.preferredDayOff !== 'Nenhum'
                             ? `Folgas: 1ª ${emp.preferredDayOff.replace('-feira', '')}${
@@ -2056,36 +2093,34 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         </span>
                       </div>
 
-                      {/* Aniversário */}
-                      {emp.birthday && (
-                        <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400 text-[11px]">
-                          <Icon name="cake" className="text-xs text-fuchsia-500 shrink-0" />
-                          <span>Aniversário: {formatDateBR(emp.birthday).substring(0, 5)}</span>
+                      {(emp.hiredAt || emp.firedAt) && (
+                        <div className="flex items-center gap-1.5 text-xs text-[#5B6774] dark:text-zinc-400 tabular-nums">
+                          <Icon name="date_range" className="text-xs shrink-0" />
+                          <span>
+                            {emp.contractType === 'Sazonal'
+                              ? `Contrato: ${formatDateBR(emp.hiredAt) || '...'} a ${formatDateBR(emp.firedAt) || 'Em aberto'}`
+                              : emp.hiredAt && emp.firedAt
+                              ? `Vigência: ${formatDateBR(emp.hiredAt)} • ${formatDateBR(emp.firedAt)}`
+                              : emp.hiredAt
+                              ? `Admissão: ${formatDateBR(emp.hiredAt)}`
+                              : `Término: ${formatDateBR(emp.firedAt)}`}
+                          </span>
                         </div>
                       )}
 
-                      {/* Férias */}
-                      {emp.vacationStart && emp.vacationEnd && (
-                        <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-[11px] bg-emerald-50 dark:bg-emerald-950/30 px-2 py-0.5 rounded-lg w-fit">
-                          <Icon name="beach_access" className="text-xs shrink-0" />
-                          <span>Férias: {formatDateBR(emp.vacationStart).substring(0, 5)} a {formatDateBR(emp.vacationEnd).substring(0, 5)}</span>
-                        </div>
-                      )}
-
-                      {/* Atestado(s) */}
                       {getEmployeeAtestados(emp).map(at => (
-                        <div key={at.id} className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400 text-[11px] bg-rose-50 dark:bg-rose-950/30 px-2 py-0.5 rounded-lg w-fit">
+                        <div key={at.id} className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200 text-xs font-semibold bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-md w-fit tabular-nums">
                           <Icon name="medical_services" className="text-xs shrink-0" />
-                          <span>Atestado: {formatDateBR(at.start).substring(0, 5)} a {formatDateBR(at.end).substring(0, 5)}</span>
+                          <span>Atestado: {formatDateBR(at.start)} a {formatDateBR(at.end)}</span>
                         </div>
                       ))}
                     </div>
 
-                    {/* Bottom Action Strip */}
-                    <div className="flex items-center justify-between pt-2 mt-auto border-t border-slate-100 dark:border-zinc-800">
-                      <span className="text-[11px] font-black text-orange-500 dark:text-orange-400 uppercase tracking-wider group-hover:underline flex items-center gap-1">
-                        <Icon name="settings" className="text-xs" />
-                        Editar Colaborador
+                    {/* Rodapé enxuto sem lixeira ao lado de editar (excluir/desativar ficam isolados dentro do modal!) */}
+                    <div className="flex items-center justify-between pt-2 mt-auto border-t border-[#E2E6EC] dark:border-zinc-800">
+                      <span className="text-xs font-semibold text-[#17202A] dark:text-zinc-200 group-hover:underline flex items-center gap-1">
+                        <span>Abrir ficha completa</span>
+                        <Icon name="chevron_right" className="text-sm text-[#5B6774]" />
                       </span>
 
                       {!isReadOnly && (
@@ -2094,47 +2129,23 @@ export const TeamView: React.FC<TeamViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenPresetForEmployee(emp.id)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-all"
-                              title={`Atualizar pré-definições de ${emp.name} na escala (horários, folgas ou completo)`}
+                              className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors"
+                              title={`Aplicar pré-definições para ${emp.name}`}
                             >
                               <Icon name="tune" className="text-sm" />
                             </button>
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => setDeactivatingEmployee(emp)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-all"
-                            title={`Desativar ${emp.name} (fim de contrato, demissão ou outro motivo, preservando o histórico)`}
-                          >
-                            <Icon name="person_off" className="text-sm" />
-                          </button>
-
                           <button
                             type="button"
                             onClick={() => onUpdateEmployee(emp.id, { isHidden: !emp.isHidden })}
-                            className={`p-1.5 rounded-lg text-xs transition-all ${
+                            className={`w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center transition-colors ${
                               emp.isHidden
-                                ? 'text-slate-900 dark:text-white bg-slate-100 dark:bg-zinc-800'
-                                : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                                ? 'text-[#17202A] dark:text-white bg-[#EFF3F8] dark:bg-zinc-800'
+                                : 'text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:hover:text-zinc-200'
                             }`}
-                            title={emp.isHidden ? 'Mostrar na Escala' : 'Ocultar da Escala'}
+                            title={emp.isHidden ? 'Reexibir na grade' : 'Ocultar da grade'}
                           >
                             <Icon name={emp.isHidden ? 'visibility_off' : 'visibility'} className="text-sm" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const confirmed = await showDialog({
-                                type: 'confirm',
-                                message: `Atenção: A desativação é a opção recomendada pois mantém os históricos de escalas passadas.\n\nDeseja realmente EXCLUIR DEFINITIVAMENTE ${emp.name}?`
-                              });
-                              if (confirmed) onDeleteEmployee(emp.id);
-                            }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition-all"
-                            title="Excluir Colaborador Permanentemente"
-                          >
-                            <Icon name="delete" className="text-sm" />
                           </button>
                         </div>
                       )}

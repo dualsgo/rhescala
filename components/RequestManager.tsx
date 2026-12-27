@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Employee, MonthYear, ShiftType } from '../types';
 import { Icon } from './Icon';
 import { getShortName } from '../constants';
@@ -22,72 +22,235 @@ export const RequestManager: React.FC<RequestManagerProps> = ({
 }) => {
   const { showDialog } = useDialog();
   const monthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const activeTeam = useMemo(
+    () => employees.filter(e => !e.isHidden && e.status === 'active'),
+    [employees]
+  );
+  const [newReqEmpId, setNewReqEmpId] = useState<string>(() => activeTeam[0]?.id || '');
+  const [newReqDate, setNewReqDate] = useState<string>(() => `${monthKey}-01`);
+  const [newReqType, setNewReqType] = useState<'folga_aviso' | 'troca_turno'>('folga_aviso');
+  const [newReqText, setNewReqText] = useState('');
 
-  const allRequests = useMemo(() => {
+  const { allRequests, totalAllMonthsCount } = useMemo(() => {
     const list: { employee: Employee; request: any; isCurrentMonth: boolean }[] = [];
+    let totalHistorical = 0;
     employees.forEach(emp => {
       if (emp.isHidden || emp.status !== 'active') return;
       (emp.requests || []).forEach(req => {
+        totalHistorical++;
         const isCurrentMonth = req.date?.startsWith(monthKey);
-        // Show if pending (any date) OR if it belongs to current month
-        if (req.status === 'pending' || isCurrentMonth) {
+        if (showAllHistory || req.status === 'pending' || isCurrentMonth) {
           list.push({ employee: emp, request: req, isCurrentMonth });
         }
       });
     });
 
-    // Sort: Pending first, then by date descending
     list.sort((a, b) => {
       if (a.request.status === 'pending' && b.request.status !== 'pending') return -1;
       if (a.request.status !== 'pending' && b.request.status === 'pending') return 1;
       return new Date(b.request.date || b.request.createdAt).getTime() - new Date(a.request.date || a.request.createdAt).getTime();
     });
 
-    return list;
-  }, [employees, monthKey]);
+    return { allRequests: list, totalAllMonthsCount: totalHistorical };
+  }, [employees, monthKey, showAllHistory]);
 
   const pendingCount = allRequests.filter(r => r.request.status === 'pending').length;
+
+  const handleCreateRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmp = employees.find(emp => emp.id === (newReqEmpId || activeTeam[0]?.id));
+    if (!targetEmp || !newReqDate || !newReqText.trim()) return;
+    const newReq = {
+      type: newReqType,
+      date: newReqDate,
+      text: newReqText.trim(),
+      status: 'pending' as const,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateEmployee(targetEmp.id, {
+      requests: [...(targetEmp.requests || []), newReq],
+    });
+    setNewReqText('');
+    setShowCreateForm(false);
+  };
 
   return (
     <div className="h-full flex flex-col p-4 sm:p-8 animate-fade-in custom-scrollbar overflow-y-auto">
       <div className="max-w-5xl mx-auto w-full space-y-8">
         
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 rounded-3xl shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center shadow-sm">
-              <Icon name="assignment" className="text-3xl" />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 p-5 rounded-2xl">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 bg-[#F1F4F8] dark:bg-zinc-800 text-[#17202A] dark:text-zinc-200 rounded-xl flex items-center justify-center border border-[#E2E6EC] dark:border-zinc-700">
+              <Icon name="assignment" className="text-2xl" />
             </div>
             <div>
-              <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">Central de Solicitações</h2>
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                {pendingCount > 0 ? `${pendingCount} Pedido${pendingCount > 1 ? 's' : ''} Pendente${pendingCount > 1 ? 's' : ''}` : 'Nenhuma pendência atual'}
+              <h2 className="text-lg font-bold text-[#17202A] dark:text-slate-100">Solicitações da Equipe</h2>
+              <p className="text-xs text-[#5B6774] dark:text-zinc-400 mt-0.5 tabular-nums">
+                {pendingCount > 0 ? `${pendingCount} pedido${pendingCount > 1 ? 's' : ''} pendente${pendingCount > 1 ? 's' : ''}` : 'Nenhuma pendência aberta'}
+                {totalAllMonthsCount > 0 ? ` • ${totalAllMonthsCount} no histórico total` : ''}
               </p>
             </div>
           </div>
 
-          {onClose && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl font-bold text-xs transition-all shadow-sm active:scale-95 self-start sm:self-center"
-              title="Voltar para a Grade Principal"
+              onClick={() => setShowAllHistory(prev => !prev)}
+              aria-pressed={showAllHistory}
+              className={`px-3 min-h-[36px] rounded-lg border text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                showAllHistory
+                  ? 'bg-[#17202A] border-[#17202A] text-white dark:bg-zinc-100 dark:text-zinc-900'
+                  : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:bg-[#F7F8FA]'
+              }`}
             >
-              <Icon name="arrow_back" className="text-sm" />
-              <span>Voltar à Grade</span>
+              <Icon name="history" className="text-sm" />
+              <span>{showAllHistory ? 'Apenas mês atual' : `Ver histórico completo (${totalAllMonthsCount})`}</span>
             </button>
-          )}
+
+            {!isReadOnly && activeTeam.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newReqEmpId && activeTeam[0]) setNewReqEmpId(activeTeam[0].id);
+                  setShowCreateForm(prev => !prev);
+                }}
+                className="px-3.5 min-h-[36px] rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+              >
+                <Icon name={showCreateForm ? 'close' : 'add'} className="text-sm" />
+                <span>{showCreateForm ? 'Fechar formulário' : 'Nova solicitação'}</span>
+              </button>
+            )}
+
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex items-center gap-1.5 px-3.5 min-h-[36px] bg-[#F7F8FA] hover:bg-[#EFF3F8] dark:bg-zinc-800 dark:hover:bg-zinc-700 border border-[#E2E6EC] dark:border-zinc-700 text-[#17202A] dark:text-zinc-200 rounded-lg font-semibold text-xs transition-colors"
+                title="Voltar para a Grade Principal"
+              >
+                <Icon name="arrow_back" className="text-sm" />
+                <span>Voltar à grade</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Formulário rápido "Nova solicitação" (P4) */}
+        {showCreateForm && !isReadOnly && (
+          <form
+            onSubmit={handleCreateRequest}
+            data-testid="new-request-form"
+            className="bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 p-5 rounded-xl space-y-4"
+          >
+            <h3 className="text-[15px] font-bold text-[#17202A] dark:text-zinc-100">Registrar nova solicitação</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#5B6774] mb-1">Colaborador</label>
+                <select
+                  value={newReqEmpId || activeTeam[0]?.id || ''}
+                  onChange={e => setNewReqEmpId(e.target.value)}
+                  aria-label="Colaborador da solicitação"
+                  className="w-full min-h-[38px] px-3 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-[#F7F8FA] dark:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-100"
+                >
+                  {activeTeam.map(emp => (
+                    <option key={emp.id} value={emp.id}>{emp.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#5B6774] mb-1">Tipo</label>
+                <select
+                  value={newReqType}
+                  onChange={e => setNewReqType(e.target.value as 'folga_aviso' | 'troca_turno')}
+                  aria-label="Tipo de solicitação"
+                  className="w-full min-h-[38px] px-3 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-[#F7F8FA] dark:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-100"
+                >
+                  <option value="folga_aviso">Pedido de folga ou aviso</option>
+                  <option value="troca_turno">Solicitação de troca de turno</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#5B6774] mb-1">Data solicitada</label>
+                <input
+                  type="date"
+                  required
+                  value={newReqDate}
+                  onChange={e => setNewReqDate(e.target.value)}
+                  aria-label="Data da solicitação"
+                  className="w-full min-h-[38px] px-3 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-[#F7F8FA] dark:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-100 tabular-nums"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#5B6774] mb-1">Motivo ou observação *</label>
+              <input
+                type="text"
+                required
+                value={newReqText}
+                onChange={e => setNewReqText(e.target.value)}
+                placeholder="Ex.: Consulta médica agendada / pedido de folga alinhado com liderança"
+                aria-label="Motivo da solicitação"
+                className="w-full min-h-[38px] px-3 rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-[#F7F8FA] dark:bg-zinc-800 text-[13px] text-[#17202A] dark:text-zinc-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(false)}
+                className="px-3.5 min-h-[36px] rounded-lg border border-[#E2E6EC] dark:border-zinc-700 text-xs font-semibold text-[#5B6774]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 min-h-[36px] rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold"
+              >
+                Salvar solicitação
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Requests List */}
         <div className="space-y-4">
           {allRequests.length === 0 ? (
-            <div className="bg-slate-50 dark:bg-zinc-900/50 border border-dashed border-slate-200 dark:border-zinc-800 p-12 rounded-3xl text-center">
-               <div className="w-16 h-16 bg-slate-100 dark:bg-zinc-800 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-300 dark:text-slate-600">
-                 <Icon name="inbox" className="text-3xl" />
+            <div className="bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 p-10 rounded-2xl text-center space-y-3">
+               <div className="w-12 h-12 bg-[#F1F4F8] dark:bg-zinc-800 rounded-xl flex items-center justify-center mx-auto text-[#5B6774]">
+                 <Icon name="inbox" className="text-2xl" />
                </div>
-               <h3 className="text-sm font-black text-slate-400 uppercase tracking-widest mb-2">Caixa Vazia</h3>
-               <p className="text-[11px] font-bold text-slate-400">Não há solicitações pendentes nem histórico para este mês.</p>
+               <div>
+                 <h3 className="text-[15px] font-bold text-[#17202A] dark:text-zinc-200">Nenhuma solicitação neste período</h3>
+                 <p className="text-xs text-[#5B6774] mt-1">
+                   {showAllHistory
+                     ? 'Ainda não há solicitações registradas no histórico da loja.'
+                     : 'Não há pedidos pendentes nem registros para o mês selecionado.'}
+                 </p>
+               </div>
+               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                 {!isReadOnly && activeTeam.length > 0 && (
+                   <button
+                     type="button"
+                     onClick={() => setShowCreateForm(true)}
+                     className="px-4 min-h-[36px] rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                   >
+                     <Icon name="add" className="text-sm" />
+                     <span>Nova solicitação</span>
+                   </button>
+                 )}
+                 {!showAllHistory && totalAllMonthsCount > 0 && (
+                   <button
+                     type="button"
+                     onClick={() => setShowAllHistory(true)}
+                     className="px-4 min-h-[36px] rounded-lg border border-[#E2E6EC] dark:border-zinc-700 bg-[#F7F8FA] dark:bg-zinc-800 text-xs font-semibold text-[#17202A] dark:text-zinc-200 inline-flex items-center gap-1.5"
+                   >
+                     <Icon name="history" className="text-sm" />
+                     <span>Consultar histórico ({totalAllMonthsCount})</span>
+                   </button>
+                 )}
+               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4">

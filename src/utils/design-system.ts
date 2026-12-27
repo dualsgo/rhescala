@@ -93,15 +93,15 @@ export const ROLE_VISUAL_MAP: Record<EmployeeRole, RoleVisualMeta> = {
  * Tokens de Superfícies & Elevação padronizados exclusivamente na família Zinc
  */
 export const SURFACE_TOKENS = {
-  canvas: 'bg-zinc-50 dark:bg-zinc-950',
+  canvas: 'bg-[#F7F8FA] dark:bg-zinc-950',
   primary: 'bg-white dark:bg-zinc-900',
-  secondary: 'bg-zinc-100 dark:bg-zinc-800/60',
-  border: 'border-zinc-200 dark:border-zinc-800',
+  secondary: 'bg-[#F1F4F8] dark:bg-zinc-800/70',
+  border: 'border-[#E2E6EC] dark:border-zinc-800',
   brand: 'bg-orange-500 hover:bg-orange-600 text-white',
 } as const;
 
 /**
- * Tokens de Espaçamento (múltiplos de 4px/8px) e Bordas conforme DESIGN_GUIDELINES.md
+ * Tokens de Espaçamento (múltiplos de 4px: 4/8/12/16/24/32) e Raios (8/12/16px)
  */
 export const SPACING_TOKENS = {
   xs: 'gap-1',
@@ -112,20 +112,24 @@ export const SPACING_TOKENS = {
 } as const;
 
 export const RADIUS_TOKENS = {
-  sm: 'rounded-md',
+  sm: 'rounded-lg',
   md: 'rounded-xl',
   lg: 'rounded-2xl',
 } as const;
 
 /**
- * Tokens de Tipografia e Ergonomia
+ * Tokens de Tipografia e Ergonomia (escala fixa: badge 11px · meta 12px · corpo 13px · nome 15px · título 18px · herói 24px)
  */
 export const TYPOGRAPHY_TOKENS = {
   floor: 'text-[11px]',
-  body: 'text-sm',
+  meta: 'text-xs',
+  body: 'text-[13px]',
+  name: 'text-[15px]',
+  title: 'text-lg',
+  hero: 'text-2xl',
   tabular: 'tabular-nums',
-  touchMobile: 'min-h-[44px] min-w-[44px]',
-  touchDesktop: 'min-h-[38px]',
+  touchMobile: 'min-h-[40px] min-w-[40px]',
+  touchDesktop: 'min-h-[32px]',
 } as const;
 
 export interface ShiftCellStyle {
@@ -139,71 +143,73 @@ export interface ShiftCellStyle {
 export const SHIFT_CELL_STYLES: Record<string, ShiftCellStyle> = {
   // Dia do mês vizinho sem escala gerada: nunca presumir trabalho/folga.
   '—': {
-    bg: 'bg-zinc-50/70 dark:bg-zinc-900/40',
-    text: 'text-zinc-400 dark:text-zinc-500 font-black',
-    border: 'border-dashed border-zinc-300 dark:border-zinc-700',
+    bg: 'bg-[#F7F8FA] dark:bg-zinc-900/50',
+    text: 'text-[#5B6774] dark:text-zinc-500 font-semibold',
+    border: 'border-dashed border-[#CBD5E1] dark:border-zinc-700',
     label: 'Sem dados do mês vizinho',
     dotColor: 'bg-zinc-300',
   },
   T: {
-    bg: 'bg-emerald-50/90 hover:bg-emerald-100/90 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60',
-    text: 'text-emerald-800 dark:text-emerald-200 font-black',
-    border: 'border-emerald-300/80 dark:border-emerald-800/80 hover:border-emerald-500',
+    bg: 'bg-emerald-50 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/60',
+    text: 'text-emerald-900 dark:text-emerald-200 font-bold',
+    border: 'border-emerald-300 dark:border-emerald-800/80 hover:border-emerald-500',
     label: 'Trabalho Regular',
-    dotColor: 'bg-emerald-500',
+    dotColor: 'bg-emerald-600',
   },
+  // Folga neutra azul-acinzentada: descanso nunca usa vermelho de violação/erro
   F: {
-    bg: 'bg-rose-50/90 hover:bg-rose-100/90 dark:bg-rose-950/40 dark:hover:bg-rose-950/60',
-    text: 'text-rose-700 dark:text-rose-300 font-black',
-    border: 'border-rose-300/80 dark:border-rose-800/80 hover:border-rose-500',
+    bg: 'bg-[#EFF3F8] hover:bg-[#E4EBF3] dark:bg-slate-800/80 dark:hover:bg-slate-800',
+    text: 'text-[#243242] dark:text-slate-200 font-bold',
+    border: 'border-[#CBD5E1] dark:border-slate-600 hover:border-slate-400',
     label: 'Folga Semanal',
-    dotColor: 'bg-rose-500',
+    dotColor: 'bg-slate-500',
   },
   FF: {
-    bg: 'bg-fuchsia-50/90 hover:bg-fuchsia-100/90 dark:bg-fuchsia-950/40 dark:hover:bg-fuchsia-950/60',
-    text: 'text-fuchsia-800 dark:text-fuchsia-200 font-black',
-    border: 'border-fuchsia-300/80 dark:border-fuchsia-800/80 hover:border-fuchsia-500',
+    bg: 'bg-teal-50 hover:bg-teal-100/80 dark:bg-teal-950/40 dark:hover:bg-teal-950/60',
+    text: 'text-teal-900 dark:text-teal-200 font-bold',
+    border: 'border-teal-300 dark:border-teal-800/80 hover:border-teal-500',
     label: 'Folga Compensatória (Feriado)',
-    dotColor: 'bg-fuchsia-500',
+    dotColor: 'bg-teal-600',
   },
   LF: {
-    bg: 'bg-slate-200/90 hover:bg-slate-300/80 dark:bg-zinc-800/90 dark:hover:bg-zinc-700/80',
-    text: 'text-slate-700 dark:text-zinc-200 font-black',
+    bg: 'bg-slate-200 hover:bg-slate-300/80 dark:bg-zinc-800 dark:hover:bg-zinc-700/80',
+    text: 'text-slate-800 dark:text-zinc-200 font-bold',
     border: 'border-slate-300 dark:border-zinc-700 hover:border-slate-500',
     label: 'Loja Fechada',
     dotColor: 'bg-slate-500',
   },
+  // Roxo reservado exclusivamente para Férias (FE)
   FE: {
-    bg: 'bg-sky-50/90 hover:bg-sky-100/90 dark:bg-sky-950/40 dark:hover:bg-sky-950/60',
-    text: 'text-sky-800 dark:text-sky-200 font-black',
-    border: 'border-sky-300/80 dark:border-sky-800/80 hover:border-sky-500',
+    bg: 'bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/45 dark:hover:bg-purple-950/65',
+    text: 'text-purple-900 dark:text-purple-200 font-bold',
+    border: 'border-purple-300 dark:border-purple-800/80 hover:border-purple-500',
     label: 'Férias',
-    dotColor: 'bg-sky-500',
+    dotColor: 'bg-purple-600',
   },
   AT: {
-    bg: 'bg-amber-50/90 hover:bg-amber-100/90 dark:bg-amber-950/40 dark:hover:bg-amber-950/60',
-    text: 'text-amber-800 dark:text-amber-200 font-black',
-    border: 'border-amber-300/80 dark:border-amber-800/80 hover:border-amber-500',
+    bg: 'bg-amber-50 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/60',
+    text: 'text-amber-900 dark:text-amber-200 font-bold',
+    border: 'border-amber-300 dark:border-amber-800/80 hover:border-amber-500',
     label: 'Atestado Médico',
-    dotColor: 'bg-amber-500',
+    dotColor: 'bg-amber-600',
   },
   DO: {
-    bg: 'bg-purple-50/90 hover:bg-purple-100/90 dark:bg-purple-950/40 dark:hover:bg-purple-950/60',
-    text: 'text-purple-800 dark:text-purple-200 font-black',
-    border: 'border-purple-300/80 dark:border-purple-800/80 hover:border-purple-500',
+    bg: 'bg-sky-50 hover:bg-sky-100/80 dark:bg-sky-950/40 dark:hover:bg-sky-950/60',
+    text: 'text-sky-900 dark:text-sky-200 font-bold',
+    border: 'border-sky-300 dark:border-sky-800/80 hover:border-sky-500',
     label: 'Folga Aniversário (Day Off)',
-    dotColor: 'bg-purple-500',
+    dotColor: 'bg-sky-600',
   },
   C: {
-    bg: 'bg-indigo-50/90 hover:bg-indigo-100/90 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/60',
-    text: 'text-indigo-800 dark:text-indigo-200 font-black',
-    border: 'border-indigo-300/80 dark:border-indigo-800/80 hover:border-indigo-500',
+    bg: 'bg-indigo-50 hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/60',
+    text: 'text-indigo-900 dark:text-indigo-200 font-bold',
+    border: 'border-indigo-300 dark:border-indigo-800/80 hover:border-indigo-500',
     label: 'Curso Teórico (Aprendiz)',
-    dotColor: 'bg-indigo-500',
+    dotColor: 'bg-indigo-600',
   },
   'N/A': {
-    bg: 'bg-slate-200/90 dark:bg-zinc-800/95 bg-[repeating-linear-gradient(-45deg,rgba(71,85,105,0.18)_0px,rgba(71,85,105,0.18)_2.5px,transparent_2.5px,transparent_6px)] dark:bg-[repeating-linear-gradient(-45deg,rgba(255,255,255,0.08)_0px,rgba(255,255,255,0.08)_2.5px,transparent_2.5px,transparent_6px)]',
-    text: 'text-slate-700 dark:text-zinc-300 font-black',
+    bg: 'bg-slate-200 dark:bg-zinc-800 bg-[repeating-linear-gradient(-45deg,rgba(71,85,105,0.18)_0px,rgba(71,85,105,0.18)_2.5px,transparent_2.5px,transparent_6px)] dark:bg-[repeating-linear-gradient(-45deg,rgba(255,255,255,0.08)_0px,rgba(255,255,255,0.08)_2.5px,transparent_2.5px,transparent_6px)]',
+    text: 'text-slate-800 dark:text-zinc-300 font-bold',
     border: 'border-slate-300 dark:border-zinc-700',
     label: 'Fora do Contrato',
     dotColor: 'bg-slate-400',
