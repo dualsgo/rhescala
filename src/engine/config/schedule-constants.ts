@@ -231,6 +231,17 @@ export const SMART_ALLOCATOR_WEIGHTS = {
   DOBRADINHA_BONUS: 240,
 } as const;
 
+export const DEFAULT_SHIFT_COVERAGE_CONFIG = {
+  enabled: false,
+  includeApprentices: false,
+  defaultWeekday: {
+    abertura: 3,
+    fechamento: 4,
+    intermediario: 0,
+  },
+  byWeekday: {},
+} as const;
+
 export const DEFAULT_JORNADA_SETTINGS: JornadaSettings = {
   minSundayWorkers: 5,
   shiftHours: {
@@ -249,6 +260,12 @@ export const DEFAULT_JORNADA_SETTINGS: JornadaSettings = {
     apprentice: '12h45',
   },
   rulesConfig: DEFAULT_SCHEDULE_RULES,
+  shiftCoverage: {
+    enabled: DEFAULT_SHIFT_COVERAGE_CONFIG.enabled,
+    includeApprentices: DEFAULT_SHIFT_COVERAGE_CONFIG.includeApprentices,
+    defaultWeekday: { ...DEFAULT_SHIFT_COVERAGE_CONFIG.defaultWeekday },
+    byWeekday: {},
+  },
 };
 
 /**

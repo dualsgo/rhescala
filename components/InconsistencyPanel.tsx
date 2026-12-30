@@ -1,12 +1,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Employee, Holiday, MonthYear, ShiftType } from '../types';
+import { Employee, Holiday, JornadaSettings, MonthYear, ShiftType } from '../types';
 import { Icon } from './Icon';
 import { getPrevMonthConsecutive, getPrevMonthWorkStreak, isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
 import { getShortName, isEmployeeActiveInMonth } from '../constants';
 import { computeWorkStreaks, getEffectiveShiftsForMonth } from '../src/engine/shifts/effective-shift';
-import { maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
+import { DEFAULT_JORNADA_SETTINGS, maxConsecutiveSundaysOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
 import { auditEmployeeWeeklyRests, buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
+import { evaluateMonthShiftCoverage } from '../src/engine/audit/shift-coverage-audit';
 import { ScheduleSuggestionsList } from './ScheduleSuggestionsList';
 
 
@@ -18,8 +19,10 @@ interface InconsistencyPanelProps {
   onApplyFix:     (empId: string, dayIdx: number, shift: ShiftType) => void;
   onApplyBulkFixes: (updates: { empId: string, dayIdx: number, newShift: ShiftType }[]) => void;
   customHolidays?: Holiday[];
+  deletedNationalHolidays?: string[];
   lfCountsAsRest?: boolean;
   minSundayWorkers?: number;
+  jornadaSettings?: JornadaSettings;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -35,7 +38,7 @@ export interface Inconsistency {
   id:       string;
   empId:    string;    // '' for team-wide issues
   empName:  string;
-  type:     'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed';
+  type:     'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed' | 'shift_understaffed';
   detail:   string;
   dayIdx:   number;
   severity: 'error' | 'warning';
@@ -56,16 +59,39 @@ const isStorePresence = (s: string | undefined): boolean => isWorkingShift(s);
 
 // ─── Detection ────────────────────────────────────────────────────────────────
 
+export interface DetectInconsistenciesOptions {
+  lfCountsAsRest?: boolean;
+  customHolidays?: Holiday[];
+  deletedNationalHolidays?: string[];
+  minSundayWorkers?: number;
+  jornadaSettings?: JornadaSettings;
+  fiveByTwoRestMode?: 'strict' | 'flexible';
+  configuredMaxConsecutiveSundays?: number;
+}
+
 export function detectInconsistencies(
   employees:  Employee[],
   year:       number,
   month:      number,    // 0-indexed
   _today?:     Date,
-  options: { lfCountsAsRest?: boolean; customHolidays?: Holiday[] } = {}
+  options: DetectInconsistenciesOptions = {}
 ): Inconsistency[] {
   const results:    Inconsistency[] = [];
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const effectiveSettings = options.jornadaSettings || DEFAULT_JORNADA_SETTINGS;
+  const effectiveMinSunday =
+    typeof options.minSundayWorkers === 'number'
+      ? options.minSundayWorkers
+      : (options.jornadaSettings?.minSundayWorkers ?? DEFAULT_JORNADA_SETTINGS.minSundayWorkers);
+  const effectiveFiveByTwoMode =
+    options.fiveByTwoRestMode ??
+    options.jornadaSettings?.rulesConfig?.fiveByTwoRestMode ??
+    'strict';
+  const configuredMaxSundays =
+    options.configuredMaxConsecutiveSundays ??
+    options.jornadaSettings?.rulesConfig?.maxConsecutiveSundays ??
+    2;
 
   // Previous month work streaks & consecutive Sundays
   const prevWorkStreaks = getPrevMonthWorkStreak(employees, year, month);
@@ -123,7 +149,11 @@ export function detectInconsistencies(
     // folgas mesmo sem sequência longa de dias corridos (ex.: semana
     // do Natal, em que o LF de 25/12 zera a sequência mas não conta
     // como folga semanal).
-    for (const w of auditEmployeeWeeklyRests(emp, year, month, options)) {
+    for (const w of auditEmployeeWeeklyRests(emp, year, month, {
+      lfCountsAsRest: options.lfCountsAsRest,
+      customHolidays: options.customHolidays,
+      fiveByTwoRestMode: effectiveFiveByTwoMode,
+    })) {
       const fixDayNum = w.fixDayIdx !== null ? w.fixDayIdx + 1 : null;
       results.push({
         id: `${emp.id}-weekly-rest-${w.weekStartDate}`,
@@ -170,7 +200,7 @@ export function detectInconsistencies(
         streakIndices = [];
       }
 
-      const maxSundays = maxConsecutiveSundaysOnDate(dateStr);
+      const maxSundays = maxConsecutiveSundaysOnDate(dateStr, configuredMaxSundays);
       if (currentStreak > maxSundays) {
         const domDays = streakIndices.map(d => d + 1).join(', ');
         const detailPrefix = initialStreak > 0 && streakIndices.length < currentStreak
@@ -199,25 +229,43 @@ export function detectInconsistencies(
     }
   }
 
-  // ── Rule 3: Sunday with fewer than 6 CLT workers ────────────────────────
-  const MIN_WORKERS = 6;
-  for (const sunIdx of sundaysThisMonth) {
-    const workers = employees.filter(emp => {
-      if (!isEmployeeActiveInMonth(emp, year, month) || emp.isYoungApprentice || emp.status !== 'active') return false;
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(sunIdx + 1).padStart(2, '0')}`;
-      const s = resolveEffectiveShift(emp, dateStr, monthKey, sunIdx);
-      return isStorePresence(s);
-    });
+  // ── Rule 3 & Rule 4: Cobertura Mínima Dinâmica (Domingo + Turnos do Dia) ─
+  const coverageEvals = evaluateMonthShiftCoverage(employees, year, month, {
+    jornadaSettings: effectiveSettings,
+    minSundayWorkers: effectiveMinSunday,
+    customHolidays: options.customHolidays,
+    deletedNationalHolidays: options.deletedNationalHolidays,
+  });
 
-    if (workers.length < MIN_WORKERS) {
+  for (const dayEval of coverageEvals) {
+    if (dayEval.sundayUnderstaffedWarning) {
+      const { actual, required } = dayEval.sundayUnderstaffedWarning;
       results.push({
-        id:       `team-sun-${sunIdx}`,
+        id:       `team-sun-${dayEval.dayIdx}`,
         empId:    '',
         empName:  'Equipe',
         type:     'sunday_understaffed',
         severity: 'error',
-        detail:   `Domingo dia ${sunIdx + 1}: apenas ${workers.length} CLT${workers.length !== 1 ? 's' : ''} trabalhando (mínimo: ${MIN_WORKERS})`,
-        dayIdx:   sunIdx,
+        detail:   `Domingo dia ${dayEval.dayNum}: apenas ${actual} colaborador${actual !== 1 ? 'es' : ''} trabalhando (mínimo configurado: ${required})`,
+        dayIdx:   dayEval.dayIdx,
+        fix:      null,
+      });
+    }
+
+    if (dayEval.shiftWarnings.length > 0) {
+      const warnCount = dayEval.shiftWarnings.length;
+      const summaryParts = dayEval.shiftWarnings.map(
+        w => `${w.shift} com ${w.actual}/${w.required} (falta${w.deficit > 1 ? 'm' : ''} ${w.deficit})`
+      );
+      const dayFormatted = `${String(dayEval.dayNum).padStart(2, '0')}/${String(month + 1).padStart(2, '0')}`;
+      results.push({
+        id:       `team-shift-${dayEval.dayIdx}`,
+        empId:    '',
+        empName:  'Cobertura de Turnos',
+        type:     'shift_understaffed',
+        severity: 'warning',
+        detail:   `Dia ${dayFormatted} (${dayEval.weekdayLabel}) — ${warnCount} aviso${warnCount > 1 ? 's' : ''} de turno: ${summaryParts.join(' • ')}`,
+        dayIdx:   dayEval.dayIdx,
         fix:      null,
       });
     }
@@ -237,19 +285,25 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   onApplyFix,
   onApplyBulkFixes,
   customHolidays = [],
+  deletedNationalHolidays = [],
   lfCountsAsRest = false,
-  minSundayWorkers = 6,
+  minSundayWorkers,
+  jornadaSettings,
 }) => {
   const [open, setOpen] = useState(false);
+  const resolvedMinSunday =
+    minSundayWorkers ?? jornadaSettings?.minSundayWorkers ?? DEFAULT_JORNADA_SETTINGS.minSundayWorkers;
 
-  // issues re-computed EVERY TIME employees or month changes
-  // — this is the ONLY source of truth; no local "applied" state needed
+  // issues re-computed EVERY TIME employees, month, or parameters change
   const issues = useMemo(
     () => detectInconsistencies(employees, currentMY.year, currentMY.month, today, {
       lfCountsAsRest,
       customHolidays,
+      deletedNationalHolidays,
+      minSundayWorkers: resolvedMinSunday,
+      jornadaSettings,
     }),
-    [employees, currentMY, today, lfCountsAsRest, customHolidays]
+    [employees, currentMY, today, lfCountsAsRest, customHolidays, deletedNationalHolidays, resolvedMinSunday, jornadaSettings]
   );
 
   const errors   = issues.filter(i => i.severity === 'error');
@@ -259,9 +313,9 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
     () => buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
       customHolidays,
       lfCountsAsRest,
-      minSundayWorkers,
+      minSundayWorkers: resolvedMinSunday,
     }).length,
-    [employees, currentMY.year, currentMY.month, customHolidays, lfCountsAsRest, minSundayWorkers]
+    [employees, currentMY.year, currentMY.month, customHolidays, lfCountsAsRest, resolvedMinSunday]
   );
 
   // Auto-close panel when all issues and suggestions are resolved
@@ -275,7 +329,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
   };
 
   const handleApplyAll = () => {
-    const MIN_WORKERS = 6;
+    const MIN_WORKERS = resolvedMinSunday;
     const fixesAppliedPerDay = new Map<number, number>();
     const bulkUpdates: { empId: string, dayIdx: number, newShift: ShiftType }[] = [];
 
@@ -457,6 +511,7 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                         <Icon
                           name={
                             issue.type === 'sunday_understaffed' ? 'group' :
+                            issue.type === 'shift_understaffed'  ? 'schedule' :
                             issue.type === 'consecutive_sunday'  ? 'wb_sunny' :
                             issue.type === 'weekly_rest'         ? 'event_busy' : 'block'
                           }
@@ -471,10 +526,13 @@ export const InconsistencyPanel: React.FC<InconsistencyPanelProps> = ({
                           <span className="text-[11px] font-extrabold text-slate-900 ">
                             {displayName}
                           </span>
-                          <span className={`text-[11px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700`}>
+                          <span className={`text-[11px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded-full ${
+                            issue.type === 'shift_understaffed' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'
+                          }`}>
                             {issue.type === 'consecutive_work' ? '7+ Dias Seguidos' :
                              issue.type === 'weekly_rest' ? 'Folga da Semana Seg–Dom' :
                              issue.type === 'consecutive_sunday' ? 'Domingo 1x1' :
+                             issue.type === 'shift_understaffed' ? 'Cobertura de Turno' :
                              'Dom. Insuficiente'}
                           </span>
                         </div>

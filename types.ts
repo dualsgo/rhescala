@@ -392,6 +392,26 @@ export interface SeasonalShiftPeriod {
   intermediarioHour?: string;
 }
 
+export interface ShiftCoverageTarget {
+  abertura: number;
+  fechamento: number;
+  intermediario?: number;
+}
+
+export interface ShiftCoverageWeekdayOverride extends ShiftCoverageTarget {
+  enabled?: boolean;
+}
+
+export interface ShiftCoverageConfig {
+  enabled: boolean;
+  /** Quando verdadeiro, Jovem Aprendiz também soma no mínimo do turno (padrão: false) */
+  includeApprentices?: boolean;
+  /** Meta mínima padrão para Segunda a Sábado (ex.: Abertura 3, Fechamento 4) */
+  defaultWeekday: ShiftCoverageTarget;
+  /** Exceções opcionais por dia da semana (0=Dom, 1=Seg .. 6=Sáb) */
+  byWeekday?: Partial<Record<0 | 1 | 2 | 3 | 4 | 5 | 6, ShiftCoverageWeekdayOverride>>;
+}
+
 export interface JornadaSettings {
   minSundayWorkers: number;
   shiftHours: {
@@ -411,6 +431,8 @@ export interface JornadaSettings {
   };
   rulesConfig?: ScheduleRulesConfig;
   seasonalPeriods?: SeasonalShiftPeriod[];
+  /** Metas mínimas de cobertura por dia e turno (Abertura / Fechamento / Intermediário) */
+  shiftCoverage?: ShiftCoverageConfig;
 }
 
 export interface OfficialScheduleSnapshot {

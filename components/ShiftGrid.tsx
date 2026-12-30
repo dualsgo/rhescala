@@ -17,6 +17,7 @@ import {
 import { getShiftClassification, isWorkingShift, resolveEffectiveShift, getPrevMonthWorkStreak, getPrevMonthConsecutive, calculateLunches, calculateDetailedLunches, DetailedLunchAssignment } from '../hooks/useScheduleEngine';
 import { countWorkingOnDay, resolveDecisionReason } from '../src/engine/shifts/effective-shift';
 import { getEmployeeCycleMetrics, CycleDayMetric } from '../src/engine/audit/schedule-intelligence';
+import { evaluateMonthShiftCoverage, DayShiftCoverageEvaluation } from '../src/engine/audit/shift-coverage-audit';
 import { OperationalGuideModal } from './OperationalGuideModal';
 import { MobileDayScheduleView } from './MobileDayScheduleView';
 import { MobileFilterDrawer } from './MobileFilterDrawer';
@@ -818,6 +819,16 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     });
     return closed;
   }, [visibleDays, activeMonthEmployees]);
+
+  // Mapa de avaliação de cobertura mínima por dia e turno (Abertura / Fechamento / Intermediário / Domingo)
+  const dayShiftCoverageMap = useMemo<Map<string, DayShiftCoverageEvaluation>>(() => {
+    const evals = evaluateMonthShiftCoverage(employees, currentMY.year, currentMY.month, {
+      jornadaSettings,
+      minSundayWorkers: jornadaSettings.minSundayWorkers,
+      customHolidays,
+    });
+    return new Map(evals.map(ev => [ev.dateStr, ev]));
+  }, [employees, currentMY.year, currentMY.month, jornadaSettings, customHolidays]);
 
   const dailyDetailedLunchesMap = useMemo(() => {
     const map = new Map<string, DetailedLunchAssignment>();
@@ -2189,9 +2200,34 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         <span className={`${effectiveLayoutMode === 'cubes' ? 'text-[15px] font-bold' : 'text-[13px] font-bold'} tabular-nums ${isToday ? 'text-orange-600 dark:text-orange-400 font-black' : 'text-[#17202A] dark:text-zinc-100'}`}>
                           {d.num}
                         </span>
-                        <span className={`text-[11px] font-bold tabular-nums ${effectiveLayoutMode === 'cubes' ? 'px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 mt-0.5' : 'text-zinc-400'}`}>
-                          {stats.hasData ? `T:${stats.total}` : 'T:—'}
-                        </span>
+                        <div className="flex items-center justify-center gap-1 flex-wrap">
+                          <span className={`text-[11px] font-bold tabular-nums ${effectiveLayoutMode === 'cubes' ? 'px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 mt-0.5' : 'text-zinc-400'}`}>
+                            {stats.hasData ? `T:${stats.total}` : 'T:—'}
+                          </span>
+                          {!isReadOnly && !d.isAdjacentMonth && (() => {
+                            const dayCov = dayShiftCoverageMap.get(d.dateStr);
+                            if (!dayCov || dayCov.totalWarningsCount === 0) return null;
+                            const details: string[] = [];
+                            for (const sw of dayCov.shiftWarnings) {
+                              details.push(`${sw.shift}: ${sw.actual}/${sw.required} (falta${sw.deficit > 1 ? 'm' : ''} ${sw.deficit})`);
+                            }
+                            if (dayCov.sundayUnderstaffedWarning) {
+                              const sw = dayCov.sundayUnderstaffedWarning;
+                              details.push(`Domingo: ${sw.actual}/${sw.required} (falta${sw.deficit > 1 ? 'm' : ''} ${sw.deficit})`);
+                            }
+                            const warnLabel = `${dayCov.totalWarningsCount} aviso${dayCov.totalWarningsCount > 1 ? 's' : ''} de cobertura em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}: ${details.join(' • ')}`;
+                            return (
+                              <span
+                                data-day-warnings={dayCov.totalWarningsCount}
+                                title={warnLabel}
+                                aria-label={warnLabel}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] leading-none font-bold tabular-nums"
+                              >
+                                ⚠ {dayCov.totalWarningsCount}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </div>
                     </th>
                   );
@@ -3441,17 +3477,34 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                       {visibleDays.map((d, idx) => {
                         const count = dayCounts[idx] ?? 0;
                         const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
+                        const dayCov = !isReadOnly && !d.isAdjacentMonth ? dayShiftCoverageMap.get(d.dateStr) : undefined;
+                        const requiredForShift = dayCov?.target
+                          ? sd.id === 'Abertura'
+                            ? dayCov.target.abertura
+                            : sd.id === 'Fechamento'
+                            ? dayCov.target.fechamento
+                            : dayCov.target.intermediario ?? 0
+                          : 0;
+                        const shiftWarn = dayCov?.shiftWarnings.find(w => w.shift === sd.id);
+
                         return (
                           <td
                             key={d.dateStr}
+                            data-shift-deficit={shiftWarn ? 'true' : undefined}
                             className={`py-1.5 px-1 text-center text-[11px] tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
-                              count > 0
+                              shiftWarn
+                                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 font-bold ring-1 ring-inset ring-amber-400'
+                                : count > 0
                                 ? 'text-zinc-700 dark:text-zinc-200 font-semibold'
                                 : 'text-zinc-400 dark:text-zinc-600'
-                            } ${isWeekend ? 'bg-zinc-100 dark:bg-zinc-950' : 'bg-white dark:bg-zinc-900'}`}
-                            title={`${count} colaborador(es) no turno ${sd.label} em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}`}
+                            } ${!shiftWarn ? (isWeekend ? 'bg-zinc-100 dark:bg-zinc-950' : 'bg-white dark:bg-zinc-900') : ''}`}
+                            title={
+                              shiftWarn
+                                ? `Aviso no turno ${sd.label} em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}: ${shiftWarn.actual} escalado(s) de no mínimo ${shiftWarn.required} (falta${shiftWarn.deficit > 1 ? 'm' : ''} ${shiftWarn.deficit})`
+                                : `${count} colaborador(es) no turno ${sd.label} em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}${requiredForShift > 0 ? ` (mínimo: ${requiredForShift})` : ''}`
+                            }
                           >
-                            {count}
+                            {shiftWarn ? `${shiftWarn.actual}/${shiftWarn.required}` : count}
                           </td>
                         );
                       })}

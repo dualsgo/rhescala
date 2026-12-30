@@ -119,8 +119,14 @@ function mondayOf(dateStr: string): string {
   return `${y}-${m}-${day}`;
 }
 
-function requiredRestsFor(jornada: '6x1' | '5x2'): number {
-  return jornada === '5x2' ? 2 : 1;
+function requiredRestsFor(
+  jornada: '6x1' | '5x2',
+  fiveByTwoRestMode: 'strict' | 'flexible' = 'strict'
+): number {
+  if (jornada === '5x2') {
+    return fiveByTwoRestMode === 'flexible' ? 1 : 2;
+  }
+  return 1;
 }
 
 /**
@@ -133,10 +139,11 @@ function requiredRestsFor(jornada: '6x1' | '5x2'): number {
 function effectiveRequiredRestsFor(
   jornada: '6x1' | '5x2',
   unavailableDays: number,
-  closedDays: number
+  closedDays: number,
+  fiveByTwoRestMode: 'strict' | 'flexible' = 'strict'
 ): number {
   if (unavailableDays + closedDays >= 2) return 0;
-  return requiredRestsFor(jornada);
+  return requiredRestsFor(jornada, fiveByTwoRestMode);
 }
 
 /**
@@ -486,10 +493,15 @@ export function auditEmployeeWeeklyRests(
   emp: Employee,
   year: number,
   month: number,
-  options: { lfCountsAsRest?: boolean; customHolidays?: Holiday[] } = {}
+  options: {
+    lfCountsAsRest?: boolean;
+    customHolidays?: Holiday[];
+    fiveByTwoRestMode?: 'strict' | 'flexible';
+  } = {}
 ): WeeklyRestViolation[] {
   if (emp.isYoungApprentice) return [];
   const lfCountsAsRest = Boolean(options.lfCountsAsRest);
+  const fiveByTwoRestMode = options.fiveByTwoRestMode ?? 'strict';
   const violations: WeeklyRestViolation[] = [];
 
   for (const week of getMondayWeeksForMonth(year, month, options.customHolidays ?? [])) {
@@ -523,7 +535,12 @@ export function auditEmployeeWeeklyRests(
     // (<= 5 dias disponíveis por 2+ dias de LF/N/A/afastamento): não exige
     // folga semanal (ressalva de >6 dias seguidos segue na regra consecutive_work).
     if (legalAway >= 3) continue;
-    const effectiveRequired = effectiveRequiredRestsFor(jornada, legalAway, closedDays);
+    const effectiveRequired = effectiveRequiredRestsFor(
+      jornada,
+      legalAway,
+      closedDays,
+      fiveByTwoRestMode
+    );
     if (rests >= effectiveRequired) continue;
 
     const sundayInMonth = inMonthDays.find(d => d.isSunday);

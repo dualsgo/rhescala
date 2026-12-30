@@ -157,7 +157,18 @@ const App: React.FC = () => {
     lunchRules: {
       ...DEFAULT_JORNADA_SETTINGS.lunchRules,
       ...(jornadaSettings?.lunchRules || {}),
-    }
+    },
+    shiftCoverage: {
+      ...DEFAULT_JORNADA_SETTINGS.shiftCoverage!,
+      ...(jornadaSettings?.shiftCoverage || {}),
+      defaultWeekday: {
+        ...DEFAULT_JORNADA_SETTINGS.shiftCoverage!.defaultWeekday,
+        ...(jornadaSettings?.shiftCoverage?.defaultWeekday || {}),
+      },
+      byWeekday: {
+        ...(jornadaSettings?.shiftCoverage?.byWeekday || {}),
+      },
+    },
   }), [jornadaSettings]);
 
   const migratedJornadaSettings = useMemo(
@@ -324,19 +335,29 @@ const App: React.FC = () => {
 
   const activeInconsistencies = useMemo(
     () => detectInconsistencies(employees, currentMY.year, currentMY.month, new Date(), {
-      lfCountsAsRest: Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest),
+      lfCountsAsRest: Boolean(migratedJornadaSettings.rulesConfig?.lfCountsAsRest),
       customHolidays,
+      deletedNationalHolidays,
+      minSundayWorkers: migratedJornadaSettings.minSundayWorkers,
+      jornadaSettings: migratedJornadaSettings,
     }),
-    [employees, currentMY, jornadaSettings, customHolidays]
+    [employees, currentMY, migratedJornadaSettings, customHolidays, deletedNationalHolidays]
   );
 
   const activeSuggestionsCount = useMemo(
-    () => buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
-      customHolidays,
-      lfCountsAsRest: Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest),
-      minSundayWorkers: 6,
-    }).length,
-    [employees, currentMY, customHolidays, jornadaSettings]
+    () => {
+      const floorRatio = migratedJornadaSettings.rulesConfig?.coverageMinFloor ?? 0.7;
+      const eligibleCount = employees.filter(
+        e => e.status === 'active' && !e.isYoungApprentice && !isEmployeeHiddenInMonth(e, monthKey)
+      ).length;
+      return buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
+        customHolidays,
+        lfCountsAsRest: Boolean(migratedJornadaSettings.rulesConfig?.lfCountsAsRest),
+        minSundayWorkers: migratedJornadaSettings.minSundayWorkers,
+        minWorkersPerDay: eligibleCount > 0 ? Math.max(1, Math.ceil(eligibleCount * floorRatio)) : undefined,
+      }).length;
+    },
+    [employees, currentMY, monthKey, customHolidays, migratedJornadaSettings]
   );
 
   const [isSaving, setIsSaving] = useState(false);
@@ -1507,7 +1528,7 @@ const App: React.FC = () => {
                       if (isReadOnly) return;
                       setMonthNotes(prev => ({ ...prev, [monthKey]: text }));
                     }}
-                    jornadaSettings={jornadaSettings}
+                    jornadaSettings={migratedJornadaSettings}
                     diffs={scheduleDiffs}
                     onOpenPresetForEmployee={(empId) => {
                       setPresetInitialEmpId(empId);
@@ -1778,8 +1799,29 @@ const App: React.FC = () => {
                return (
                  <div className="max-w-4xl mx-auto mt-6">
                    <JornadaManager 
-                     settings={jornadaSettings}
-                     onUpdate={setJornadaSettings}
+                     settings={migratedJornadaSettings}
+                     onUpdate={(nextSettings) => {
+                       setJornadaSettings(nextSettings);
+                       // Sincroniza diretrizes globais atualizadas com meses já existentes (preservando peakDays específicos de cada mês)
+                       setMonthGuidelines(prev => {
+                         const entries = Object.entries(prev || {});
+                         if (entries.length === 0) return prev;
+                         const updated: Record<string, MonthGuidelines> = {};
+                         for (const [k, g] of entries) {
+                           updated[k] = {
+                             ...g,
+                             minSundayWorkers: nextSettings.minSundayWorkers,
+                             lfCountsAsRest: Boolean(nextSettings.rulesConfig?.lfCountsAsRest),
+                             fiveByTwoRestMode: nextSettings.rulesConfig?.fiveByTwoRestMode ?? g.fiveByTwoRestMode,
+                             coverageMinFloor: nextSettings.rulesConfig?.coverageMinFloor ?? g.coverageMinFloor,
+                             coverageTargetCap: nextSettings.rulesConfig?.coverageTargetCap ?? g.coverageTargetCap,
+                             estoqueFixedOffEnabled: Boolean(nextSettings.rulesConfig?.estoqueFixedSundayOff?.enabled),
+                             prioritizeSeasonalRestOnPeaks: nextSettings.rulesConfig?.prioritizeSeasonalRestOnPeaks ?? g.prioritizeSeasonalRestOnPeaks,
+                           };
+                         }
+                         return updated;
+                       });
+                     }}
                      onClose={() => setCurrentView('grid')}
                      isReadOnly={isReadOnly}
                    />
@@ -1975,8 +2017,10 @@ const App: React.FC = () => {
             issues={activeInconsistencies}
             allocationReport={lastAllocationReport}
             customHolidays={customHolidays}
-            lfCountsAsRest={Boolean(jornadaSettings?.rulesConfig?.lfCountsAsRest)}
-            minSundayWorkers={6}
+            deletedNationalHolidays={deletedNationalHolidays}
+            lfCountsAsRest={Boolean(migratedJornadaSettings.rulesConfig?.lfCountsAsRest)}
+            minSundayWorkers={migratedJornadaSettings.minSundayWorkers}
+            jornadaSettings={migratedJornadaSettings}
             onSelectDay={(idx) => {
               setSelectedDayIdx(idx);
               setCurrentView('grid');

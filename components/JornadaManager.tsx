@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
-import { JornadaSettings, ScheduleRulesConfig, SeasonalShiftPeriod } from '../types';
-import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES } from '../src/engine/config/schedule-constants';
+import { JornadaSettings, ScheduleRulesConfig, SeasonalShiftPeriod, ShiftCoverageConfig, ShiftCoverageWeekdayOverride } from '../types';
+import { DEFAULT_JORNADA_SETTINGS, DEFAULT_SCHEDULE_RULES, DEFAULT_SHIFT_COVERAGE_CONFIG } from '../src/engine/config/schedule-constants';
 import { resolveRulesConfig } from '../src/engine/config/guidelines';
 import { useDialog } from '../contexts/DialogContext';
 import { Icon } from './Icon';
@@ -23,7 +23,75 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
   const [localSettings, setLocalSettings] = useState<JornadaSettings>(() => ({
     ...settings,
     rulesConfig: resolveRulesConfig(settings),
+    shiftCoverage: {
+      ...DEFAULT_SHIFT_COVERAGE_CONFIG,
+      ...(settings.shiftCoverage || {}),
+      defaultWeekday: {
+        ...DEFAULT_SHIFT_COVERAGE_CONFIG.defaultWeekday,
+        ...(settings.shiftCoverage?.defaultWeekday || {}),
+      },
+      byWeekday: {
+        ...(settings.shiftCoverage?.byWeekday || {}),
+      },
+    },
   }));
+
+  const shiftCoverage: ShiftCoverageConfig = localSettings.shiftCoverage || {
+    ...DEFAULT_SHIFT_COVERAGE_CONFIG,
+    defaultWeekday: { ...DEFAULT_SHIFT_COVERAGE_CONFIG.defaultWeekday },
+    byWeekday: {},
+  };
+
+  const updateShiftCoverage = (patch: Partial<ShiftCoverageConfig>) => {
+    setLocalSettings(prev => {
+      const current = prev.shiftCoverage || {
+        ...DEFAULT_SHIFT_COVERAGE_CONFIG,
+        defaultWeekday: { ...DEFAULT_SHIFT_COVERAGE_CONFIG.defaultWeekday },
+        byWeekday: {},
+      };
+      return {
+        ...prev,
+        shiftCoverage: {
+          ...current,
+          ...patch,
+        },
+      };
+    });
+  };
+
+  const toggleWeekdayCoverageOverride = (dow: 0 | 1 | 2 | 3 | 4 | 5 | 6) => {
+    const existing = shiftCoverage.byWeekday?.[dow];
+    const nextByWeekday = { ...(shiftCoverage.byWeekday || {}) };
+    if (existing && existing.enabled !== false) {
+      delete nextByWeekday[dow];
+    } else {
+      nextByWeekday[dow] = {
+        enabled: true,
+        abertura: shiftCoverage.defaultWeekday.abertura,
+        fechamento: shiftCoverage.defaultWeekday.fechamento,
+        intermediario: shiftCoverage.defaultWeekday.intermediario ?? 0,
+      };
+    }
+    updateShiftCoverage({ byWeekday: nextByWeekday });
+  };
+
+  const patchWeekdayCoverageOverride = (
+    dow: 0 | 1 | 2 | 3 | 4 | 5 | 6,
+    patch: Partial<ShiftCoverageWeekdayOverride>
+  ) => {
+    const current = shiftCoverage.byWeekday?.[dow] || {
+      enabled: true,
+      abertura: shiftCoverage.defaultWeekday.abertura,
+      fechamento: shiftCoverage.defaultWeekday.fechamento,
+      intermediario: 0,
+    };
+    updateShiftCoverage({
+      byWeekday: {
+        ...(shiftCoverage.byWeekday || {}),
+        [dow]: { ...current, ...patch, enabled: true },
+      },
+    });
+  };
 
   const handleRestoreDefaults = async () => {
     const confirmed = await showDialog({
@@ -253,8 +321,259 @@ export const JornadaManager: React.FC<JornadaManagerProps> = ({
                 </span>
               </div>
               <p className="mt-4 text-xs text-slate-500 dark:text-slate-400 italic">
-                A folga alternada só será concedida se houver mais colaboradores disponíveis do que este valor.
+                A folga alternada e a Central de Alertas utilizam exatamente este valor vivo (sem padrão fixo oculto).
               </p>
+            </div>
+          </section>
+
+          {/* Alertas de Cobertura por Dia e Turno (Abertura / Fechamento / Intermediário) */}
+          <section data-testid="shift-coverage-settings">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-[#F1F4F8] dark:bg-slate-800 text-[#17202A] dark:text-slate-200 rounded-lg flex items-center justify-center border border-[#E2E6EC] dark:border-slate-700">
+                  <Icon name="groups" className="text-base" />
+                </div>
+                <h3 className="text-[15px] font-bold text-[#17202A] dark:text-slate-200">
+                  Alertas de cobertura mínima por dia e turno
+                </h3>
+              </div>
+              <span className="text-xs text-[#5B6774] dark:text-slate-400">
+                Gera aviso no cabeçalho do dia, no rodapé da grade e na Central de Alertas
+              </span>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-6 border border-[#E2E6EC] dark:border-slate-800 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[13px] font-semibold text-[#17202A] dark:text-slate-100 block">
+                    Ativar alertas mínimos por turno (ex.: Abertura 3, Fechamento 4)
+                  </span>
+                  <span className="text-xs text-[#5B6774] dark:text-slate-400">
+                    Sinaliza automaticamente os dias que tiverem 1 ou mais turnos abaixo do efetivo mínimo parametrizado (ignora dias de Loja Fechada).
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Ativar alertas mínimos por turno"
+                  disabled={isReadOnly}
+                  checked={Boolean(shiftCoverage.enabled)}
+                  onChange={(e) => updateShiftCoverage({ enabled: e.target.checked })}
+                  className="w-5 h-5 accent-orange-500 cursor-pointer shrink-0"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#E2E6EC] dark:border-slate-700/70">
+                <div>
+                  <label className="block text-xs font-semibold text-[#17202A] dark:text-slate-200 mb-1">
+                    Mínimo Abertura (Seg–Sáb)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    aria-label="Mínimo Abertura"
+                    disabled={isReadOnly}
+                    value={shiftCoverage.defaultWeekday.abertura}
+                    onChange={(e) =>
+                      updateShiftCoverage({
+                        defaultWeekday: {
+                          ...shiftCoverage.defaultWeekday,
+                          abertura: Math.max(0, parseInt(e.target.value, 10) || 0),
+                        },
+                      })
+                    }
+                    className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#17202A] dark:text-slate-200 mb-1">
+                    Mínimo Fechamento (Seg–Sáb)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    aria-label="Mínimo Fechamento"
+                    disabled={isReadOnly}
+                    value={shiftCoverage.defaultWeekday.fechamento}
+                    onChange={(e) =>
+                      updateShiftCoverage({
+                        defaultWeekday: {
+                          ...shiftCoverage.defaultWeekday,
+                          fechamento: Math.max(0, parseInt(e.target.value, 10) || 0),
+                        },
+                      })
+                    }
+                    className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#17202A] dark:text-slate-200 mb-1">
+                    Mínimo Intermediário (opcional)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    aria-label="Mínimo Intermediário"
+                    disabled={isReadOnly}
+                    value={shiftCoverage.defaultWeekday.intermediario ?? 0}
+                    onChange={(e) =>
+                      updateShiftCoverage({
+                        defaultWeekday: {
+                          ...shiftCoverage.defaultWeekday,
+                          intermediario: Math.max(0, parseInt(e.target.value, 10) || 0),
+                        },
+                      })
+                    }
+                    className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 pt-3 border-t border-[#E2E6EC] dark:border-slate-700/70 cursor-pointer">
+                <div>
+                  <span className="text-xs font-semibold text-[#17202A] dark:text-slate-200 block">
+                    Contar Jovem Aprendiz no mínimo do turno
+                  </span>
+                  <span className="text-xs text-[#5B6774] dark:text-slate-400">
+                    Desativado por padrão (conta apenas equipe efetiva CLT e Sazonal).
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Contar Jovem Aprendiz no mínimo do turno"
+                  disabled={isReadOnly}
+                  checked={Boolean(shiftCoverage.includeApprentices)}
+                  onChange={(e) => updateShiftCoverage({ includeApprentices: e.target.checked })}
+                  className="w-4 h-4 accent-orange-500"
+                />
+              </label>
+
+              {/* Exceções opcionais por dia da semana (ex.: Sex/Sáb com meta maior ou Domingo por turno) */}
+              <div className="pt-3 border-t border-[#E2E6EC] dark:border-slate-700/70 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <span className="text-xs font-semibold text-[#17202A] dark:text-slate-200">
+                    Metas diferenciadas por dia da semana (opcional)
+                  </span>
+                  <span className="text-xs text-[#5B6774] dark:text-slate-400">
+                    Clique em um dia para definir Abertura/Fechamento específicos (ex.: Sexta ou Sábado)
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { dow: 1, label: 'Segunda' },
+                      { dow: 2, label: 'Terça' },
+                      { dow: 3, label: 'Quarta' },
+                      { dow: 4, label: 'Quinta' },
+                      { dow: 5, label: 'Sexta' },
+                      { dow: 6, label: 'Sábado' },
+                      { dow: 0, label: 'Domingo' },
+                    ] as const
+                  ).map(({ dow, label }) => {
+                    const isCustom = Boolean(
+                      shiftCoverage.byWeekday?.[dow] && shiftCoverage.byWeekday[dow]?.enabled !== false
+                    );
+                    return (
+                      <button
+                        key={dow}
+                        type="button"
+                        disabled={isReadOnly}
+                        aria-pressed={isCustom}
+                        onClick={() => toggleWeekdayCoverageOverride(dow)}
+                        className={`px-3 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors ${
+                          isCustom
+                            ? 'bg-orange-500 border-orange-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border-[#E2E6EC] dark:border-slate-700 text-[#5B6774] dark:text-slate-300 hover:bg-[#EFF3F8]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {Object.entries(shiftCoverage.byWeekday || {})
+                  .filter(([, ov]) => ov && ov.enabled !== false)
+                  .map(([dowKey, ov]) => {
+                    const dow = Number(dowKey) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+                    const dayNames = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+                    if (!ov) return null;
+                    return (
+                      <div
+                        key={dow}
+                        data-testid={`weekday-override-${dow}`}
+                        className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-[#E2E6EC] dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                      >
+                        <div className="flex items-center justify-between sm:block">
+                          <span className="text-xs font-bold text-[#17202A] dark:text-slate-100 block">
+                            {dayNames[dow]}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => toggleWeekdayCoverageOverride(dow)}
+                            className="text-xs text-red-600 hover:underline mt-0.5"
+                          >
+                            Remover exceção
+                          </button>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#5B6774] mb-1">Abertura</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={30}
+                            disabled={isReadOnly}
+                            aria-label={`Mínimo Abertura ${dayNames[dow]}`}
+                            value={ov.abertura}
+                            onChange={(e) =>
+                              patchWeekdayCoverageOverride(dow, {
+                                abertura: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              })
+                            }
+                            className="w-full min-h-[34px] bg-[#F7F8FA] dark:bg-slate-800 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#5B6774] mb-1">Fechamento</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={30}
+                            disabled={isReadOnly}
+                            aria-label={`Mínimo Fechamento ${dayNames[dow]}`}
+                            value={ov.fechamento}
+                            onChange={(e) =>
+                              patchWeekdayCoverageOverride(dow, {
+                                fechamento: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              })
+                            }
+                            className="w-full min-h-[34px] bg-[#F7F8FA] dark:bg-slate-800 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#5B6774] mb-1">Intermediário</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={30}
+                            disabled={isReadOnly}
+                            aria-label={`Mínimo Intermediário ${dayNames[dow]}`}
+                            value={ov.intermediario ?? 0}
+                            onChange={(e) =>
+                              patchWeekdayCoverageOverride(dow, {
+                                intermediario: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              })
+                            }
+                            className="w-full min-h-[34px] bg-[#F7F8FA] dark:bg-slate-800 border border-[#E2E6EC] dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums text-[#17202A] dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
             </div>
           </section>
 

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { AllocationReport, Employee, Holiday, MonthYear, ShiftType } from '../types';
+import { AllocationReport, Employee, Holiday, JornadaSettings, MonthYear, ShiftType } from '../types';
 import { Icon } from './Icon';
 import { detectInconsistencies, Inconsistency } from './InconsistencyPanel';
 import { ScheduleSuggestionsList } from './ScheduleSuggestionsList';
 import { buildScheduleSuggestions } from '../src/engine/audit/schedule-intelligence';
+import { DEFAULT_JORNADA_SETTINGS } from '../src/engine/config/schedule-constants';
 
 interface InconsistencyModalProps {
   isOpen: boolean;
@@ -17,8 +18,10 @@ interface InconsistencyModalProps {
   onApplyFix: (empId: string, dayIdx: number, shift: ShiftType) => void;
   onApplyBulkFixes: (updates: { empId: string; dayIdx: number; newShift: ShiftType }[]) => void;
   customHolidays?: Holiday[];
+  deletedNationalHolidays?: string[];
   lfCountsAsRest?: boolean;
   minSundayWorkers?: number;
+  jornadaSettings?: JornadaSettings;
 }
 
 const SEVERITY_RANK: Record<Inconsistency['type'], number> = {
@@ -26,6 +29,7 @@ const SEVERITY_RANK: Record<Inconsistency['type'], number> = {
   weekly_rest: 1,
   consecutive_sunday: 2,
   sunday_understaffed: 3,
+  shift_understaffed: 4,
 };
 
 export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
@@ -40,12 +44,16 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
   onApplyFix,
   onApplyBulkFixes,
   customHolidays = [],
+  deletedNationalHolidays = [],
   lfCountsAsRest = false,
-  minSundayWorkers = 6,
+  minSundayWorkers,
+  jornadaSettings,
 }) => {
-  const [filterType, setFilterType] = useState<'all' | 'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'consecutive_work' | 'weekly_rest' | 'consecutive_sunday' | 'sunday_understaffed' | 'shift_understaffed'>('all');
   const [activeSection, setActiveSection] = useState<'alerts' | 'suggestions'>('alerts');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const resolvedMinSunday =
+    minSundayWorkers ?? jornadaSettings?.minSundayWorkers ?? DEFAULT_JORNADA_SETTINGS.minSundayWorkers;
 
   // P0.2: Fonte única de contagem compartilhada com o badge do Header (zero divergência)
   const rawIssues = useMemo(
@@ -54,8 +62,11 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
       detectInconsistencies(employees, currentMY.year, currentMY.month, today, {
         lfCountsAsRest,
         customHolidays,
+        deletedNationalHolidays,
+        minSundayWorkers: resolvedMinSunday,
+        jornadaSettings,
       }),
-    [externalIssues, employees, currentMY, today, lfCountsAsRest, customHolidays]
+    [externalIssues, employees, currentMY, today, lfCountsAsRest, customHolidays, deletedNationalHolidays, resolvedMinSunday, jornadaSettings]
   );
 
   // P3: Ordenado estritamente por gravidade (CLT >7d -> Folga 5x2 -> Domingo 1x1 -> Piso domingo)
@@ -74,9 +85,9 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
       buildScheduleSuggestions(employees, currentMY.year, currentMY.month, {
         customHolidays,
         lfCountsAsRest,
-        minSundayWorkers,
+        minSundayWorkers: resolvedMinSunday,
       }).length,
-    [employees, currentMY, customHolidays, lfCountsAsRest, minSundayWorkers]
+    [employees, currentMY, customHolidays, lfCountsAsRest, resolvedMinSunday]
   );
 
   const filteredIssues = useMemo(() => {
@@ -125,6 +136,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
   const weeklyRestIssuesCount = issues.filter(i => i.type === 'weekly_rest').length;
   const sundayIssuesCount = issues.filter(i => i.type === 'consecutive_sunday').length;
   const understaffedCount = issues.filter(i => i.type === 'sunday_understaffed').length;
+  const shiftCoverageCount = issues.filter(i => i.type === 'shift_understaffed').length;
 
   if (!isOpen) return null;
 
@@ -153,7 +165,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
   };
 
   const handleApplyAll = () => {
-    const MIN_WORKERS = 6;
+    const MIN_WORKERS = resolvedMinSunday;
     const fixesAppliedPerDay = new Map<number, number>();
     const bulkUpdates: { empId: string; dayIdx: number; newShift: ShiftType }[] = [];
 
@@ -355,6 +367,18 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                 <span className="w-2 h-2 rounded-full bg-slate-500 inline-block" />
                 Piso de domingo ({understaffedCount})
               </button>
+              <button
+                type="button"
+                onClick={() => setFilterType('shift_understaffed')}
+                className={`px-3 min-h-[32px] rounded-lg text-xs font-semibold tabular-nums transition-colors flex items-center gap-1.5 whitespace-nowrap border ${
+                  filterType === 'shift_understaffed'
+                    ? 'bg-amber-600 border-amber-700 text-white'
+                    : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:bg-[#EFF3F8]'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+                Turnos do dia ({shiftCoverageCount})
+              </button>
             </div>
           )}
         </div>
@@ -367,7 +391,7 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
               currentMY={currentMY}
               customHolidays={customHolidays}
               lfCountsAsRest={lfCountsAsRest}
-              minSundayWorkers={minSundayWorkers}
+              minSundayWorkers={resolvedMinSunday}
               onApplyFix={onApplyFix}
               onSelectDay={onSelectDay}
             />
@@ -460,6 +484,8 @@ export const InconsistencyModal: React.FC<InconsistencyModalProps> = ({
                                         ? 'Semana Seg–Dom (faltam folgas)'
                                         : issue.type === 'consecutive_sunday'
                                         ? 'Domingo 1x1'
+                                        : issue.type === 'shift_understaffed'
+                                        ? 'Cobertura por dia e turno'
                                         : 'Piso de domingo'}
                                     </span>
                                   </div>
