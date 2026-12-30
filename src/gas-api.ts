@@ -1,6 +1,16 @@
+import { Employee } from '../types';
+import {
+    computeRelationalEmployeeDelta,
+    getRelationalBaseline,
+    isRelationalDeltaEmpty,
+    resetRelationalBaseline,
+    setRelationalBaseline,
+} from './services/relationalEmployeeSync';
+
 declare const google: any;
 
 const STORAGE_KEY_API_URL = 'escala_gas_api_url';
+const EMPLOYEES_STORAGE_KEY = 'riHappyEmployeesData';
 
 /**
  * Retorna a URL do GAS configurada pelo usuário (salva no localStorage).
@@ -34,6 +44,7 @@ export function setConfiguredApiUrl(url: string): void {
  * Remove a configuração (para trocar de loja/planilha).
  */
 export function clearConfiguredApiUrl(): void {
+    resetRelationalBaseline();
     localStorage.removeItem(STORAGE_KEY_API_URL);
 }
 
@@ -61,6 +72,28 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
  * Adapter para chamadas ao servidor Google Apps Script via fetch.
  * A URL do Web App é configurada pelo usuário na tela de setup.
  */
+export interface GasSetOptions {
+    allowShrink?: boolean;
+}
+
+export interface CloudEmployeeHistoryEntry {
+    source: 'Database' | 'Vault_Snapshots' | 'Colaboradores_v3';
+    updatedAt: string;
+    hash: string;
+    employeeCount: number;
+    employees: any[];
+}
+
+export interface RelationalMigrationResult {
+    success: boolean;
+    migratedNow?: boolean;
+    totalEmployees?: number;
+    totalMonthRows?: number;
+    storageVersion?: string;
+    legacyBackend?: boolean;
+    error?: string;
+}
+
 export const apiStore = {
     async get(key: string): Promise<any> {
         const url = getConfiguredApiUrl();
@@ -75,19 +108,81 @@ export const apiStore = {
                 redirect: 'follow',
             });
             if (!response.ok) throw new Error(`Erro na API: ${response.statusText}`);
-            return await response.json();
+            const data = await response.json();
+            if (
+                data &&
+                typeof data === 'object' &&
+                !Array.isArray(data) &&
+                (data.__gasError === true ||
+                    (typeof data.error === 'string' && Object.keys(data).every((k) => k === 'error' || k === '__gasError')))
+            ) {
+                throw new Error(data.error || 'Erro interno ao ler dados da Planilha Google.');
+            }
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(data)) {
+                setRelationalBaseline(data as Employee[]);
+            }
+            return data;
         } catch (e) {
             console.error(`Erro ao buscar ${key}:`, e);
             throw e;
         }
     },
 
-    async set(key: string, value: any): Promise<void> {
+    async set(key: string, value: any, options?: GasSetOptions): Promise<void> {
         const url = getConfiguredApiUrl();
         if (!url) return;
 
+        const shrinkSuffix = options?.allowShrink ? '&allowShrink=true' : '';
         try {
-            const response = await fetchWithTimeout(`${url}?key=${encodeURIComponent(key)}`, {
+            // Para colaboradores (riHappyEmployeesData), utiliza o protocolo relacional v3 por ID
+            // (`?action=upsert_employees`), enviando SOMENTE as linhas alteradas nas abas `Colaboradores` e `Escalas_Mensais`.
+            // Se a planilha ainda estiver com Código.gs antigo ("Key not provided"), faz fallback transparente!
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value)) {
+                const baseline = getRelationalBaseline();
+                const delta = computeRelationalEmployeeDelta(baseline, value as Employee[], {
+                    allowShrink: options?.allowShrink,
+                });
+
+                if (isRelationalDeltaEmpty(delta)) {
+                    return;
+                }
+
+                const v3Resp = await fetchWithTimeout(`${url}?action=upsert_employees${shrinkSuffix}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(delta),
+                    redirect: 'follow',
+                });
+                if (!v3Resp.ok) throw new Error(`Erro na API: ${v3Resp.statusText}`);
+
+                const v3Text = typeof v3Resp.text === 'function' ? await v3Resp.text() : '';
+                let needsLegacyFallback = false;
+                if (v3Text) {
+                    try {
+                        const parsed = JSON.parse(v3Text);
+                        if (
+                            parsed &&
+                            typeof parsed.error === 'string' &&
+                            parsed.error.includes('Key not provided')
+                        ) {
+                            needsLegacyFallback = true;
+                        } else if (parsed && (parsed.success === false || typeof parsed.error === 'string')) {
+                            throw new Error(parsed.error || 'Falha retornada pelo servidor ao salvar colaboradores.');
+                        }
+                    } catch (parseErr) {
+                        if (!(parseErr instanceof SyntaxError)) {
+                            throw parseErr;
+                        }
+                    }
+                }
+
+                if (!needsLegacyFallback) {
+                    setRelationalBaseline(value as Employee[]);
+                    return;
+                }
+            }
+
+            const response = await fetchWithTimeout(`${url}?key=${encodeURIComponent(key)}${shrinkSuffix}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(value),
@@ -110,6 +205,9 @@ export const apiStore = {
                         throw parseErr;
                     }
                 }
+            }
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value)) {
+                setRelationalBaseline(value as Employee[]);
             }
         } catch (e) {
             console.error(`Erro ao salvar ${key}:`, e);
@@ -210,6 +308,81 @@ export const apiStore = {
         } catch (e) {
             console.error('Erro na limpeza:', e);
             return { success: false, error: 'Falha ao realizar limpeza.' };
+        }
+    },
+
+    async getHistory(key = 'riHappyEmployeesData'): Promise<{
+        success: boolean;
+        versions: CloudEmployeeHistoryEntry[];
+        legacyBackend?: boolean;
+        error?: string;
+    }> {
+        const url = getConfiguredApiUrl();
+        if (!url) {
+            return { success: false, versions: [], error: 'URL da Planilha não configurada.' };
+        }
+        try {
+            const response = await fetchWithTimeout(
+                `${url}?action=history&key=${encodeURIComponent(key)}`,
+                { method: 'GET', redirect: 'follow' }
+            );
+            if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
+            const parsed = await response.json();
+            if (parsed && parsed.status === 'ok' && !Array.isArray(parsed.versions)) {
+                // Backend Código.gs legado (anterior à action=history) respondeu o ping padrão
+                return { success: true, versions: [], legacyBackend: true };
+            }
+            if (parsed && Array.isArray(parsed.versions)) {
+                return { success: true, versions: parsed.versions };
+            }
+            return { success: false, versions: [], error: parsed?.error || 'Resposta inesperada do servidor.' };
+        } catch (e) {
+            return {
+                success: false,
+                versions: [],
+                error: e instanceof Error ? e.message : 'Falha ao consultar histórico da planilha.',
+            };
+        }
+    },
+
+    async migrateRelational(currentEmployees?: Employee[]): Promise<RelationalMigrationResult> {
+        const url = getConfiguredApiUrl();
+        if (!url) {
+            return { success: false, error: 'URL da Planilha não configurada.' };
+        }
+        try {
+            const response = await fetchWithTimeout(`${url}?action=migrate_relational`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    seedEmployees: Array.isArray(currentEmployees) ? currentEmployees : undefined,
+                }),
+                redirect: 'follow',
+            });
+            if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
+            const parsed = await response.json();
+            if (parsed && typeof parsed.error === 'string' && parsed.error.includes('Key not provided')) {
+                return {
+                    success: false,
+                    legacyBackend: true,
+                    error: 'A planilha ainda está executando o Código.gs antigo. Copie o Código.gs v3.0, cole no Apps Script e publique uma Nova Versão.',
+                };
+            }
+            if (parsed && parsed.success) {
+                if (Array.isArray(currentEmployees)) {
+                    setRelationalBaseline(currentEmployees);
+                }
+                return parsed as RelationalMigrationResult;
+            }
+            return {
+                success: false,
+                error: parsed?.error || 'Não foi possível estruturar as abas relacionais.',
+            };
+        } catch (e) {
+            return {
+                success: false,
+                error: e instanceof Error ? e.message : 'Falha de conexão com a planilha.',
+            };
         }
     }
 };

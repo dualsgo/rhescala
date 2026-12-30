@@ -2,7 +2,12 @@ import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallba
 import { Employee, ShiftType, MonthYear, Holiday, JornadaSettings, ScheduleDiffItem, TacticalDisplayMode, ProtectedDaysConfig, DECISION_REASON_LABELS } from '../types';
 import { Icon } from './Icon';
 import { SHIFT_HOURS, buildHolidaySet, getNationalHolidays, getShortName, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS, isEmployeeActiveInMonth, isEmployeeHiddenInMonth, isEmployeeEligibleForMonth, PLACEHOLDER_EMPLOYEE_ID, normalizeProtectedDaysConfig, getTacticalLabel, getTacticalEmoji } from '../constants';
-import { FIVE_BY_TWO_EFFECTIVE_DATE, getEffectiveJornadaOnDate, SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE } from '../src/engine/config/schedule-constants';
+import {
+  FIVE_BY_TWO_EFFECTIVE_DATE,
+  getEffectiveJornadaOnDate,
+  SUNDAY_ONE_BY_ONE_EFFECTIVE_DATE,
+  diagnoseEmployeeMonthVisibility,
+} from '../src/engine/config/schedule-constants';
 import {
   getFiveByTwoWeeksForMonth,
   evaluateEmployeeFiveByTwoWindow,
@@ -147,6 +152,17 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   const hiddenEmployeesInMonth = useMemo(() => {
     return eligibleEmployeesInMonth.filter(e => isEmployeeHiddenInMonth(e, monthKey));
   }, [eligibleEmployeesInMonth, monthKey]);
+
+  const outOfScopeEmployeesInMonth = useMemo(() => {
+    return employees
+      .filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID && !e.deletedAt && !isEmployeeEligibleForMonth(e, currentMY.year, currentMY.month))
+      .map(emp => ({
+        emp,
+        diagnosis: diagnoseEmployeeMonthVisibility(emp, currentMY.year, currentMY.month),
+      }));
+  }, [employees, currentMY.year, currentMY.month]);
+
+  const totalNonVisibleCount = hiddenEmployeesInMonth.length + outOfScopeEmployeesInMonth.length;
 
   const [hasScrolled, setHasScrolled] = useState(false);
   const [isHorizontallyScrolled, setIsHorizontallyScrolled] = useState(false);
@@ -386,7 +402,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   useEffect(() => {
     if (mobileCarouselRef.current) {
       const activeEl = mobileCarouselRef.current.children[selectedDayIdx] as HTMLElement;
-      if (activeEl) {
+      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
         activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
       }
     }
@@ -3517,6 +3533,33 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         </div>
       </div>
 
+      {/* Barra de Transparência Anti-"Sumiço Visual": avisa sempre que houver cadastros ocultos ou fora de vigência no mês */}
+      {!isReadOnly && totalNonVisibleCount > 0 && (
+        <div
+          data-testid="grid-non-visible-employees-banner"
+          className="mt-2 px-3.5 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/50 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-medium">
+            <Icon name="visibility_off" className="text-sm text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              <strong>{totalNonVisibleCount}</strong>{' '}
+              {totalNonVisibleCount === 1 ? 'colaborador cadastrado não aparece' : 'colaboradores cadastrados não aparecem'} na grade deste mês
+              {hiddenEmployeesInMonth.length > 0 ? ` (${hiddenEmployeesInMonth.length} oculto${hiddenEmployeesInMonth.length > 1 ? 's' : ''}` : ' ('}
+              {hiddenEmployeesInMonth.length > 0 && outOfScopeEmployeesInMonth.length > 0 ? ' • ' : ''}
+              {outOfScopeEmployeesInMonth.length > 0 ? `${outOfScopeEmployeesInMonth.length} fora de vigência/desativado${outOfScopeEmployeesInMonth.length > 1 ? 's' : ''}` : ''}
+              {')'}. Os dados continuam salvos no banco.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowVisibilityModal(true)}
+            className="px-3 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 hover:bg-amber-100/60 font-bold text-xs transition-colors shrink-0"
+          >
+            Ver motivos / Reexibir
+          </button>
+        </div>
+      )}
+
       {/* Recados Box in UI */}
       {showNotes && (
         <div className="bg-white dark:bg-zinc-950 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm mt-2">
@@ -3670,6 +3713,42 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     ))}
                 </div>
               </div>
+
+              {/* Seção 3: Fora de vigência contratual ou desativados neste mês (transparência contra sumiço visual) */}
+              {outOfScopeEmployeesInMonth.length > 0 && (
+                <div className="space-y-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                    <Icon name="event_busy" className="text-sm" />
+                    <span>Fora de Vigência / Desativados neste Mês ({outOfScopeEmployeesInMonth.length})</span>
+                  </span>
+                  <div className="divide-y divide-zinc-100 dark:divide-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-zinc-50/70 dark:bg-zinc-900/60 overflow-hidden">
+                    {outOfScopeEmployeesInMonth.map(({ emp, diagnosis }) => (
+                      <div key={emp.id} className="p-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200 truncate block">
+                            {emp.name}
+                          </span>
+                          <span className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold block">
+                            {diagnosis.reasonLabel}
+                          </span>
+                        </div>
+                        {onEditEmployee && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowVisibilityModal(false);
+                              onEditEmployee(emp.id);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:border-orange-400 text-[11px] font-bold shrink-0"
+                          >
+                            Ver Cadastro
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Modal Footer */}

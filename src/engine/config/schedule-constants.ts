@@ -370,7 +370,7 @@ export function getDefaultHourForDay(emp: Employee, isHoliday: boolean, isSunday
  * Verifica se o colaborador está oculto globalmente ou especificamente no mês de referência.
  */
 export function isEmployeeHiddenInMonth(emp: Employee | undefined | null, monthKey?: string): boolean {
-  if (!emp) return true;
+  if (!emp || emp.deletedAt) return true;
   if (emp.isHidden) return true;
   if (monthKey && emp.hiddenMonths?.[monthKey]) return true;
   return false;
@@ -378,10 +378,10 @@ export function isEmployeeHiddenInMonth(emp: Employee | undefined | null, monthK
 
 /**
  * Verifica se o colaborador está contratualmente elegível para o mês (ativo, período de admissão/demissão válido e com turnos válidos).
- * Não considera o status de ocultação (para permitir listar em controles de reexibição).
+ * Não considera o status de ocultação (para permitir listar em controles de reexibição), mas exclui itens na Lixeira (deletedAt).
  */
 export function isEmployeeEligibleForMonth(emp: Employee | undefined | null, year: number, month: number): boolean {
-  if (!emp) return false;
+  if (!emp || emp.deletedAt) return false;
 
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const firstDayStr = `${monthKey}-01`;
@@ -434,12 +434,130 @@ export function isEmployeeActiveInMonth(emp: Employee | undefined | null, year: 
   return isEmployeeEligibleForMonth(emp, year, month);
 }
 
+export type EmployeeInvisibilityCode =
+  | 'visible'
+  | 'deleted_trash'
+  | 'hidden_month'
+  | 'hidden_global'
+  | 'inactive_status'
+  | 'before_hired_date'
+  | 'after_fired_date'
+  | 'all_shifts_na';
+
+export interface EmployeeInvisibilityDiagnosis {
+  visible: boolean;
+  code: EmployeeInvisibilityCode;
+  reasonLabel: string;
+  canQuickUnhide: boolean;
+}
+
+function formatIsoToBrShort(iso?: string): string {
+  if (!iso) return '';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return iso;
+}
+
+/**
+ * Diagnostica de forma transparente por que um colaborador cadastrado não está aparecendo na grade do mês atual.
+ * Evita que filtros contratuais ou ocultação manual sejam confundidos com perda de dados.
+ */
+export function diagnoseEmployeeMonthVisibility(
+  emp: Employee | undefined | null,
+  year: number,
+  month: number
+): EmployeeInvisibilityDiagnosis {
+  if (!emp) {
+    return { visible: false, code: 'deleted_trash', reasonLabel: 'Registro inválido', canQuickUnhide: false };
+  }
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const firstDayStr = `${monthKey}-01`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const lastDayStr = `${monthKey}-${String(daysInMonth).padStart(2, '0')}`;
+
+  if (emp.deletedAt) {
+    return {
+      visible: false,
+      code: 'deleted_trash',
+      reasonLabel: `Na Lixeira desde ${formatIsoToBrShort(emp.deletedAt)}`,
+      canQuickUnhide: false,
+    };
+  }
+
+  if (emp.status === 'inactive') {
+    const termDate = emp.firedAt || emp.inactiveDate;
+    if (!termDate || monthKey >= termDate.slice(0, 7)) {
+      return {
+        visible: false,
+        code: 'inactive_status',
+        reasonLabel: termDate
+          ? `Cadastro desativado em ${formatIsoToBrShort(termDate)}`
+          : 'Cadastro desativado',
+        canQuickUnhide: false,
+      };
+    }
+  }
+
+  if (emp.hiredAt && emp.hiredAt > lastDayStr) {
+    return {
+      visible: false,
+      code: 'before_hired_date',
+      reasonLabel: `Admissão futura (${formatIsoToBrShort(emp.hiredAt)})`,
+      canQuickUnhide: false,
+    };
+  }
+
+  if (emp.firedAt && emp.firedAt < firstDayStr) {
+    return {
+      visible: false,
+      code: 'after_fired_date',
+      reasonLabel: `Fim de contrato em ${formatIsoToBrShort(emp.firedAt)}`,
+      canQuickUnhide: false,
+    };
+  }
+
+  const monthShifts = emp.shifts?.[monthKey];
+  if (monthShifts && monthShifts.length > 0 && !monthShifts.some(s => s && s !== 'N/A')) {
+    return {
+      visible: false,
+      code: 'all_shifts_na',
+      reasonLabel: 'Todos os dias marcados como fora de vigência (N/A) neste mês',
+      canQuickUnhide: false,
+    };
+  }
+
+  if (emp.isHidden) {
+    return {
+      visible: false,
+      code: 'hidden_global',
+      reasonLabel: 'Oculto globalmente na grade',
+      canQuickUnhide: true,
+    };
+  }
+
+  if (emp.hiddenMonths?.[monthKey]) {
+    return {
+      visible: false,
+      code: 'hidden_month',
+      reasonLabel: 'Oculto manualmente neste mês',
+      canQuickUnhide: true,
+    };
+  }
+
+  return {
+    visible: true,
+    code: 'visible',
+    reasonLabel: 'Visível na grade',
+    canQuickUnhide: false,
+  };
+}
+
 /**
  * Verifica se o colaborador está ativo e já iniciou em um dia específico e não está oculto.
  */
 export function isEmployeeActiveOnDay(emp: Employee | undefined | null, dateStr: string, monthKey?: string, dayIdx?: number): boolean {
   const effectiveMonthKey = monthKey || (dateStr ? dateStr.slice(0, 7) : undefined);
-  if (!emp || isEmployeeHiddenInMonth(emp, effectiveMonthKey)) return false;
+  if (!emp || emp.deletedAt || isEmployeeHiddenInMonth(emp, effectiveMonthKey)) return false;
 
   // Se o colaborador está desativado, não aparece em nenhum dia do mês da desativação ou posterior;
   // preserva atividade apenas em meses estritamente anteriores à desativação

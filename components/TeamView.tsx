@@ -20,6 +20,8 @@ interface TeamViewProps {
   isReadOnly?: boolean;
   onUpdateEmployee: (empId: string, data: Partial<Employee>) => void;
   onDeleteEmployee: (empId: string) => void;
+  onRestoreDeletedEmployee?: (empId: string) => void;
+  onPermanentDeleteEmployee?: (empId: string) => void;
   onAddEmployee: (
     name: string, 
     isYoung: boolean, 
@@ -44,7 +46,7 @@ interface TeamViewProps {
 
 const CARGO_OPTIONS: EmployeeCargo[] = EMPLOYEE_ROLES;
 
-type StatusCategoryFilter = 'ALL' | 'ACTIVE' | 'INACTIVE' | 'CLT' | 'SAZONAL' | 'APPRENTICE' | 'AWAY' | 'HIDDEN';
+type StatusCategoryFilter = 'ALL' | 'ACTIVE' | 'INACTIVE' | 'CLT' | 'SAZONAL' | 'APPRENTICE' | 'AWAY' | 'HIDDEN' | 'TRASH';
 type ShiftGroupFilter = 'ALL' | 'ABERTURA' | 'INTERMEDIARIO' | 'FECHAMENTO';
 type SortMode = 'NAME' | 'ROLE' | 'SHIFT';
 type EditModalSection = 'all' | 'identificacao' | 'contrato' | 'escala' | 'afastamentos' | 'acesso';
@@ -1512,7 +1514,7 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                 onClick={async () => {
                   const confirmed = await showDialog({
                     type: 'confirm',
-                    message: `Atenção: A desativação já oculta o colaborador mantendo o histórico de escalas passadas.\n\nExcluir definitivamente o cadastro de ${employee.name}?`
+                    message: `Mover ${employee.name} para a Lixeira de Segurança?\n\nO cadastro sairá da escala imediatamente, mas ficará protegido na Lixeira (você pode restaurá-lo com 1 clique caso necessário).`
                   });
                   if (confirmed) {
                     onDeleteEmployee(employee.id);
@@ -1520,10 +1522,10 @@ const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                   }
                 }}
                 className="h-11 min-h-[44px] md:h-10 md:min-h-[38px] px-3 rounded-xl text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-bold text-xs uppercase transition-all flex items-center gap-1 border border-transparent hover:border-rose-200"
-                title="Excluir cadastro permanentemente (apenas para registros criados por engano)"
+                title="Mover cadastro para a Lixeira de Segurança (reversível)"
               >
                 <Icon name="delete" className="text-sm" />
-                <span>Excluir</span>
+                <span>Mover p/ Lixeira</span>
               </button>
             </div>
           )}
@@ -1559,7 +1561,9 @@ export const TeamView: React.FC<TeamViewProps> = ({
   employees, 
   isReadOnly = false,
   onUpdateEmployee, 
-  onDeleteEmployee, 
+  onDeleteEmployee,
+  onRestoreDeletedEmployee,
+  onPermanentDeleteEmployee,
   onAddEmployee,
   onClose,
   initialEditingEmpId = null,
@@ -1647,12 +1651,14 @@ export const TeamView: React.FC<TeamViewProps> = ({
     let hidden = 0;
     let active = 0;
     let inactive = 0;
+    let trashed = 0;
 
     for (const emp of employees) {
-      // O colaborador placeholder ('Colaborador', __placeholder__) não é um
-      // colaborador real: contá-lo aqui inflava o "Ativos" (22) em relação
-      // aos cartões exibidos (21).
       if (emp.id === PLACEHOLDER_EMPLOYEE_ID) continue;
+      if (emp.deletedAt) {
+        trashed++;
+        continue;
+      }
       if (emp.status === 'active') {
         active++;
         if (emp.isYoungApprentice) apprentice++;
@@ -1667,7 +1673,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
     }
 
     return {
-      total: employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID).length,
+      total: employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID && !e.deletedAt).length,
       active,
       inactive,
       clt,
@@ -1675,12 +1681,25 @@ export const TeamView: React.FC<TeamViewProps> = ({
       apprentice,
       away,
       hidden,
+      trashed,
     };
   }, [employees]);
+
+  const trashedEmployees = useMemo(
+    () =>
+      employees
+        .filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID && Boolean(e.deletedAt))
+        .sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || '')),
+    [employees]
+  );
 
   const filteredEmployees = useMemo(() => {
     const filtered = employees.filter(emp => {
       if (emp.id === PLACEHOLDER_EMPLOYEE_ID) return false;
+      if (statusFilter === 'TRASH') {
+        return Boolean(emp.deletedAt);
+      }
+      if (emp.deletedAt) return false;
       const normalizedRole = normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
       const matchesSearch =
         emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -1725,12 +1744,12 @@ export const TeamView: React.FC<TeamViewProps> = ({
   }, [employees, searchTerm, cargoFilter, statusFilter, shiftFilter, sortBy]);
 
   const activeFilteredEmployees = useMemo(
-    () => filteredEmployees.filter(e => e.status !== 'inactive'),
+    () => filteredEmployees.filter(e => !e.deletedAt && e.status !== 'inactive'),
     [filteredEmployees]
   );
 
   const inactiveFilteredEmployees = useMemo(
-    () => filteredEmployees.filter(e => e.status === 'inactive'),
+    () => filteredEmployees.filter(e => !e.deletedAt && e.status === 'inactive'),
     [filteredEmployees]
   );
 
@@ -1770,8 +1789,24 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   Gestão da Equipe & Colaboradores
                 </h3>
                 <span className="text-xs px-2.5 py-0.5 rounded-full font-black bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-900">
-                  {employees.length} {employees.length === 1 ? 'cadastro' : 'cadastros'}
+                  {stats.total} {stats.total === 1 ? 'cadastro' : 'cadastros'}
                 </span>
+                {stats.trashed > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter(prev => prev === 'TRASH' ? 'ALL' : 'TRASH')}
+                    data-testid="toggle-trash-filter-btn"
+                    className={`text-xs px-2.5 py-0.5 rounded-full font-bold border flex items-center gap-1 transition-colors ${
+                      statusFilter === 'TRASH'
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:bg-rose-100'
+                    }`}
+                    title="Abrir Lixeira de Segurança (cadastros excluídos que podem ser restaurados)"
+                  >
+                    <Icon name="restore_from_trash" className="text-xs" />
+                    <span>Lixeira ({stats.trashed})</span>
+                  </button>
+                )}
               </div>
               <p className="text-xs font-bold text-slate-400 dark:text-zinc-500 mt-0.5">
                 Edite funções correlatas, horários base, folgas fixas, vigência contratual, férias, atestados e senhas individuais.
@@ -2281,12 +2316,12 @@ export const TeamView: React.FC<TeamViewProps> = ({
                               onClick={async () => {
                                 const confirmed = await showDialog({
                                   type: 'confirm',
-                                  message: `Atenção: A desativação mantém os históricos de escalas passadas.\n\nDeseja realmente EXCLUIR DEFINITIVAMENTE ${emp.name}?`
+                                  message: `Mover ${emp.name} para a Lixeira de Segurança?\n\nVocê poderá restaurar o cadastro a qualquer momento na seção Lixeira.`
                                 });
                                 if (confirmed) onDeleteEmployee(emp.id);
                               }}
                               className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 transition-all"
-                              title="Excluir Colaborador Permanentemente"
+                              title="Mover Colaborador para a Lixeira de Segurança"
                             >
                               <Icon name="delete" className="text-sm" />
                             </button>
@@ -2294,6 +2329,117 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         )}
                       </div>
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Lixeira de Segurança Reversível (Soft Delete — Zero Perda de Dados) */}
+      {(trashedEmployees.length > 0 || statusFilter === 'TRASH') && (
+        <div
+          data-testid="trash-employees-section"
+          className="bg-rose-50/50 dark:bg-rose-950/15 p-5 rounded-2xl border border-rose-200/80 dark:border-rose-900/50"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
+                <Icon name="restore_from_trash" className="text-lg" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-rose-800 dark:text-rose-200">
+                    Lixeira de Segurança (Cadastros Protegidos)
+                  </h4>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-200">
+                    {trashedEmployees.length} {trashedEmployees.length === 1 ? 'registro' : 'registros'}
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-rose-700/80 dark:text-rose-300/80">
+                  Cadastros excluídos ficam guardados aqui com toda a escala e histórico preservados. Restaure com 1 clique se precisar.
+                </p>
+              </div>
+            </div>
+            {statusFilter === 'TRASH' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-800 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-200 hover:bg-rose-50"
+              >
+                Mostrar Equipe Ativa
+              </button>
+            )}
+          </div>
+
+          {trashedEmployees.length === 0 ? (
+            <p className="text-xs font-medium text-zinc-500">Nenhum colaborador na Lixeira.</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {trashedEmployees.map((emp) => {
+                const role = normalizeEmployeeRole(emp.primaryRole || emp.cargo || emp.role);
+                const deletedDay = emp.deletedAt ? formatDateBR(emp.deletedAt.slice(0, 10)) : '';
+                return (
+                  <div
+                    key={emp.id}
+                    data-testid={`trash-card-${emp.id}`}
+                    className="bg-white dark:bg-zinc-900 p-4 rounded-xl border border-rose-200/80 dark:border-rose-900/50 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#17202A] dark:text-zinc-100 truncate">
+                          {emp.name}
+                        </span>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[#5B6774] dark:text-zinc-300 shrink-0">
+                          {role}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5B6774] dark:text-zinc-400 mt-1">
+                        {emp.matricula ? `Mat. ${emp.matricula} • ` : ''}
+                        {deletedDay ? `Na lixeira desde ${deletedDay}` : 'Movido para a lixeira'}
+                      </p>
+                    </div>
+
+                    {!isReadOnly && (
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                        <button
+                          type="button"
+                          data-testid={`restore-trash-${emp.id}`}
+                          onClick={() => {
+                            if (onRestoreDeletedEmployee) {
+                              onRestoreDeletedEmployee(emp.id);
+                            } else {
+                              onUpdateEmployee(emp.id, { deletedAt: undefined, deletedReason: undefined });
+                            }
+                          }}
+                          className="flex-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Icon name="restore" className="text-sm" />
+                          <span>Restaurar</span>
+                        </button>
+                        {onPermanentDeleteEmployee && (
+                          <button
+                            type="button"
+                            data-testid={`purge-trash-${emp.id}`}
+                            onClick={async () => {
+                              const confirmed = await showDialog({
+                                title: 'Exclusão Permanente',
+                                type: 'confirm',
+                                message: `ATENÇÃO: Isso removerá permanentemente ${emp.name} da Lixeira e da planilha (use apenas para cadastros criados por engano em duplicidade).\n\nConfirmar exclusão definitiva de ${emp.name}?`,
+                              });
+                              if (confirmed) {
+                                onPermanentDeleteEmployee(emp.id);
+                              }
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold transition-colors"
+                            title="Excluir permanentemente da Lixeira"
+                          >
+                            Excluir Definitivo
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

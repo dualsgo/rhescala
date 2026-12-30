@@ -17,8 +17,15 @@ import {
 } from '../../../hooks/useLocalStorage';
 import {
   computeContentHash,
+  consumePendingAllowShrinkFlag,
+  getKeyCloudReadState,
   getKeyCloudStamp,
+  hasPendingAllowShrinkFlag,
+  isPlaceholderOnlyEmployees,
+  markKeyCloudReadVerified,
+  protectEmployeesAgainstAccidentalDrop,
   recordRollingBackup,
+  sanitizeEmployeesForCloud,
   setKeyCloudStamp,
 } from '../../services/syncVersionControl';
 
@@ -187,10 +194,18 @@ export async function flushCloudStorage(
   // Envia apenas os conjuntos que mudaram desde o último carimbo sincronizado (ou que ainda não possuem carimbo conhecido)
   let unchangedSkipped = 0;
   const changedEntries = allEntries.filter(({ key, value }) => {
+    if (key === STORAGE_KEYS.employees && isPlaceholderOnlyEmployees(value)) {
+      unchangedSkipped++;
+      return false;
+    }
     if (options.forceAll) return true;
     const knownStamp = getKeyCloudStamp(key);
     if (!knownStamp) return true;
-    const currentHash = computeContentHash(JSON.stringify(value));
+    const effectiveValue =
+      key === STORAGE_KEYS.employees && Array.isArray(value)
+        ? sanitizeEmployeesForCloud(value as Employee[])
+        : value;
+    const currentHash = computeContentHash(JSON.stringify(effectiveValue));
     if (knownStamp.hash === currentHash && !isKeyDirty(key)) {
       unchangedSkipped++;
       return false;
@@ -219,13 +234,30 @@ export async function flushCloudStorage(
   const items: Array<{ key: string; task: () => Promise<void> }> = changedEntries.map(({ key, value }) => ({
     key,
     task: async () => {
-      const serialized = JSON.stringify(value);
-      const localHash = computeContentHash(serialized);
-      const knownStamp = getKeyCloudStamp(key);
+      let effectiveValue: unknown =
+        key === STORAGE_KEYS.employees && Array.isArray(value)
+          ? sanitizeEmployeesForCloud(value as Employee[])
+          : value;
+      let serialized = JSON.stringify(effectiveValue);
+      let localHash = computeContentHash(serialized);
+      let knownStamp = getKeyCloudStamp(key);
+      const readState = getKeyCloudReadState(key);
 
-      // Checagem de versão pré-salvamento quando há carimbo base conhecido
+      // Read-Before-Write Gate: se useLocalStorage tentou ler da planilha e falhou (ou ainda está pendente),
+      // obriga leitura prévia antes de permitir salvamento manual na nuvem!
+      let preflightRemoteVal: any = undefined;
+      if (!options.skipVersionCheck && (readState === 'failed' || readState === 'pending')) {
+        preflightRemoteVal = await apiStore.get(key);
+        markKeyCloudReadVerified(key);
+        if (preflightRemoteVal !== null && preflightRemoteVal !== undefined) {
+          knownStamp = setKeyCloudStamp(key, JSON.stringify(preflightRemoteVal));
+        }
+      }
+
+      // Checagem de versão pré-salvamento quando há carimbo base conhecido (ou recuperado pelo gate)
       if (!options.skipVersionCheck && knownStamp) {
-        const remoteVal = await apiStore.get(key);
+        const remoteVal =
+          preflightRemoteVal !== undefined ? preflightRemoteVal : await apiStore.get(key);
         if (remoteVal !== null && remoteVal !== undefined) {
           const remoteStr = JSON.stringify(remoteVal);
           const remoteHash = computeContentHash(remoteStr);
@@ -238,7 +270,7 @@ export async function flushCloudStorage(
                     key,
                     source: 'pre_save',
                     baseData: null,
-                    localData: value,
+                    localData: effectiveValue,
                     cloudData: remoteVal,
                     localHash,
                     cloudHash: remoteHash,
@@ -257,7 +289,7 @@ export async function flushCloudStorage(
                           });
                         }
                         void globalSyncQueue.enqueue(async () => {
-                          await apiStore.set(key, value);
+                          await apiStore.set(key, effectiveValue);
                           setKeyCloudStamp(key, serialized);
                           markKeyDirty(key, false);
                           updateGlobalSync('synced', key, 'Salvo na Planilha', false);
@@ -286,19 +318,49 @@ export async function flushCloudStorage(
             }
             return;
           }
+
+          // Trava Anti-Encolhimento (Anti-Drop) mesmo quando o carimbo remoto bateu
+          if (
+            key === STORAGE_KEYS.employees &&
+            Array.isArray(effectiveValue) &&
+            Array.isArray(remoteVal) &&
+            !hasPendingAllowShrinkFlag()
+          ) {
+            const antiDrop = protectEmployeesAgainstAccidentalDrop(
+              effectiveValue as Employee[],
+              remoteVal as Employee[]
+            );
+            if (antiDrop.hadAccidentalDrop) {
+              effectiveValue = antiDrop.protectedEmployees;
+              serialized = JSON.stringify(effectiveValue);
+              localHash = computeContentHash(serialized);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('sync-anti-drop-rescued', {
+                    detail: { rescuedEmployees: antiDrop.rescuedEmployees },
+                  })
+                );
+              }
+            }
+          }
         }
       }
 
-      if (key === STORAGE_KEYS.employees && Array.isArray(value)) {
+      if (key === STORAGE_KEYS.employees && Array.isArray(effectiveValue)) {
         recordRollingBackup({
-          employees: value as Employee[],
+          employees: effectiveValue as Employee[],
           reason: 'manual_checkpoint',
           label: 'Ponto de restauração em salvamento manual',
           syncToCloud: false,
         });
       }
 
-      await apiStore.set(key, value);
+      const allowShrink = key === STORAGE_KEYS.employees && consumePendingAllowShrinkFlag();
+      if (allowShrink) {
+        await apiStore.set(key, effectiveValue, { allowShrink: true });
+      } else {
+        await apiStore.set(key, effectiveValue);
+      }
       setKeyCloudStamp(key, serialized);
     },
   }));

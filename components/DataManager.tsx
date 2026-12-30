@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SyncStatus, Employee, Holiday, JornadaSettings, OfficialScheduleSnapshot, ProtectedDaysMap, AuditLogEntry } from '../types';
-import { isEmployeeActiveOnDay } from '../constants';
+import { isEmployeeActiveOnDay, PLACEHOLDER_EMPLOYEE_ID } from '../constants';
 import { Icon } from './Icon';
 import { useDialog } from '../contexts/DialogContext';
-import { apiStore } from '../src/gas-api';
+import { apiStore, CloudEmployeeHistoryEntry } from '../src/gas-api';
 import { toLocalISODate } from '../src/utils/date';
+import { copyToClipboard } from '../src/utils/clipboard';
+import { APPS_SCRIPT_CODE } from '../src/constants/appsScriptCode';
 import {
   fetchCombinedRollingBackups,
   loadLocalRollingBackups,
@@ -81,6 +83,195 @@ export const DataManager: React.FC<DataManagerProps> = ({
   const [passForm, setPassForm] = useState({ role: 'admin' as 'admin' | 'viewer', currentAdminPassword: '', password: '' });
   const [pontoClosingMonth, setPontoClosingMonth] = useState<string>(() => getDefaultPayrollClosingMonth());
   const [rollingBackups, setRollingBackups] = useState<RollingBackupSnapshot[]>(() => loadLocalRollingBackups());
+  const [isScanningHistory, setIsScanningHistory] = useState(false);
+  const [cloudHistoryVersions, setCloudHistoryVersions] = useState<CloudEmployeeHistoryEntry[]>([]);
+  const [rescuedCandidates, setRescuedCandidates] = useState<
+    Array<{ employee: Employee; lastSeenLabel: string; source: string; monthCount: number }>
+  >([]);
+  const [historyScanNotice, setHistoryScanNotice] = useState<string>('');
+  const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+  const [isMigratingRelational, setIsMigratingRelational] = useState(false);
+  const [migrationStatusMsg, setMigrationStatusMsg] = useState<string>('');
+
+  const handleRunRelationalMigration = async () => {
+    setIsMigratingRelational(true);
+    setMigrationStatusMsg('');
+    try {
+      const res = await apiStore.migrateRelational(employees);
+      if (res.success) {
+        const prefix = res.migratedNow
+          ? 'Migração concluída agora!'
+          : 'Abas relacionais já estão ativas e sincronizadas!';
+        setMigrationStatusMsg(
+          `${prefix} Aba "Colaboradores": ${res.totalEmployees ?? 0} cadastro(s) por ID • Aba "Escalas_Mensais": ${res.totalMonthRows ?? 0} mês(es)/colaborador.`
+        );
+      } else {
+        setMigrationStatusMsg(res.error || 'Não foi possível verificar as abas relacionais.');
+      }
+    } finally {
+      setIsMigratingRelational(false);
+    }
+  };
+
+  const handleCopyUpdatedAppsScript = async () => {
+    const ok = await copyToClipboard(APPS_SCRIPT_CODE);
+    if (ok) {
+      setCopiedAppsScript(true);
+      setTimeout(() => setCopiedAppsScript(false), 3500);
+    } else {
+      await showDialog({
+        title: 'Aviso',
+        message: 'Não foi possível copiar automaticamente. Verifique as permissões da área de transferência.',
+        type: 'alert',
+      });
+    }
+  };
+
+  const handleScanMissingEmployees = async () => {
+    setIsScanningHistory(true);
+    setHistoryScanNotice('');
+    try {
+      const [cloudHist, combinedBackups] = await Promise.all([
+        apiStore.getHistory('riHappyEmployeesData'),
+        fetchCombinedRollingBackups(),
+      ]);
+      setRollingBackups(combinedBackups);
+      if (cloudHist.versions.length > 0) {
+        setCloudHistoryVersions(cloudHist.versions);
+      }
+
+      const activeIds = new Set(
+        employees
+          .filter((e) => e.id !== PLACEHOLDER_EMPLOYEE_ID && !e.deletedAt)
+          .map((e) => e.id)
+      );
+      const activeMatriculas = new Set(
+        employees
+          .filter((e) => e.id !== PLACEHOLDER_EMPLOYEE_ID && !e.deletedAt && e.matricula?.trim())
+          .map((e) => e.matricula!.trim())
+      );
+
+      const candidateMap = new Map<
+        string,
+        { employee: Employee; lastSeenLabel: string; source: string; monthCount: number }
+      >();
+
+      const inspectSnapshot = (list: Employee[], seenLabel: string, source: string) => {
+        if (!Array.isArray(list)) return;
+        for (const emp of list) {
+          if (!emp || !emp.id || emp.id === PLACEHOLDER_EMPLOYEE_ID || !emp.name) continue;
+          const mat = emp.matricula?.trim();
+          if (activeIds.has(emp.id) || (mat && activeMatriculas.has(mat))) continue;
+          const dedupKey = mat ? `mat:${mat}` : `id:${emp.id}`;
+          const monthCount = Object.keys(emp.shifts || {}).length;
+          const existing = candidateMap.get(dedupKey);
+          // Mantém a versão com mais meses de escala preservados (ou a primeira mais recente encontrada)
+          if (!existing || monthCount > existing.monthCount) {
+            candidateMap.set(dedupKey, {
+              employee: { ...emp, deletedAt: undefined, deletedReason: undefined },
+              lastSeenLabel: seenLabel,
+              source,
+              monthCount,
+            });
+          }
+        }
+      };
+
+      for (const ver of cloudHist.versions) {
+        const dtLabel = ver.updatedAt
+          ? new Date(ver.updatedAt).toLocaleString('pt-BR')
+          : 'Histórico da Planilha';
+        inspectSnapshot(ver.employees as Employee[], dtLabel, ver.source);
+      }
+
+      for (const bkp of combinedBackups) {
+        inspectSnapshot(bkp.employees, bkp.timestamp, 'Auto-Backup');
+      }
+
+      // Inclui também colaboradores atualmente na Lixeira local
+      for (const emp of employees) {
+        if (emp.id !== PLACEHOLDER_EMPLOYEE_ID && emp.deletedAt) {
+          const dedupKey = emp.matricula?.trim() ? `mat:${emp.matricula.trim()}` : `id:${emp.id}`;
+          if (!candidateMap.has(dedupKey)) {
+            candidateMap.set(dedupKey, {
+              employee: { ...emp, deletedAt: undefined, deletedReason: undefined },
+              lastSeenLabel: emp.deletedAt.slice(0, 10),
+              source: 'Lixeira Local',
+              monthCount: Object.keys(emp.shifts || {}).length,
+            });
+          }
+        }
+      }
+
+      const found = Array.from(candidateMap.values());
+      setRescuedCandidates(found);
+
+      if (cloudHist.legacyBackend) {
+        setHistoryScanNotice(
+          found.length > 0
+            ? `Encontrados ${found.length} cadastro(s) nos backups! Dica: atualize o Código.gs v2.2 abaixo para vasculhar também todas as linhas antigas da aba Database da planilha.`
+            : 'Nenhum colaborador ausente nos backups locais. Atualize o Código.gs v2.2 abaixo para liberar a leitura direta das linhas antigas da aba Database na planilha.'
+        );
+      } else {
+        setHistoryScanNotice(
+          found.length > 0
+            ? `Encontrados ${found.length} colaborador(es) no histórico que não estão na equipe atual!`
+            : `Varredura concluída (${cloudHist.versions.length} versões na planilha + ${combinedBackups.length} pontos de backup): nenhum colaborador faltando na equipe atual.`
+        );
+      }
+    } finally {
+      setIsScanningHistory(false);
+    }
+  };
+
+  const handleRescueSingleCandidate = (empToRescue: Employee) => {
+    recordRollingBackup({
+      employees,
+      reason: 'pre_restore',
+      label: `Backup antes de resgatar ${empToRescue.name}`,
+      syncToCloud: true,
+    });
+    setEmployees((prev) => {
+      const cleanPrev = prev.filter((e) => e.id !== PLACEHOLDER_EMPLOYEE_ID);
+      const idx = cleanPrev.findIndex(
+        (e) =>
+          e.id === empToRescue.id ||
+          (Boolean(empToRescue.matricula?.trim()) && e.matricula?.trim() === empToRescue.matricula?.trim())
+      );
+      if (idx >= 0) {
+        const copy = [...cleanPrev];
+        copy[idx] = { ...empToRescue, deletedAt: undefined, deletedReason: undefined };
+        return copy;
+      }
+      return [...cleanPrev, { ...empToRescue, deletedAt: undefined, deletedReason: undefined }];
+    });
+    setRescuedCandidates((prev) => prev.filter((c) => c.employee.id !== empToRescue.id));
+  };
+
+  const handleRescueAllCandidates = () => {
+    if (rescuedCandidates.length === 0) return;
+    recordRollingBackup({
+      employees,
+      reason: 'pre_restore',
+      label: `Backup antes de resgatar ${rescuedCandidates.length} colaborador(es)`,
+      syncToCloud: true,
+    });
+    setEmployees((prev) => {
+      const next = [...prev.filter((e) => e.id !== PLACEHOLDER_EMPLOYEE_ID)];
+      for (const item of rescuedCandidates) {
+        const emp = { ...item.employee, deletedAt: undefined, deletedReason: undefined };
+        const idx = next.findIndex(
+          (e) =>
+            e.id === emp.id ||
+            (Boolean(emp.matricula?.trim()) && e.matricula?.trim() === emp.matricula?.trim())
+        );
+        if (idx >= 0) next[idx] = emp;
+        else next.push(emp);
+      }
+      return next;
+    });
+    setRescuedCandidates([]);
+  };
 
   useEffect(() => {
     let active = true;
@@ -191,7 +382,7 @@ export const DataManager: React.FC<DataManagerProps> = ({
     const escalas: Array<{ colaborador: string; data: string; posicao: string }> = [];
 
     employees.forEach(emp => {
-      if (emp.status === 'inactive' || emp.isHidden) return;
+      if (emp.id === PLACEHOLDER_EMPLOYEE_ID || emp.deletedAt || emp.status === 'inactive' || emp.isHidden) return;
 
       const keysSet = new Set<string>();
       if (emp.shifts) Object.keys(emp.shifts).forEach(k => keysSet.add(k));
@@ -566,6 +757,170 @@ export const DataManager: React.FC<DataManagerProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Resgate de Colaboradores Sumidos + Código Blindado v2.2 da Planilha */}
+          {role === 'admin' && (
+            <div className="bg-amber-50/70 dark:bg-amber-950/20 p-6 rounded-2xl border border-amber-200 dark:border-amber-900/50 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider flex items-center gap-1.5">
+                    <Icon name="person_search" className="text-base text-amber-600 dark:text-amber-400" />
+                    Resgate de Colaboradores & Blindagem da Planilha
+                  </h3>
+                  <p className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-1">
+                    Vasculha linhas anteriores da aba <code>Database</code>, cofre <code>Vault_Snapshots</code> e backups automáticos para recuperar qualquer cadastro que tenha sumido sem perder as edições atuais.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="scan-missing-employees-btn"
+                onClick={handleScanMissingEmployees}
+                disabled={isScanningHistory}
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                <Icon name="manage_search" className="text-base" />
+                {isScanningHistory
+                  ? 'Vasculhando Histórico da Planilha...'
+                  : 'Vasculhar Planilha por Colaboradores Sumidos'}
+              </button>
+
+              {historyScanNotice && (
+                <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 bg-white/80 dark:bg-slate-900/70 p-3 rounded-xl border border-amber-200/70 dark:border-amber-800/60">
+                  {historyScanNotice}
+                </p>
+              )}
+
+              {rescuedCandidates.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                      Encontrados para resgate ({rescuedCandidates.length})
+                    </span>
+                    {rescuedCandidates.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleRescueAllCandidates}
+                        className="text-xs font-black text-emerald-700 dark:text-emerald-300 hover:underline"
+                      >
+                        Resgatar Todos ({rescuedCandidates.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+                    {rescuedCandidates.map(({ employee: cand, lastSeenLabel, source, monthCount }) => (
+                      <div
+                        key={cand.id}
+                        className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {cand.name} {cand.matricula ? `• Mat. ${cand.matricula}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {cand.cargo || 'Colaborador'} • {monthCount} mês(es) de escala • {source} ({lastSeenLabel})
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRescueSingleCandidate(cand)}
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                        >
+                          Resgatar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {cloudHistoryVersions.length > 0 && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer font-bold text-amber-800 dark:text-amber-300">
+                    Ver versões históricas gravadas na Planilha ({cloudHistoryVersions.length})
+                  </summary>
+                  <div className="mt-2 max-h-40 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
+                    {cloudHistoryVersions.map((ver) => (
+                      <div
+                        key={`${ver.source}-${ver.hash}`}
+                        className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-700 dark:text-slate-200">
+                            {ver.updatedAt ? new Date(ver.updatedAt).toLocaleString('pt-BR') : 'Sem data'}
+                          </span>
+                          <span className="ml-1.5 text-[11px] text-slate-500">
+                            • {ver.employeeCount} colab. ({ver.source})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRestoreRollingBackup({
+                              id: `cloud-${ver.hash}`,
+                              timestamp: ver.updatedAt
+                                ? new Date(ver.updatedAt).toLocaleString('pt-BR')
+                                : 'Planilha',
+                              isoTimestamp: ver.updatedAt || new Date().toISOString(),
+                              versionHash: ver.hash,
+                              reason: 'manual_checkpoint',
+                              label: `Histórico direto da aba ${ver.source}`,
+                              employeeCount: ver.employeeCount,
+                              employees: ver.employees as Employee[],
+                            })
+                          }
+                          className="shrink-0 px-2.5 py-1 rounded bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-bold"
+                        >
+                          Restaurar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <div className="pt-3 border-t border-amber-200/70 dark:border-amber-800/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-amber-950 dark:text-amber-100">
+                    Banco Relacional por ID na Planilha (Código.gs v3.0)
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="copy-apps-script-v30-btn"
+                    onClick={handleCopyUpdatedAppsScript}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-black dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Icon name={copiedAppsScript ? 'check' : 'content_copy'} className="text-sm text-emerald-400" />
+                    <span>{copiedAppsScript ? 'Código v3.0 Copiado!' : '1. Copiar Código.gs v3.0'}</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80 leading-relaxed">
+                  Separa o JSON único nas abas <strong>Colaboradores</strong> (1 linha por ID) e <strong>Escalas_Mensais</strong> (1 linha por Mês + ID), eliminando o limite de 50.000 caracteres e impedindo sobrescritas entre colegas.
+                </p>
+                <button
+                  type="button"
+                  data-testid="migrate-relational-sheets-btn"
+                  onClick={handleRunRelationalMigration}
+                  disabled={isMigratingRelational}
+                  className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  <Icon name="table_chart" className="text-base" />
+                  {isMigratingRelational
+                    ? 'Estruturando Abas na Planilha...'
+                    : '2. Criar / Migrar Abas Colaboradores e Escalas_Mensais'}
+                </button>
+                {migrationStatusMsg && (
+                  <p
+                    data-testid="migration-status-msg"
+                    className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 bg-emerald-50/90 dark:bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-300/80 dark:border-emerald-800/60"
+                  >
+                    {migrationStatusMsg}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Cofre de Pontos de Restauração Automáticos (Últimas Versões Reversíveis) */}
           <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 flex flex-col max-h-[300px]">

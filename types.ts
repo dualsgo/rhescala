@@ -220,6 +220,8 @@ export interface Employee {
   birthday?: string;       // YYYY-MM-DD or MM-DD
   isHidden?: boolean;      // To hide collaborator from the grid
   hiddenMonths?: Record<string, boolean>; // Month-scoped grid visibility ("YYYY-MM" -> true)
+  deletedAt?: string;      // ISO timestamp quando movido para a Lixeira de Segurança (Soft Delete reversível)
+  deletedReason?: string;  // Motivo opcional do envio para a Lixeira
   password?: string;       // Personal password for individual access
   requests?: EmployeeRequest[];
 }

@@ -5,7 +5,14 @@ import { formatDateTimeBr } from '../src/services/saveChangeTracker';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
 import {
     computeContentHash,
+    consumePendingAllowShrinkFlag,
+    isPlaceholderOnlyEmployees,
+    markKeyCloudReadFailed,
+    markKeyCloudReadPending,
+    markKeyCloudReadVerified,
+    protectEmployeesAgainstAccidentalDrop,
     recordRollingBackup,
+    sanitizeEmployeesForCloud,
     setKeyCloudStamp,
 } from '../src/services/syncVersionControl';
 
@@ -346,11 +353,13 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
 
         // Se for forçado (botão manual do usuário), exibe modal bloqueante (isSilent = false).
         // Se for polling/carga de fundo, é silencioso (isSilent = true).
+        markKeyCloudReadPending(key);
         updateGlobalSync('syncing', key, force ? 'Buscando Dados...' : 'Consultando Servidor...', !force);
         try {
             const cloudData = await apiStore.get(key);
 
             initialLoadSuccess.current = true;
+            markKeyCloudReadVerified(key);
             if (cloudData) {
                 if (Array.isArray(initialValue) && !Array.isArray(cloudData)) {
                     console.warn(`[useLocalStorage] Ignorando cloudData inválido para ${key} (esperava Array)`);
@@ -458,6 +467,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
             }
         } catch (err) {
             console.error('Download error:', err);
+            markKeyCloudReadFailed(key, err instanceof Error ? err.message : String(err));
             updateGlobalSync('error', key, 'Erro de Conexão', false);
         } finally {
             setIsLoaded(true);
@@ -505,16 +515,60 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                 syncInProgress.current = true;
 
                 updateGlobalSync('syncing', key, 'Salvando Alterações...', true);
-                const dataToSync = currentValueStr;
+                let dataToSync = currentValueStr;
 
                 try {
-                    const parsedPayload = JSON.parse(dataToSync);
+                    let parsedPayload: any = JSON.parse(dataToSync);
+
+                    // 0. Bloqueio absoluto de envio do colaborador fictício (__placeholder__) para a planilha
+                    if (key === STORAGE_KEYS.employees) {
+                        if (isPlaceholderOnlyEmployees(parsedPayload)) {
+                            isDirty.current = false;
+                            markKeyDirty(key, false);
+                            updateGlobalSync('synced', key, 'Aguardando Cadastro Real', true);
+                            return;
+                        }
+                        if (Array.isArray(parsedPayload)) {
+                            const cleaned = sanitizeEmployeesForCloud(parsedPayload);
+                            if (cleaned.length !== parsedPayload.length) {
+                                parsedPayload = cleaned;
+                                dataToSync = JSON.stringify(cleaned);
+                            }
+                        }
+                    }
+
+                    // 0.5. Read-Before-Write Gate: se a leitura inicial da planilha falhou anteriormente,
+                    // NUNCA sobrescreve às cegas! Primeiro exige uma leitura bem-sucedida para descobrir o que já está na planilha.
+                    if (!initialLoadSuccess.current) {
+                        const probeRemote = await apiStore.get(key);
+                        initialLoadSuccess.current = true;
+                        markKeyCloudReadVerified(key);
+                        if (probeRemote !== null && probeRemote !== undefined) {
+                            const probeStr = JSON.stringify(probeRemote);
+                            setKeyCloudStamp(key, probeStr);
+                            if (probeStr !== dataToSync) {
+                                // Importante: lastCloudValue.current permanece null ao abrir o conflito porque este aparelho
+                                // NUNCA carregou probeRemote como base de edição — assim mergeEmployeesThreeWay executa união aditiva!
+                                dispatchRichConflict({
+                                    source: 'pre_save',
+                                    cloudData: probeRemote,
+                                    dataStr: probeStr,
+                                    localSnapshot: parsedPayload,
+                                    localStr: dataToSync,
+                                });
+                                return;
+                            }
+                            lastCloudValue.current = probeStr;
+                        }
+                    }
 
                     // 1. Checagem otimista de versão antes de sobrescrever a planilha:
                     // Se já tínhamos uma versão base carregada da nuvem, confere se outro aparelho/aba
                     // salvou algo novo no meio-tempo. Se mudou, bloqueia a sobrescrita e abre o diff!
+                    let latestRemoteForGuard: any = null;
                     if (lastCloudValue.current !== null && approvedOverwriteRemoteStr.current === null) {
                         const latestRemote = await apiStore.get(key);
+                        latestRemoteForGuard = latestRemote;
                         if (latestRemote !== null && latestRemote !== undefined) {
                             const remoteStr = JSON.stringify(latestRemote);
                             if (remoteStr !== lastCloudValue.current && remoteStr !== dataToSync) {
@@ -526,6 +580,32 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                                     localStr: dataToSync,
                                 });
                                 return;
+                            }
+                        }
+                    }
+
+                    // 1.5. Trava Anti-Encolhimento (Anti-Drop Guard):
+                    // Impede que qualquer colaborador desapareça silenciosamente sem ter ido para a Lixeira (deletedAt)
+                    // ou sem ter sido expurgado explicitamente na Lixeira.
+                    let allowShrink = false;
+                    if (key === STORAGE_KEYS.employees && Array.isArray(parsedPayload)) {
+                        allowShrink = consumePendingAllowShrinkFlag();
+                        if (!allowShrink) {
+                            const referenceEmployees =
+                                Array.isArray(latestRemoteForGuard)
+                                    ? latestRemoteForGuard
+                                    : (parseJsonSafe(lastCloudValue.current) as unknown as any[]);
+                            const antiDrop = protectEmployeesAgainstAccidentalDrop(parsedPayload, referenceEmployees);
+                            if (antiDrop.hadAccidentalDrop) {
+                                parsedPayload = antiDrop.protectedEmployees;
+                                dataToSync = JSON.stringify(parsedPayload);
+                                setStoredValue(parsedPayload as T);
+                                safeWriteLocalStorage(key, dataToSync);
+                                window.dispatchEvent(
+                                    new CustomEvent('sync-anti-drop-rescued', {
+                                        detail: { rescuedEmployees: antiDrop.rescuedEmployees },
+                                    })
+                                );
                             }
                         }
                     }
@@ -543,7 +623,11 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                         }
                     }
 
-                    await apiStore.set(key, parsedPayload);
+                    if (allowShrink) {
+                        await apiStore.set(key, parsedPayload, { allowShrink: true });
+                    } else {
+                        await apiStore.set(key, parsedPayload);
+                    }
 
                     // Validação pós-rede: descarta finalização se nova alteração ocorreu durante a requisição
                     if (taskGeneration !== (keyGenerationMap.get(key) || 0)) {

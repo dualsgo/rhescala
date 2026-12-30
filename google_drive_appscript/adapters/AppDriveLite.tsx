@@ -287,7 +287,14 @@ export const AppDriveLite: React.FC = () => {
   }, [setEmployees]);
 
   const onDeleteEmployee = useCallback((empId: string) => {
-    setEmployees((prev) => prev.filter((emp) => emp.id !== empId));
+    const nowIso = new Date().toISOString();
+    setEmployees((prev) =>
+      prev.map((emp) =>
+        emp.id === empId
+          ? { ...emp, deletedAt: nowIso, deletedReason: 'Movido para a Lixeira' }
+          : emp
+      )
+    );
   }, [setEmployees]);
 
   const onAddEmployee = useCallback((
@@ -308,7 +315,7 @@ export const AppDriveLite: React.FC = () => {
 
     const newEmp: Employee = {
       ...PLACEHOLDER_EMPLOYEE,
-      id: Math.random().toString(36).substring(2, 9),
+      id: `emp_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`,
       name,
       isYoungApprentice: isYoung,
       courseDay: isYoung ? courseDay : undefined,

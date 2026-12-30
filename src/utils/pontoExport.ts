@@ -164,7 +164,7 @@ export function buildPontoExportPayload(
   const colaboradores: PontoEmployeeExport[] = [];
 
   for (const emp of employees) {
-    if (!emp || emp.id === PLACEHOLDER_EMPLOYEE_ID) continue;
+    if (!emp || emp.id === PLACEHOLDER_EMPLOYEE_ID || emp.deletedAt) continue;
 
     const dias: Record<string, PontoDayEntry> = {};
     let hasActiveDayInPeriod = false;

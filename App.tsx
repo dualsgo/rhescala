@@ -49,7 +49,11 @@ import {
   loadSaveHistory,
   persistLastSavedEmployeesSnapshot,
 } from './src/services/saveChangeTracker';
-import { mergeEmployeesThreeWay } from './src/services/syncVersionControl';
+import {
+  mergeEmployeesThreeWay,
+  registerExplicitEmployeePurge,
+} from './src/services/syncVersionControl';
+import { generateStableEmployeeId } from './src/services/relationalEmployeeSync';
 import { PrintPeriodModal } from './components/PrintPeriodModal';
 import { analyzeMonthRefresh, applyMonthRefresh } from './src/engine/orchestration/refresh-month';
 import { applyMonthUpdateWithReport, generateCleanMonthScheduleWithReport } from './src/engine/orchestration/month-generator';
@@ -639,11 +643,24 @@ const App: React.FC = () => {
       setSaveBaselineVersion(v => v + 1);
     };
 
+    const handleAntiDropRescued = (event: Event) => {
+      const customEvent = event as CustomEvent<{ rescuedEmployees: Employee[] }>;
+      const rescued = customEvent.detail?.rescuedEmployees || [];
+      if (rescued.length === 0) return;
+      const names = rescued.slice(0, 3).map(e => e.name).join(', ');
+      const extra = rescued.length > 3 ? ` e +${rescued.length - 3}` : '';
+      setHistoryToast({
+        message: `Proteção Anti-Perda: ${rescued.length} cadastro(s) preservado(s) da planilha (${names}${extra})`,
+        type: 'success',
+      });
+    };
+
     setCloudEmployeesGuardEnabled(true);
     window.addEventListener('sync-conflict', handleSyncConflict);
     window.addEventListener('sync-employees-guard', handleCloudEmployeesGuard);
     window.addEventListener('sync-employees-saved', handleEmployeesAutoSaved);
     window.addEventListener('sync-employees-cloud-loaded', handleEmployeesCloudLoaded);
+    window.addEventListener('sync-anti-drop-rescued', handleAntiDropRescued);
     window.addEventListener('sync-persistent-error', handleSyncPersistentError);
     window.addEventListener('local-storage-error', handleLocalStorageError);
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -654,6 +671,7 @@ const App: React.FC = () => {
       window.removeEventListener('sync-employees-guard', handleCloudEmployeesGuard);
       window.removeEventListener('sync-employees-saved', handleEmployeesAutoSaved);
       window.removeEventListener('sync-employees-cloud-loaded', handleEmployeesCloudLoaded);
+      window.removeEventListener('sync-anti-drop-rescued', handleAntiDropRescued);
       window.removeEventListener('sync-persistent-error', handleSyncPersistentError);
       window.removeEventListener('local-storage-error', handleLocalStorageError);
       window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -770,7 +788,7 @@ const App: React.FC = () => {
   const pendingRequestsCount = useMemo(() => {
     let count = 0;
     employees.forEach(emp => {
-      if (!emp.isHidden && emp.status === 'active') {
+      if (!emp.deletedAt && !emp.isHidden && emp.status === 'active') {
         count += (emp.requests || []).filter(r => r.status === 'pending').length;
       }
     });
@@ -783,9 +801,45 @@ const App: React.FC = () => {
 
   const sundayViolations = useMemo(() => findSundayViolations(employees, currentMY), [employees, currentMY]);
 
-  const onDeleteEmployee = useCallback((empId: string) => {
-    setEmployees(prev => prev.filter(emp => emp.id !== empId));
+  const onRestoreDeletedEmployee = useCallback((empId: string) => {
+    setEmployees(prev => prev.map(emp => emp.id === empId ? {
+      ...emp,
+      deletedAt: undefined,
+      deletedReason: undefined,
+    } : emp));
   }, [setEmployees]);
+
+  const onPermanentDeleteEmployee = useCallback((empId: string) => {
+    setEmployees(prev => {
+      const target = prev.find(e => e.id === empId);
+      registerExplicitEmployeePurge(empId, target?.matricula);
+      return prev.filter(emp => emp.id !== empId);
+    });
+  }, [setEmployees]);
+
+  const onDeleteEmployee = useCallback((empId: string) => {
+    const nowIso = new Date().toISOString();
+    let movedName = '';
+    setEmployees(prev => prev.map(emp => {
+      if (emp.id === empId) {
+        movedName = emp.name;
+        return {
+          ...emp,
+          deletedAt: nowIso,
+          deletedReason: 'Movido para a Lixeira pelo gestor',
+        };
+      }
+      return emp;
+    }));
+    if (movedName) {
+      setHistoryToast({
+        message: `${movedName} movido(a) para a Lixeira de Segurança`,
+        actionLabel: 'Restaurar',
+        onAction: () => onRestoreDeletedEmployee(empId),
+        type: 'undo',
+      });
+    }
+  }, [setEmployees, onRestoreDeletedEmployee]);
 
   const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string, matricula?: string) => {
     let preferredDayOff = preferredDayOffParam === 'Nenhum' ? '' : (preferredDayOffParam || '');
@@ -805,7 +859,7 @@ const App: React.FC = () => {
 
     const newEmp: Employee = {
       ...PLACEHOLDER_EMPLOYEE,
-      id: Math.random().toString(36).substring(2, 9),
+      id: generateStableEmployeeId(),
       name,
       matricula: matricula?.trim() || undefined,
       isYoungApprentice: isYoung,
@@ -1690,6 +1744,8 @@ const App: React.FC = () => {
                    isReadOnly={isReadOnly}
                    onUpdateEmployee={onUpdateEmployee}
                    onDeleteEmployee={onDeleteEmployee}
+                   onRestoreDeletedEmployee={onRestoreDeletedEmployee}
+                   onPermanentDeleteEmployee={onPermanentDeleteEmployee}
                    onAddEmployee={onAddEmployee}
                    onClose={() => setCurrentView('grid')}
                    initialEditingEmpId={editingTeamEmpId}

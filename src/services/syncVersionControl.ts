@@ -2,6 +2,7 @@ import { Employee } from '../../types';
 import { apiStore, getConfiguredApiUrl } from '../gas-api';
 import { STORAGE_KEYS } from '../infrastructure/storage/storageKeys';
 import { formatDateTimeBr } from './saveChangeTracker';
+import { resetRelationalBaseline } from './relationalEmployeeSync';
 
 export interface VersionStamp {
   hash: string;
@@ -43,10 +44,183 @@ export interface ThreeWayEmployeeMergeResult {
 
 const STAMPS_STORAGE_KEY = 'rhescala_cloud_version_stamps_v1';
 const LOCAL_BACKUPS_STORAGE_KEY = 'rhescala_rolling_backups_v1';
-const MAX_LOCAL_BACKUPS = 8;
-const MAX_CLOUD_BACKUPS = 5;
+const PURGED_TOMBSTONES_STORAGE_KEY = 'rhescala_purged_employee_tombstones_v1';
+const PLACEHOLDER_ID = '__placeholder__';
+const MAX_LOCAL_BACKUPS = 12;
+const MAX_CLOUD_BACKUPS = 8;
 
 const memoryStamps = new Map<string, VersionStamp>();
+
+export type CloudReadVerificationState = 'untracked' | 'pending' | 'verified' | 'failed';
+
+const cloudReadStateMap = new Map<string, CloudReadVerificationState>();
+const cloudReadErrorMap = new Map<string, string>();
+let pendingAllowShrinkNextSync = false;
+
+export function markKeyCloudReadPending(key: string): void {
+  if (cloudReadStateMap.get(key) !== 'verified') {
+    cloudReadStateMap.set(key, 'pending');
+  }
+}
+
+export function markKeyCloudReadVerified(key: string): void {
+  cloudReadStateMap.set(key, 'verified');
+  cloudReadErrorMap.delete(key);
+}
+
+export function markKeyCloudReadFailed(key: string, errorMessage?: string): void {
+  if (cloudReadStateMap.get(key) !== 'verified') {
+    cloudReadStateMap.set(key, 'failed');
+    if (errorMessage) cloudReadErrorMap.set(key, errorMessage);
+  }
+}
+
+export function getKeyCloudReadState(key: string): CloudReadVerificationState {
+  return cloudReadStateMap.get(key) || 'untracked';
+}
+
+export function getKeyCloudReadError(key: string): string | undefined {
+  return cloudReadErrorMap.get(key);
+}
+
+/**
+ * Verifica se o payload de colaboradores contém apenas o registro fictício inicial (__placeholder__).
+ * Impede que um navegador sem cache sobrescreva a planilha com [PLACEHOLDER_EMPLOYEE].
+ */
+export function isPlaceholderOnlyEmployees(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  return value.every(
+    (item) => item && typeof item === 'object' && (item as { id?: string }).id === PLACEHOLDER_ID
+  );
+}
+
+/**
+ * Remove qualquer registro __placeholder__ residual antes de enviar colaboradores para a planilha.
+ */
+export function sanitizeEmployeesForCloud(employees: Employee[]): Employee[] {
+  if (!Array.isArray(employees)) return [];
+  return employees.filter((emp) => emp && emp.id !== PLACEHOLDER_ID);
+}
+
+interface PurgedEmployeeTombstone {
+  id: string;
+  matricula?: string;
+  purgedAt: string;
+}
+
+function readPurgedTombstones(): PurgedEmployeeTombstone[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(PURGED_TOMBSTONES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePurgedTombstones(list: PurgedEmployeeTombstone[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PURGED_TOMBSTONES_STORAGE_KEY, JSON.stringify(list.slice(0, 200)));
+  } catch {
+    // ignora erro de cota
+  }
+}
+
+/**
+ * Registra uma exclusão definitiva explícita feita pelo gestor dentro da Lixeira.
+ * Apenas IDs registrados aqui podem ser removidos permanentemente da planilha.
+ */
+export function registerExplicitEmployeePurge(empId: string, matricula?: string): void {
+  if (!empId || empId === PLACEHOLDER_ID) return;
+  pendingAllowShrinkNextSync = true;
+  const existing = readPurgedTombstones().filter((t) => t.id !== empId);
+  existing.unshift({
+    id: empId,
+    matricula: matricula?.trim() || undefined,
+    purgedAt: new Date().toISOString(),
+  });
+  writePurgedTombstones(existing);
+}
+
+export function consumePendingAllowShrinkFlag(): boolean {
+  const val = pendingAllowShrinkNextSync;
+  pendingAllowShrinkNextSync = false;
+  return val;
+}
+
+export function hasPendingAllowShrinkFlag(): boolean {
+  return pendingAllowShrinkNextSync;
+}
+
+export function isExplicitlyPurgedEmployee(empId: string, matricula?: string): boolean {
+  const list = readPurgedTombstones();
+  const cleanMat = matricula?.trim();
+  return list.some(
+    (t) => t.id === empId || (Boolean(cleanMat) && Boolean(t.matricula) && t.matricula === cleanMat)
+  );
+}
+
+export interface AntiDropProtectionResult {
+  protectedEmployees: Employee[];
+  rescuedEmployees: Employee[];
+  hadAccidentalDrop: boolean;
+}
+
+/**
+ * Trava Anti-Encolhimento (Anti-Drop Guard):
+ * Compara a lista prestes a ser salva com a última lista conhecida da planilha.
+ * Qualquer colaborador existente na planilha que tenha sumido do array local SEM estar marcado
+ * na Lixeira (deletedAt) e SEM ter sido explicitamente expurgado na Lixeira é preservado e reincorporado!
+ */
+export function protectEmployeesAgainstAccidentalDrop(
+  localEmployees: Employee[],
+  cloudEmployees: Employee[] | null | undefined
+): AntiDropProtectionResult {
+  const cleanLocal = sanitizeEmployeesForCloud(localEmployees);
+  const cleanCloud = Array.isArray(cloudEmployees) ? sanitizeEmployeesForCloud(cloudEmployees) : [];
+
+  if (cleanCloud.length === 0) {
+    return {
+      protectedEmployees: cleanLocal,
+      rescuedEmployees: [],
+      hadAccidentalDrop: false,
+    };
+  }
+
+  const localIds = new Set(cleanLocal.map((e) => e.id));
+  const localMatriculas = new Set(
+    cleanLocal.map((e) => e.matricula?.trim()).filter((m): m is string => Boolean(m))
+  );
+
+  const rescuedEmployees: Employee[] = [];
+  for (const cloudEmp of cleanCloud) {
+    const mat = cloudEmp.matricula?.trim();
+    const existsById = localIds.has(cloudEmp.id);
+    const existsByMat = Boolean(mat && localMatriculas.has(mat));
+    if (!existsById && !existsByMat) {
+      if (!isExplicitlyPurgedEmployee(cloudEmp.id, mat)) {
+        rescuedEmployees.push(cloudEmp);
+      }
+    }
+  }
+
+  if (rescuedEmployees.length === 0) {
+    return {
+      protectedEmployees: cleanLocal,
+      rescuedEmployees: [],
+      hadAccidentalDrop: false,
+    };
+  }
+
+  return {
+    protectedEmployees: [...cleanLocal, ...rescuedEmployees],
+    rescuedEmployees,
+    hadAccidentalDrop: true,
+  };
+}
 
 /**
  * Hash determinístico rápido de 64 bits (duplo FNV-1a de 32 bits em hex de 16 caracteres).
@@ -111,9 +285,14 @@ export function setKeyCloudStamp(key: string, serializedValue: string): VersionS
 
 export function clearAllCloudStamps(): void {
   memoryStamps.clear();
+  cloudReadStateMap.clear();
+  cloudReadErrorMap.clear();
+  pendingAllowShrinkNextSync = false;
+  resetRelationalBaseline();
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.removeItem(STAMPS_STORAGE_KEY);
+      window.localStorage.removeItem(PURGED_TOMBSTONES_STORAGE_KEY);
     } catch {
       // ignora
     }
@@ -256,6 +435,8 @@ const PROFILE_SCALAR_FIELDS: Array<keyof Employee> = [
   'isYoungApprentice',
   'courseDay',
   'isHidden',
+  'deletedAt',
+  'deletedReason',
 ];
 
 /**
@@ -264,23 +445,79 @@ const PROFILE_SCALAR_FIELDS: Array<keyof Employee> = [
  * - Colaborador alterado apenas na planilha -> incorpora versão da planilha
  * - Colaborador alterado nos dois lados em campos/meses/dias diferentes -> combina ambos sem perda
  * - Mesmo campo ou mesma célula do mesmo colaborador alterada com valores diferentes -> reporta em `overlappingConflicts`
+ * - Quando `baseEmployees` não está disponível (ex.: novo aparelho cadastrou alguém offline), executa união aditiva
+ *   garantindo que nenhum colaborador existente na planilha seja descartado!
  */
 export function mergeEmployeesThreeWay(
   baseEmployees: Employee[] | null | undefined,
   localEmployees: Employee[],
   cloudEmployees: Employee[]
 ): ThreeWayEmployeeMergeResult {
+  const cleanLocal = sanitizeEmployeesForCloud(localEmployees);
+  const cleanCloud = sanitizeEmployeesForCloud(cloudEmployees);
+
   if (!Array.isArray(baseEmployees) || baseEmployees.length === 0) {
-    // Sem base comum conhecida: verifica se por acaso são idênticos
-    const same = JSON.stringify(localEmployees) === JSON.stringify(cloudEmployees);
+    const same = JSON.stringify(cleanLocal) === JSON.stringify(cleanCloud);
+    if (same) {
+      return {
+        canAutoMergeCleanly: true,
+        mergedEmployees: cleanLocal,
+        localOnlyNames: [],
+        cloudOnlyNames: [],
+        overlappingConflicts: [],
+      };
+    }
+
+    // União aditiva segura sem base: preserva todos os colaboradores da planilha + adiciona novos locais!
+    const cloudById = new Map<string, Employee>();
+    const matToCloudId = new Map<string, string>();
+    cleanCloud.forEach((e) => {
+      cloudById.set(e.id, e);
+      if (e.matricula?.trim()) matToCloudId.set(e.matricula.trim(), e.id);
+    });
+
+    const mergedMap = new Map<string, Employee>(cloudById);
+    const localOnlyNames: string[] = [];
+    const cloudOnlyNames: string[] = [];
+    const overlappingConflicts: EmployeeMergeConflict[] = [];
+    const seenLocalCloudIds = new Set<string>();
+
+    for (const loc of cleanLocal) {
+      const mat = loc.matricula?.trim();
+      const matchedId = cloudById.has(loc.id)
+        ? loc.id
+        : mat && matToCloudId.has(mat)
+          ? matToCloudId.get(mat)!
+          : null;
+
+      if (!matchedId) {
+        mergedMap.set(loc.id, loc);
+        localOnlyNames.push(loc.name);
+      } else {
+        seenLocalCloudIds.add(matchedId);
+        const cld = cloudById.get(matchedId)!;
+        if (JSON.stringify({ ...loc, id: matchedId }) !== JSON.stringify(cld)) {
+          overlappingConflicts.push({
+            empId: matchedId,
+            empName: cld.name,
+            fields: ['alterado sem base comum'],
+          });
+        }
+      }
+    }
+
+    for (const cld of cleanCloud) {
+      if (!seenLocalCloudIds.has(cld.id)) {
+        cloudOnlyNames.push(cld.name);
+      }
+    }
+
     return {
-      canAutoMergeCleanly: same,
-      mergedEmployees: localEmployees,
-      localOnlyNames: [],
-      cloudOnlyNames: [],
-      overlappingConflicts: same
-        ? []
-        : [{ empId: '__no_base__', empName: 'Base anterior indisponível', fields: ['escala'] }],
+      canAutoMergeCleanly: overlappingConflicts.length === 0,
+      mergedEmployees: Array.from(mergedMap.values()),
+      localOnlyNames,
+      cloudOnlyNames,
+      overlappingConflicts,
     };
   }
 
