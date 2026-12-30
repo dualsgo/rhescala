@@ -502,15 +502,20 @@ export const SaveChangesModal: React.FC<SaveChangesModalProps> = ({
 
             {mode === 'sync_conflict' && (
               <>
-                <Button variant="secondary" size="sm" label="Usar Versão da Planilha" onClick={onAcceptCloud} />
                 {onOverwriteCloudWithLocal && (
                   <Button
-                    variant={conflictContext?.mergeResult?.canAutoMergeCleanly ? 'secondary' : 'primary'}
+                    variant="secondary"
                     size="sm"
                     label="Salvar Minha Versão (com Backup)"
                     onClick={onOverwriteCloudWithLocal}
                   />
                 )}
+                <Button
+                  variant={conflictContext?.mergeResult?.canAutoMergeCleanly ? 'secondary' : 'primary'}
+                  size="sm"
+                  label="Usar Versão da Planilha"
+                  onClick={onAcceptCloud}
+                />
                 {conflictContext?.mergeResult?.canAutoMergeCleanly && onMergeConflict && (
                   <Button
                     variant="primary"

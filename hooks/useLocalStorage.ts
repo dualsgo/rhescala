@@ -239,6 +239,11 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                         updateGlobalSync('synced', key, 'Nuvem Restaurada', false);
                         safeWriteLocalStorage(key, dataStr);
                         safeBroadcast(key, cloudData);
+                        if (key === STORAGE_KEYS.employees) {
+                            window.dispatchEvent(new CustomEvent('sync-employees-cloud-loaded', {
+                                detail: { employees: cloudData }
+                            }));
+                        }
                         return;
                     }
 
@@ -354,10 +359,13 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                 }
                 const dataStr = JSON.stringify(cloudData);
                 const localStr = JSON.stringify(storedValueRef.current);
+                const isInitialCloudLoad = !isFirstLoadDone.current;
 
                 if (dataStr !== lastCloudValue.current || force) {
-                    if (isDirty.current && !force && dataStr !== localStr) {
-                        // CONFLITO - Exibe modal com diff completo para decidir
+                    // Conflito só existe quando a planilha JÁ havia sido carregada nesta sessão (!isInitialCloudLoad)
+                    // e o usuário fez edições ativas locais (isDirty) enquanto outro aparelho também salvou na planilha.
+                    // Ao abrir o app em outro dispositivo (isInitialCloudLoad), a versão da planilha SEMPRE prevalece por padrão!
+                    if (!isInitialCloudLoad && isDirty.current && !force && dataStr !== localStr) {
                         dispatchRichConflict({
                             source: 'polling',
                             cloudData,
@@ -368,13 +376,13 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                         return;
                     }
 
-                    // Mecanismo de prevenção: nunca sobrescreve silenciosamente a escala de colaboradores
-                    // quando há divergência real entre o que está aberto localmente e a planilha remota.
+                    // Proteção exclusiva contra planilha remota acidentalmente vazia ([]), nunca bloqueando atualizações legítimas entre dispositivos.
                     if (
                         key === STORAGE_KEYS.employees &&
                         cloudEmployeesGuardEnabled &&
                         !force &&
-                        dataStr !== localStr &&
+                        Array.isArray(cloudData) &&
+                        cloudData.length === 0 &&
                         Array.isArray(storedValueRef.current) &&
                         storedValueRef.current.length > 0
                     ) {
@@ -387,22 +395,22 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                                         recordRollingBackup({
                                             employees: storedValueRef.current as unknown as any[],
                                             reason: 'conflict_backup',
-                                            label: 'Backup automático local antes de carregar planilha',
-                                            syncToCloud: true,
+                                            label: 'Backup automático local antes de aplicar planilha vazia',
+                                            syncToCloud: false,
                                         });
-                                        setStoredValue(cloudData);
+                                        setStoredValue(cloudData as T);
                                         lastCloudValue.current = dataStr;
                                         setKeyCloudStamp(key, dataStr);
                                         isDirty.current = false;
                                         markKeyDirty(key, false);
                                         safeWriteLocalStorage(key, dataStr);
                                         safeBroadcast(key, cloudData);
+                                        window.dispatchEvent(new CustomEvent('sync-employees-cloud-loaded', {
+                                            detail: { employees: cloudData }
+                                        }));
                                         updateGlobalSync('synced', key, 'Planilha Aplicada', false);
                                     } else {
-                                        lastCloudValue.current = dataStr;
-                                        isDirty.current = true;
-                                        markKeyDirty(key, true);
-                                        updateGlobalSync('synced', key, 'Escala Local Mantida', true);
+                                        updateGlobalSync('synced', key, 'Escala Local Mantida (Planilha Vazia)', true);
                                     }
                                 }
                             }
@@ -410,14 +418,35 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                         return;
                     }
 
+                    // Antes de substituir um cache local diferente pela versão oficial da planilha,
+                    // guarda um ponto de restauração silencioso APENAS no dispositivo local (sem enviar à nuvem e sem interromper o usuário).
+                    if (
+                        key === STORAGE_KEYS.employees &&
+                        dataStr !== localStr &&
+                        Array.isArray(storedValueRef.current) &&
+                        storedValueRef.current.length > 0
+                    ) {
+                        recordRollingBackup({
+                            employees: storedValueRef.current as unknown as any[],
+                            reason: 'conflict_backup',
+                            label: 'Cache anterior deste dispositivo antes de carregar a versão da planilha',
+                            syncToCloud: false,
+                        });
+                    }
+
                     setStoredValue(cloudData);
                     lastCloudValue.current = dataStr;
                     setKeyCloudStamp(key, dataStr);
                     isDirty.current = false;
                     markKeyDirty(key, false);
-                    // Atualiza o cache local
+                    // Atualiza o cache local com a versão oficial da planilha
                     safeWriteLocalStorage(key, dataStr);
                     safeBroadcast(key, cloudData);
+                    if (key === STORAGE_KEYS.employees) {
+                        window.dispatchEvent(new CustomEvent('sync-employees-cloud-loaded', {
+                            detail: { employees: cloudData }
+                        }));
+                    }
                     updateGlobalSync('synced', key, force ? 'Dados Atualizados' : 'Salvo na Planilha', !force);
                 } else {
                     updateGlobalSync(isDirty.current ? 'error' : 'synced', key, isDirty.current ? 'Alterações Locais Pendentes' : 'Salvo na Planilha', !force);

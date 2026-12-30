@@ -609,10 +609,20 @@ const App: React.FC = () => {
       setSaveBaselineVersion(v => v + 1);
     };
 
+    const handleEmployeesCloudLoaded = (event: Event) => {
+      const customEvent = event as CustomEvent<{ employees: Employee[] }>;
+      const loadedEmps = customEvent.detail?.employees;
+      if (!Array.isArray(loadedEmps)) return;
+      lastSavedEmployeesRef.current = loadedEmps;
+      persistLastSavedEmployeesSnapshot(loadedEmps);
+      setSaveBaselineVersion(v => v + 1);
+    };
+
     setCloudEmployeesGuardEnabled(true);
     window.addEventListener('sync-conflict', handleSyncConflict);
     window.addEventListener('sync-employees-guard', handleCloudEmployeesGuard);
     window.addEventListener('sync-employees-saved', handleEmployeesAutoSaved);
+    window.addEventListener('sync-employees-cloud-loaded', handleEmployeesCloudLoaded);
     window.addEventListener('sync-persistent-error', handleSyncPersistentError);
     window.addEventListener('local-storage-error', handleLocalStorageError);
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -622,6 +632,7 @@ const App: React.FC = () => {
       window.removeEventListener('sync-conflict', handleSyncConflict);
       window.removeEventListener('sync-employees-guard', handleCloudEmployeesGuard);
       window.removeEventListener('sync-employees-saved', handleEmployeesAutoSaved);
+      window.removeEventListener('sync-employees-cloud-loaded', handleEmployeesCloudLoaded);
       window.removeEventListener('sync-persistent-error', handleSyncPersistentError);
       window.removeEventListener('local-storage-error', handleLocalStorageError);
       window.removeEventListener('beforeunload', handleBeforeUnload);

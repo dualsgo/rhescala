@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { useLocalStorage, keyGenerationMap, SyncConflictEventDetail } from '../hooks/useLocalStorage';
+import { useLocalStorage, keyGenerationMap, setCloudEmployeesGuardEnabled, SyncConflictEventDetail } from '../hooks/useLocalStorage';
 import { apiStore } from '../src/gas-api';
 import { globalSyncQueue } from '../src/infrastructure/sync/syncQueue';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
@@ -278,5 +278,107 @@ describe('Proteção Completa de Sincronização (Pilares 1 a 5: Versão, Diff, 
     // Verifica que o código Apps Script inclui carimbo hash e retenção de 10 versões no Vacuum
     expect(APPS_SCRIPT_CODE).toContain('Carimbo Hash');
     expect(APPS_SCRIPT_CODE).toContain('keepLimit');
+  });
+
+  it('5. Abrir em outro dispositivo com cache offline antigo carrega automaticamente a versão da planilha por padrão (sem modal offline vs planilha e sem sobrescrever nuvem)', async () => {
+    vi.useFakeTimers();
+    setCloudEmployeesGuardEnabled(true);
+
+    // Simula cache offline antigo salvo no navegador deste segundo dispositivo
+    const staleDeviceCache: Employee[] = [
+      createTestEmployee({
+        id: 'erika',
+        name: 'Erika',
+        shifts: { '2027-01': ['T', 'T', 'T'] },
+      }),
+    ];
+    window.localStorage.setItem(STORAGE_KEYS.employees, JSON.stringify(staleDeviceCache));
+
+    // Versão atualizada na Planilha Google (salva a partir de outro computador/celular)
+    const sheetLatestVersion: Employee[] = [
+      createTestEmployee({
+        id: 'erika',
+        name: 'Erika',
+        vacationStart: '2027-07-01',
+        vacationEnd: '2027-07-30',
+        shifts: { '2027-01': ['F', 'F', 'T'] },
+      }),
+      createTestEmployee({
+        id: 'novo',
+        name: 'Lucas Novo',
+        shifts: { '2027-01': ['T', 'T', 'F'] },
+      }),
+    ];
+
+    vi.spyOn(apiStore, 'get').mockImplementation(async (key) => {
+      if (key === STORAGE_KEYS.employees) return sheetLatestVersion;
+      return null;
+    });
+    const setSpy = vi.spyOn(apiStore, 'set').mockResolvedValue(undefined);
+
+    let guardFired = false;
+    let conflictFired = false;
+    let cloudLoadedSnapshot: Employee[] | null = null;
+    const onGuard = () => {
+      guardFired = true;
+    };
+    const onConflict = () => {
+      conflictFired = true;
+    };
+    const onCloudLoaded = (e: Event) => {
+      cloudLoadedSnapshot = (e as CustomEvent<{ employees: Employee[] }>).detail.employees;
+    };
+
+    window.addEventListener('sync-employees-guard', onGuard);
+    window.addEventListener('sync-conflict', onConflict);
+    window.addEventListener('sync-employees-cloud-loaded', onCloudLoaded);
+
+    let current!: Employee[];
+    function SecondDeviceApp() {
+      const [emps, setEmps] = useLocalStorage<Employee[]>(STORAGE_KEYS.employees, []);
+      current = emps;
+      // Mesmo se uma migração de startup tocar o cache local antes da resposta da rede, a planilha prevalece na carga inicial
+      React.useEffect(() => {
+        if (emps.length === 1 && !emps[0].matricula) {
+          setEmps(prev => prev.map(e => ({ ...e, matricula: '999' })));
+        }
+      }, []);
+      return null;
+    }
+
+    try {
+      act(() => root.render(<SecondDeviceApp />));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+
+      // 1) Nenhum modal "offline vs planilha" ou conflito foi disparado
+      expect(guardFired).toBe(false);
+      expect(conflictFired).toBe(false);
+
+      // 2) A versão oficial da planilha foi carregada automaticamente por padrão
+      expect(current).toHaveLength(2);
+      expect(current[0].shifts['2027-01']).toEqual(['F', 'F', 'T']);
+      expect(current[0].vacationStart).toBe('2027-07-01');
+      expect(current[1].name).toBe('Lucas Novo');
+
+      // 3) Baseline local notificado para zerar falsas "alterações pendentes"
+      expect(cloudLoadedSnapshot).toEqual(sheetLatestVersion);
+
+      // 4) Nenhuma gravação sobrescreveu a planilha (nem mesmo após o debounce de 2.5s!)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      const employeeWrites = setSpy.mock.calls.filter(c => c[0] === STORAGE_KEYS.employees);
+      expect(employeeWrites).toHaveLength(0);
+
+      // 5) Cache local anterior ficou salvo silenciosamente apenas nos backups locais deste navegador
+      expect(loadLocalRollingBackups().length).toBeGreaterThanOrEqual(1);
+    } finally {
+      setCloudEmployeesGuardEnabled(false);
+      window.removeEventListener('sync-employees-guard', onGuard);
+      window.removeEventListener('sync-conflict', onConflict);
+      window.removeEventListener('sync-employees-cloud-loaded', onCloudLoaded);
+    }
   });
 });
