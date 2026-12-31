@@ -389,14 +389,47 @@ function profileRecordToSheetRow(prof, now) {
   ];
 }
 
+function normalizeMonthKeyGas(rawMonthVal, rowKey) {
+  var rk = String(rowKey || '').trim();
+  var rkMatch = rk.match(/^(\d{4}-\d{2})::/);
+  if (rkMatch) return rkMatch[1];
+
+  if (rawMonthVal instanceof Date && !isNaN(rawMonthVal.getTime())) {
+    try {
+      return Utilities.formatDate(rawMonthVal, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+    } catch (eFmt) {
+      var y = rawMonthVal.getFullYear();
+      var m = rawMonthVal.getMonth() + 1;
+      return y + '-' + (m < 10 ? '0' + m : String(m));
+    }
+  }
+
+  var str = String(rawMonthVal || '').trim();
+  var exactMatch = str.match(/^(\d{4}-\d{2})$/);
+  if (exactMatch) return exactMatch[1];
+
+  var parsedDate = new Date(str);
+  if (str && !isNaN(parsedDate.getTime())) {
+    try {
+      return Utilities.formatDate(parsedDate, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+    } catch (eFmt2) {
+      var y2 = parsedDate.getFullYear();
+      var m2 = parsedDate.getMonth() + 1;
+      return y2 + '-' + (m2 < 10 ? '0' + m2 : String(m2));
+    }
+  }
+  return str;
+}
+
 function monthRecordToSheetRow(sched, now) {
+  var normalizedMonth = normalizeMonthKeyGas(sched.monthKey, sched.rowKey);
   var shiftsStr = JSON.stringify(sched.shifts || []);
   var hoursStr = JSON.stringify(sched.dailyHours || []);
   var metaStr = JSON.stringify(sched.meta || {});
   var rHash = sched.rowHash || computeGasHash(shiftsStr + '|' + hoursStr + '|' + metaStr);
   return [
-    String(sched.rowKey || (sched.monthKey + '::' + sched.empId)),
-    String(sched.monthKey || ''),
+    String(sched.rowKey || (normalizedMonth + '::' + sched.empId)),
+    String(normalizedMonth || ''),
     String(sched.empId || ''),
     String(sched.empName || ''),
     String(sched.visualSummary || buildVisualMonthSummaryGas(sched.shifts || [])),
@@ -547,6 +580,7 @@ function ensureRelationalMigrationUnlocked(optionalSeedEmployees) {
     for (var j = 0; j < decomposed.monthSchedules.length; j++) {
       escRows.push(monthRecordToSheetRow(decomposed.monthSchedules[j], now));
     }
+    targetEscSheet.getRange(2, 2, escRows.length, 1).setNumberFormat('@');
     targetEscSheet.getRange(2, 1, escRows.length, ESCALAS_MENSAIS_HEADERS.length).setValues(escRows);
   }
 
@@ -628,11 +662,12 @@ function readRelationalEmployeesUnlocked() {
   }
 
   var escSheet = ss.getSheetByName('Escalas_Mensais');
-  if (escSheet && escSheet.getLastRow() > 1) {
+  if (escSheet && escSheet.getLastRow() > 0) {
     var escValues = escSheet.getDataRange().getValues();
-    for (var j = 1; j < escValues.length; j++) {
+    var escStartIdx = (escValues.length > 0 && String(escValues[0][0] || '').trim() === 'Chave (Ano-Mês::ID)') ? 1 : 0;
+    for (var j = escStartIdx; j < escValues.length; j++) {
       var sRow = escValues[j];
-      var monthKey = String(sRow[1] || '').trim();
+      var monthKey = normalizeMonthKeyGas(sRow[1], sRow[0]);
       var targetEmpId = String(sRow[2] || '').trim();
       var targetEmp = empById[targetEmpId];
       if (!targetEmp || !monthKey) continue;
@@ -738,7 +773,8 @@ function upsertRelationalEmployeesUnlocked(deltaPayload, allowShrink) {
   // 2) Upsert cirúrgico por Chave (Ano-Mês::emp_id) na aba Escalas_Mensais
   var escData = escSheet.getDataRange().getValues();
   var escRowByKey = {};
-  for (var j = 1; j < escData.length; j++) {
+  var escUpsertStart = (escData.length > 0 && String(escData[0][0] || '').trim() === 'Chave (Ano-Mês::ID)') ? 1 : 0;
+  for (var j = escUpsertStart; j < escData.length; j++) {
     var rKey = String(escData[j][0] || '').trim();
     if (rKey) escRowByKey[rKey] = j + 1;
   }
@@ -747,18 +783,22 @@ function upsertRelationalEmployeesUnlocked(deltaPayload, allowShrink) {
   for (var m = 0; m < upsertMonths.length; m++) {
     var sched = upsertMonths[m];
     if (!sched || !sched.empId || sched.empId === '__placeholder__' || !sched.monthKey) continue;
-    var sKey = String(sched.rowKey || (sched.monthKey + '::' + sched.empId));
+    var normalizedMk = normalizeMonthKeyGas(sched.monthKey, sched.rowKey);
+    var sKey = String(sched.rowKey || (normalizedMk + '::' + sched.empId));
     var sRowValues = monthRecordToSheetRow(sched, now);
     var existingEscRow = escRowByKey[sKey];
     if (existingEscRow) {
+      escSheet.getRange(existingEscRow, 2).setNumberFormat('@');
       escSheet.getRange(existingEscRow, 1, 1, ESCALAS_MENSAIS_HEADERS.length).setValues([sRowValues]);
     } else {
       newEscRows.push(sRowValues);
     }
   }
   if (newEscRows.length > 0) {
+    var escInsertStartRow = escSheet.getLastRow() + 1;
+    escSheet.getRange(escInsertStartRow, 2, newEscRows.length, 1).setNumberFormat('@');
     escSheet
-      .getRange(escSheet.getLastRow() + 1, 1, newEscRows.length, ESCALAS_MENSAIS_HEADERS.length)
+      .getRange(escInsertStartRow, 1, newEscRows.length, ESCALAS_MENSAIS_HEADERS.length)
       .setValues(newEscRows);
   }
 
@@ -883,12 +923,26 @@ function setData(key, value, allowShrink) {
       // Redireciona qualquer gravação legada (array completo) para o banco relacional v3 por ID!
       // Como o upsert por ID nunca apaga linhas ausentes sem purgeIds, o Anti-Drop ocorre nativamente!
       var fullDecomposed = decomposeRawEmployeesGas(incomingReal);
+      var deleteMonthsFromLegacy = [];
+      if (allowShrink && prevRelational.length > 0) {
+        var incomingMonthKeyMap = {};
+        for (var im = 0; im < fullDecomposed.monthSchedules.length; im++) {
+          incomingMonthKeyMap[fullDecomposed.monthSchedules[im].rowKey] = true;
+        }
+        var prevDecomposed = decomposeRawEmployeesGas(prevRelational);
+        for (var pm = 0; pm < prevDecomposed.monthSchedules.length; pm++) {
+          var prevRowKey = prevDecomposed.monthSchedules[pm].rowKey;
+          if (!incomingMonthKeyMap[prevRowKey]) {
+            deleteMonthsFromLegacy.push(prevRowKey);
+          }
+        }
+      }
       var relRes = upsertRelationalEmployeesUnlocked({
         schemaVersion: 3,
         isFullSync: true,
         upsertProfiles: fullDecomposed.profiles,
         upsertMonthSchedules: fullDecomposed.monthSchedules,
-        deleteMonthRowKeys: [],
+        deleteMonthRowKeys: deleteMonthsFromLegacy,
         purgeEmployeeIds: purgeIdsFromLegacy
       }, allowShrink);
 

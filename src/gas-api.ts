@@ -74,6 +74,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
  */
 export interface GasSetOptions {
     allowShrink?: boolean;
+    forceFullSync?: boolean;
 }
 
 export interface CloudEmployeeHistoryEntry {
@@ -137,7 +138,7 @@ export const apiStore = {
             // Para colaboradores (riHappyEmployeesData), utiliza o protocolo relacional v3 por ID
             // (`?action=upsert_employees`), enviando SOMENTE as linhas alteradas nas abas `Colaboradores` e `Escalas_Mensais`.
             // Se a planilha ainda estiver com Código.gs antigo ("Key not provided"), faz fallback transparente!
-            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value)) {
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value) && !options?.forceFullSync) {
                 const baseline = getRelationalBaseline();
                 const delta = computeRelationalEmployeeDelta(baseline, value as Employee[], {
                     allowShrink: options?.allowShrink,

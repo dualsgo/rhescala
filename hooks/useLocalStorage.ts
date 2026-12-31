@@ -346,6 +346,34 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
         return () => channel.close();
     }, [key]);
 
+    // Sincronização imediata quando um gravador direto na nuvem (ex.: restauração de backup no DataManager)
+    // conclui apiStore.set() com sucesso, evitando que o auto-sync trate o estado restaurado como edição suja.
+    useEffect(() => {
+        const handleExternalCloudCommit = (e: Event) => {
+            const detail = (e as CustomEvent<{ key: string; value: T }>).detail;
+            if (!detail || detail.key !== key) return;
+            const committedStr = JSON.stringify(detail.value);
+            lastCloudValue.current = committedStr;
+            setKeyCloudStamp(key, committedStr);
+            pendingConflictRemoteStr.current = null;
+            approvedOverwriteRemoteStr.current = null;
+            isDirty.current = false;
+            markKeyDirty(key, false);
+            retryCount.current = 0;
+            const nextGen = (keyGenerationMap.get(key) || 0) + 1;
+            keyGenerationMap.set(key, nextGen);
+            setStoredValue(detail.value);
+            safeBroadcast(key, detail.value);
+            if (key === STORAGE_KEYS.employees) {
+                window.dispatchEvent(new CustomEvent('sync-employees-cloud-loaded', {
+                    detail: { employees: detail.value }
+                }));
+            }
+        };
+        window.addEventListener('sync-external-cloud-commit', handleExternalCloudCommit);
+        return () => window.removeEventListener('sync-external-cloud-commit', handleExternalCloudCommit);
+    }, [key]);
+
     const downloadFromCloud = async (force = false) => {
         if (syncInProgress.current) return;
 

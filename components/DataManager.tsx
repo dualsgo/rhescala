@@ -575,9 +575,16 @@ export const DataManager: React.FC<DataManagerProps> = ({
             const failedKeys: string[] = [];
             for (const entry of entriesToPersist) {
               try {
-                await apiStore.set(entry.key, entry.value, entry.allowShrink ? { allowShrink: true } : undefined);
+                await apiStore.set(
+                  entry.key,
+                  entry.value,
+                  entry.allowShrink ? { allowShrink: true, forceFullSync: true } : undefined
+                );
                 setKeyCloudStamp(entry.key, JSON.stringify(entry.value));
                 markKeyDirty(entry.key, false);
+                window.dispatchEvent(new CustomEvent('sync-external-cloud-commit', {
+                  detail: { key: entry.key, value: entry.value }
+                }));
                 entry.apply();
               } catch (saveErr) {
                 console.error(`Falha ao gravar ${entry.key} do backup na nuvem:`, saveErr);
