@@ -79,9 +79,9 @@ describe('useLocalStorage — Conflitos e Tratamento de Eventos Órfãos (Fase 6
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    // Como isDirty é false, a versão da nuvem é adotada sem conflito
+    // Como isDirty é false, a versão da nuvem é adotada sem conflito e sem cache no localStorage (100% nuvem)
     expect(hook.get()).toBe('versao_da_nuvem');
-    expect(window.localStorage.getItem(key)).toBe(JSON.stringify('versao_da_nuvem'));
+    expect(window.localStorage.getItem(key)).toBeNull();
   });
 
   it('2. isDirty === true + cloud diferente: evento sync-conflict é produzido e local NÃO é sobrescrito antes da decisão', async () => {
@@ -163,9 +163,9 @@ describe('useLocalStorage — Conflitos e Tratamento de Eventos Órfãos (Fase 6
       });
 
       expect(conflictReceived).toBe(true);
-      // A versão local foi descartada e substituída pela nuvem
+      // A versão local foi descartada e substituída pela nuvem (modo 100% nuvem não grava no localStorage)
       expect(hook.get()).toBe('nuvem_recente_v2');
-      expect(window.localStorage.getItem(key)).toBe(JSON.stringify('nuvem_recente_v2'));
+      expect(window.localStorage.getItem(key)).toBeNull();
     } finally {
       window.removeEventListener('sync-conflict', conflictListener);
     }
@@ -303,8 +303,9 @@ describe('useLocalStorage — Conflitos e Tratamento de Eventos Órfãos (Fase 6
 
       expect(persistentErrorDispatched).toBe(true);
       expect(persistentErrorKey).toBe(key);
-      // Os dados permanecem preservados localmente no localStorage
-      expect(window.localStorage.getItem(key)).toBe(JSON.stringify('dado_que_falhara'));
+      // No modo 100% nuvem, os dados permanecem em memória sem gravar cache obsoleto no localStorage
+      expect(hook.get()).toBe('dado_que_falhara');
+      expect(window.localStorage.getItem(key)).toBeNull();
     } finally {
       window.removeEventListener('sync-persistent-error', errorListener);
     }
@@ -355,8 +356,8 @@ describe('useLocalStorage — Conflitos e Tratamento de Eventos Órfãos (Fase 6
       await vi.advanceTimersByTimeAsync(15000);
     });
 
-    // A segunda chave completou com sucesso e está preservada
+    // A segunda chave completou com sucesso em memória e na nuvem (sem cache no localStorage)
     expect(valS).toBe('dado_com_sucesso');
-    expect(window.localStorage.getItem(keySucesso)).toBe(JSON.stringify('dado_com_sucesso'));
+    expect(window.localStorage.getItem(keySucesso)).toBeNull();
   });
 });

@@ -4,6 +4,9 @@ import { isEmployeeActiveOnDay, PLACEHOLDER_EMPLOYEE_ID } from '../constants';
 import { Icon } from './Icon';
 import { useDialog } from '../contexts/DialogContext';
 import { apiStore, CloudEmployeeHistoryEntry } from '../src/gas-api';
+import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
+import { markKeyDirty, updateGlobalSync } from '../hooks/useLocalStorage';
+import { setKeyCloudStamp } from '../src/services/syncVersionControl';
 import { toLocalISODate } from '../src/utils/date';
 import { copyToClipboard } from '../src/utils/clipboard';
 import { APPS_SCRIPT_CODE } from '../src/constants/appsScriptCode';
@@ -480,43 +483,121 @@ export const DataManager: React.FC<DataManagerProps> = ({
           });
 
           if (confirm) {
+            const entriesToPersist: Array<{ key: string; value: unknown; allowShrink?: boolean; apply: () => void }> = [];
+
             if (importedData.employees && Array.isArray(importedData.employees)) {
-              setEmployees(importedData.employees);
+              entriesToPersist.push({
+                key: STORAGE_KEYS.employees,
+                value: importedData.employees,
+                allowShrink: true,
+                apply: () => setEmployees(importedData.employees),
+              });
               if (importedData.validatedMonths && setValidatedMonths) {
-                setValidatedMonths(importedData.validatedMonths);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.validatedMonths,
+                  value: importedData.validatedMonths,
+                  apply: () => setValidatedMonths(importedData.validatedMonths),
+                });
               }
               if (importedData.officialSnapshots && setOfficialSnapshots) {
-                setOfficialSnapshots(importedData.officialSnapshots);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.officialSnapshots,
+                  value: importedData.officialSnapshots,
+                  apply: () => setOfficialSnapshots(importedData.officialSnapshots),
+                });
               }
               if (importedData.jornadaSettings && setJornadaSettings) {
-                setJornadaSettings(importedData.jornadaSettings);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.jornadaSettings,
+                  value: importedData.jornadaSettings,
+                  apply: () => setJornadaSettings(importedData.jornadaSettings),
+                });
               }
               if (importedData.customHolidays && setCustomHolidays) {
-                setCustomHolidays(importedData.customHolidays);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.customHolidays,
+                  value: importedData.customHolidays,
+                  apply: () => setCustomHolidays(importedData.customHolidays),
+                });
               }
               if (importedData.deletedNationalHolidays && setDeletedNationalHolidays) {
-                setDeletedNationalHolidays(importedData.deletedNationalHolidays);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.deletedNationalHolidays,
+                  value: importedData.deletedNationalHolidays,
+                  apply: () => setDeletedNationalHolidays(importedData.deletedNationalHolidays),
+                });
               }
               if (importedData.monthNotes && setMonthNotes) {
-                setMonthNotes(importedData.monthNotes);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.monthNotes,
+                  value: importedData.monthNotes,
+                  apply: () => setMonthNotes(importedData.monthNotes),
+                });
               }
               if (importedData.trackingStartDate && setTrackingStartDate) {
-                setTrackingStartDate(importedData.trackingStartDate);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.trackingStart,
+                  value: importedData.trackingStartDate,
+                  apply: () => setTrackingStartDate(importedData.trackingStartDate),
+                });
               }
               if (importedData.sectionAssignments && setSectionAssignments) {
-                setSectionAssignments(importedData.sectionAssignments);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.sectionAssignments,
+                  value: importedData.sectionAssignments,
+                  apply: () => setSectionAssignments(importedData.sectionAssignments),
+                });
               }
               if (importedData.protectedDaysMap && setProtectedDaysMap) {
-                setProtectedDaysMap(importedData.protectedDaysMap);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.protectedDays,
+                  value: importedData.protectedDaysMap,
+                  apply: () => setProtectedDaysMap(importedData.protectedDaysMap),
+                });
               }
               if (importedData.auditLogs && setAuditLogs) {
-                setAuditLogs(importedData.auditLogs);
+                entriesToPersist.push({
+                  key: STORAGE_KEYS.auditLogs,
+                  value: importedData.auditLogs,
+                  apply: () => setAuditLogs(importedData.auditLogs),
+                });
               }
             } else if (Array.isArray(importedData)) {
-              // Legacy support for older backups that only had the employees array
-              setEmployees(importedData);
+              entriesToPersist.push({
+                key: STORAGE_KEYS.employees,
+                value: importedData,
+                allowShrink: true,
+                apply: () => setEmployees(importedData),
+              });
             }
-            await showDialog({ title: 'Sucesso', message: 'Backup restaurado com sucesso!' });
+
+            updateGlobalSync('syncing', STORAGE_KEYS.employees, 'Gravando Backup na Planilha...', false);
+            const failedKeys: string[] = [];
+            for (const entry of entriesToPersist) {
+              try {
+                await apiStore.set(entry.key, entry.value, entry.allowShrink ? { allowShrink: true } : undefined);
+                setKeyCloudStamp(entry.key, JSON.stringify(entry.value));
+                markKeyDirty(entry.key, false);
+                entry.apply();
+              } catch (saveErr) {
+                console.error(`Falha ao gravar ${entry.key} do backup na nuvem:`, saveErr);
+                failedKeys.push(entry.key);
+              }
+            }
+
+            if (failedKeys.length > 0) {
+              updateGlobalSync('error', failedKeys[0], `Falha em ${failedKeys.length} chave(s) do backup`, false);
+              await showDialog({
+                title: 'Aviso na Restauração',
+                message: `Alguns itens não puderam ser gravados na planilha (${failedKeys.join(', ')}). Verifique a conexão e tente novamente.`,
+              });
+            } else {
+              updateGlobalSync('synced', STORAGE_KEYS.employees, 'Backup Salvo na Planilha', false);
+              await showDialog({
+                title: 'Sucesso',
+                message: 'Backup restaurado e gravado diretamente na planilha Google com sucesso!',
+              });
+            }
           }
         } else {
           throw new Error('Formato inválido');

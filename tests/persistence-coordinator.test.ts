@@ -133,14 +133,14 @@ describe('persistenceCoordinator', () => {
     expect((result.errors[1].error as Error).message).toContain(STORAGE_KEYS.auditLogs);
   });
 
-  it('executeManualSave deve orquestrar localStorage, broadcast e retornar resultado estruturado', async () => {
+  it('executeManualSave deve salvar 100% na nuvem sem gravar dados operacionais no localStorage', async () => {
     window.localStorage.setItem(STORAGE_KEYS.gasApiUrl, 'https://script.google.com/macros/s/test/exec');
     const apiSetSpy = vi.spyOn(apiStore, 'set').mockResolvedValue(undefined);
 
     const result = await executeManualSave(dummyPayload);
 
-    // 1. Verificou gravação local
-    expect(window.localStorage.getItem(STORAGE_KEYS.employees)).toBeDefined();
+    // 1. Modo 100% nuvem não grava dados operacionais no localStorage
+    expect(window.localStorage.getItem(STORAGE_KEYS.employees)).toBeNull();
     // 2. Verificou chamada de rede
     expect(apiSetSpy).toHaveBeenCalledTimes(10);
     // 3. Verificou retorno estruturado
@@ -152,7 +152,7 @@ describe('persistenceCoordinator', () => {
   describe('determineSaveFeedback (Correção Semântica do Feedback)', () => {
     it('1. skipped === true não produz feedback full_success (Salvo na Planilha)', () => {
       const offlineResult: ManualSaveResult = {
-        localSuccess: true,
+        localSuccess: false,
         cloudResult: {
           total: 0,
           succeeded: 0,
@@ -167,8 +167,8 @@ describe('persistenceCoordinator', () => {
 
       expect(feedback.status).toBe('local_only');
       expect(feedback.status).not.toBe('full_success');
-      expect(feedback.title).toBe('Salvo Apenas Localmente');
-      expect(feedback.message).toContain('sincronizar posteriormente');
+      expect(feedback.title).toBe('Nuvem Não Configurada');
+      expect(feedback.message).toContain('planilha Google não está configurada');
       expect(feedback.message).not.toContain('Salvo na Planilha');
     });
 
@@ -206,7 +206,7 @@ describe('persistenceCoordinator', () => {
       const feedback = determineSaveFeedback(partialFailureResult);
 
       expect(feedback.status).toBe('partial_failure');
-      expect(feedback.message).toContain('2 item(ns) não puderam ser sincronizados');
+      expect(feedback.message).toContain('2 item(ns) não puderam ser salvos');
     });
   });
 

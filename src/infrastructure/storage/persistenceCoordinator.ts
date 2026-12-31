@@ -129,8 +129,8 @@ export function determineSaveFeedback(saveResult: ManualSaveResult): SaveFeedbac
   if (saveResult.cloudResult.skipped) {
     return {
       status: 'local_only',
-      title: 'Salvo Apenas Localmente',
-      message: 'As alterações foram salvas no cache local deste navegador, mas a sincronização com a planilha não foi executada (URL não configurada). Será necessário sincronizar posteriormente.'
+      title: 'Nuvem Não Configurada',
+      message: 'A conexão com a planilha Google não está configurada. Conecte a unidade para salvar os dados na nuvem.'
     };
   }
 
@@ -145,8 +145,8 @@ export function determineSaveFeedback(saveResult: ManualSaveResult): SaveFeedbac
   if (saveResult.cloudResult.failed > 0) {
     return {
       status: 'partial_failure',
-      title: 'Aviso de Sincronização',
-      message: `Salvo localmente, mas ${saveResult.cloudResult.failed} item(ns) não puderam ser sincronizados com a planilha/servidor.`
+      title: 'Falha ao Salvar na Nuvem',
+      message: `${saveResult.cloudResult.failed} item(ns) não puderam ser salvos na planilha Google. Verifique a conexão e tente novamente.`
     };
   }
 
@@ -413,17 +413,17 @@ export async function flushCloudStorage(
 }
 
 /**
- * Orquestra o ciclo completo de salvamento manual:
- * 1. Gravação síncrona no localStorage
- * 2. Transmissão imediata via BroadcastChannel
- * 3. Envio para a nuvem GAS (se configurada)
+ * Orquestra o ciclo completo de salvamento manual (Modo 100% Nuvem):
+ * 1. Envio direto para a nuvem GAS (fonte única de verdade)
+ * 2. Transmissão via BroadcastChannel para abas irmãs após confirmação
  */
 export async function executeManualSave(payload: PersistencePayload): Promise<ManualSaveResult> {
-  flushLocalStorage(payload);
-  broadcastPersistenceSync(payload);
   const cloudResult = await flushCloudStorage(payload);
+  if (!cloudResult.skipped && cloudResult.failed === 0) {
+    broadcastPersistenceSync(payload);
+  }
   return {
-    localSuccess: true,
+    localSuccess: !cloudResult.skipped && cloudResult.failed === 0,
     cloudResult
   };
 }

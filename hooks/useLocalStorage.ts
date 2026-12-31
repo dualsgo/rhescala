@@ -122,15 +122,21 @@ export function updateGlobalSync(state: SyncState, key: string, message?: string
     window.dispatchEvent(new CustomEvent('sync-update', { detail: GLOBAL_SYNC_STATUS }));
 }
 
-function safeWriteLocalStorage(key: string, serialized: string): void {
+/**
+ * Modo 100% Nuvem: dados operacionais da escala não são gravados no localStorage
+ * para evitar cache obsoleto, erros de cota e conflitos entre dispositivos.
+ */
+function clearLegacyLocalStorageKey(key: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     try {
-        window.localStorage.setItem(key, serialized);
-    } catch (error) {
-        console.error(`[useLocalStorage] Falha crítica ao gravar ${key} no localStorage:`, error);
-        window.dispatchEvent(new CustomEvent('local-storage-error', {
-            detail: { key, error }
-        }));
+        window.localStorage.removeItem(key);
+    } catch {
+        // ignora
     }
+}
+
+function safeWriteLocalStorage(_key: string, _serialized: string): void {
+    // Intencionalmente vazio no modo 100% nuvem.
 }
 
 function safeBroadcast(key: string, data: unknown): void {
@@ -159,22 +165,14 @@ export function useSyncStatus() {
 }
 
 export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T | ((val: T) => T)) => void, () => Promise<void>] {
-    const [storedValue, setStoredValue] = useState<T>(() => {
-        // Tenta carregar do localStorage primeiro (cache local)
-        try {
-            const localItem = window.localStorage.getItem(key);
-            if (!localItem) return initialValue;
-            const parsed = JSON.parse(localItem);
-            if (parsed === null || parsed === undefined) return initialValue;
-            if (Array.isArray(initialValue) && !Array.isArray(parsed)) return initialValue;
-            if (typeof initialValue === 'object' && initialValue !== null && !Array.isArray(initialValue) && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) return initialValue;
-            return parsed;
-        } catch (e) {
-            return initialValue;
-        }
-    });
+    // Modo 100% Nuvem: nunca carrega cache obsoleto do localStorage; a fonte única de verdade é a Planilha Google.
+    const [storedValue, setStoredValue] = useState<T>(initialValue);
     const storedValueRef = useRef(storedValue);
     const [isLoaded, setIsLoaded] = useState(false);
+
+    useEffect(() => {
+        clearLegacyLocalStorageKey(key);
+    }, [key]);
 
     useEffect(() => {
         storedValueRef.current = storedValue;
@@ -666,7 +664,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                             }
                         }, 5000);
                     } else {
-                        updateGlobalSync('error', key, 'Salvo Apenas Localmente', false);
+                        updateGlobalSync('error', key, 'Erro ao Salvar na Nuvem', false);
                         // Dispara evento para sugerir backup
                         window.dispatchEvent(new CustomEvent('sync-persistent-error', {
                             detail: { key, data: dataToSync }
@@ -705,8 +703,6 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
             if (nextStr !== JSON.stringify(prev)) {
                 isDirty.current = true;
                 markKeyDirty(key, true);
-                // Salva no localStorage imediatamente para evitar perda de dados
-                safeWriteLocalStorage(key, nextStr);
             }
             return next;
         });

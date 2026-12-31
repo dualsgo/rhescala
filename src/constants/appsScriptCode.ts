@@ -43,6 +43,9 @@ var ESCALAS_MENSAIS_HEADERS = [
   'Carimbo Hash'
 ];
 
+var CHUNK_PREFIX = '__CHUNKED__:';
+var CELL_CHUNK_SIZE = 45000;
+
 function doGet(e) {
   try {
     logDebug('GET', sanitizeLog(JSON.stringify(e.parameter)));
@@ -234,6 +237,66 @@ function setConfig(key, value) {
 
 // ─── BANCO DE DADOS BLINDADO (SPREADSHEET + LOCKSERVICE + VAULT) ────────────
 
+function splitIntoChunksGas(str, size) {
+  var chunks = [];
+  for (var i = 0; i < str.length; i += size) {
+    chunks.push(str.substring(i, i + size));
+  }
+  return chunks;
+}
+
+function readChunkedValueGas(row, valColIdx, legacyChunkStartIdx, v3ChunkStartIdx) {
+  if (!row || row.length <= valColIdx) return null;
+  var rawVal = row[valColIdx];
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+  var strVal = String(rawVal);
+  if (strVal.indexOf(CHUNK_PREFIX) !== 0) {
+    return strVal;
+  }
+  var totalChunks = parseInt(strVal.substring(CHUNK_PREFIX.length), 10) || 0;
+  if (totalChunks <= 0) return '';
+  var startCol = legacyChunkStartIdx;
+  if (
+    v3ChunkStartIdx !== undefined &&
+    v3ChunkStartIdx !== legacyChunkStartIdx &&
+    row.length > v3ChunkStartIdx &&
+    row[v3ChunkStartIdx] !== '' &&
+    row[v3ChunkStartIdx] !== null &&
+    row[v3ChunkStartIdx] !== undefined
+  ) {
+    var cLegacy = String(row[legacyChunkStartIdx] || '');
+    var cV3 = String(row[v3ChunkStartIdx] || '');
+    if (/^[0-9a-f]{1,16}$/i.test(cLegacy) && (cV3.charAt(0) === '{' || cV3.charAt(0) === '[' || cV3.charAt(0) === '"')) {
+      startCol = v3ChunkStartIdx;
+    }
+  }
+  var parts = [];
+  for (var c = 0; c < totalChunks; c++) {
+    var part = row[startCol + c];
+    if (part !== undefined && part !== null) {
+      parts.push(String(part));
+    }
+  }
+  return parts.join('');
+}
+
+function readDatabaseRowValueGas(row) {
+  return readChunkedValueGas(row, 1, 3, 4);
+}
+
+function buildDatabaseRowCellsGas(key, valueStr, now, versionHash) {
+  var safeStr = typeof valueStr === 'string' ? valueStr : JSON.stringify(valueStr);
+  if (safeStr.length <= CELL_CHUNK_SIZE) {
+    return [key, safeStr, now, versionHash];
+  }
+  var chunks = splitIntoChunksGas(safeStr, CELL_CHUNK_SIZE);
+  var row = [key, CHUNK_PREFIX + chunks.length, now, versionHash];
+  for (var i = 0; i < chunks.length; i++) {
+    row.push(chunks[i]);
+  }
+  return row;
+}
+
 function getData(key) {
   // Adquire lock breve caso cleanupDatabase esteja reescrevendo a aba Database neste exato instante
   var lock = LockService.getScriptLock();
@@ -242,7 +305,7 @@ function getData(key) {
     var sheet = getOrCreateSheet('Database');
     var values = sheet.getDataRange().getValues();
     for (var i = values.length - 1; i >= 1; i--) {
-      if (values[i][0] === key) return values[i][1];
+      if (String(values[i][0]) === String(key)) return readDatabaseRowValueGas(values[i]);
     }
     return null;
   } finally {
@@ -434,9 +497,10 @@ function findLatestLegacyEmployeesInDatabaseUnlocked() {
   if (!dbSheet || dbSheet.getLastRow() <= 1) return null;
   var rows = dbSheet.getDataRange().getValues();
   for (var r = rows.length - 1; r >= 1; r--) {
-    if (rows[r][0] === 'riHappyEmployeesData' && rows[r][1]) {
+    if (String(rows[r][0]) === 'riHappyEmployeesData' && rows[r][1]) {
       try {
-        var parsed = stripPlaceholders(JSON.parse(String(rows[r][1])));
+        var rawEmpStr = readDatabaseRowValueGas(rows[r]);
+        var parsed = stripPlaceholders(JSON.parse(String(rawEmpStr || '[]')));
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       } catch (e) {}
     }
@@ -527,8 +591,9 @@ function readRelationalEmployeesUnlocked() {
   var colValues = colSheet.getDataRange().getValues();
   var empById = {};
   var orderedIds = [];
+  var colStartIdx = (colValues.length > 0 && String(colValues[0][0] || '').trim() === 'ID Colaborador') ? 1 : 0;
 
-  for (var i = 1; i < colValues.length; i++) {
+  for (var i = colStartIdx; i < colValues.length; i++) {
     var row = colValues[i];
     var empId = String(row[0] || '').trim();
     if (!empId || empId === '__placeholder__') continue;
@@ -647,7 +712,8 @@ function upsertRelationalEmployeesUnlocked(deltaPayload, allowShrink) {
   // 1) Upsert cirúrgico por emp_id na aba Colaboradores
   var colData = colSheet.getDataRange().getValues();
   var colRowByEmpId = {};
-  for (var i = 1; i < colData.length; i++) {
+  var colUpsertStart = (colData.length > 0 && String(colData[0][0] || '').trim() === 'ID Colaborador') ? 1 : 0;
+  for (var i = colUpsertStart; i < colData.length; i++) {
     var cid = String(colData[i][0] || '').trim();
     if (cid) colRowByEmpId[cid] = i + 1; // 1-indexed
   }
@@ -766,7 +832,17 @@ function saveVaultSnapshotLocked(employeesStr, empCount, reason) {
         return;
       }
     }
-    vault.appendRow([new Date(), reason || 'auto', empCount, vHash, employeesStr]);
+    var vaultRow = [new Date(), reason || 'auto', empCount, vHash];
+    if (employeesStr.length <= CELL_CHUNK_SIZE) {
+      vaultRow.push(employeesStr);
+    } else {
+      var vChunks = splitIntoChunksGas(employeesStr, CELL_CHUNK_SIZE);
+      vaultRow.push(CHUNK_PREFIX + vChunks.length);
+      for (var vc = 0; vc < vChunks.length; vc++) {
+        vaultRow.push(vChunks[vc]);
+      }
+    }
+    vault.getRange(vault.getLastRow() + 1, 1, 1, vaultRow.length).setValues([vaultRow]);
     if (vault.getLastRow() > 35) {
       vault.deleteRows(2, vault.getLastRow() - 31);
     }
@@ -827,7 +903,27 @@ function setData(key, value, allowShrink) {
 
     var now = new Date();
     var versionHash = computeGasHash(valueStr);
-    sheet.appendRow([key, valueStr, now, versionHash]);
+    var rowCells = buildDatabaseRowCellsGas(key, valueStr, now, versionHash);
+    var lastRow = sheet.getLastRow();
+    var maxCols = Math.max(sheet.getLastColumn(), rowCells.length);
+
+    if (lastRow >= 2) {
+      var keysCol = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (var rIdx = keysCol.length - 1; rIdx >= 0; rIdx--) {
+        if (String(keysCol[rIdx][0]) === String(key)) {
+          var targetRow = rIdx + 2;
+          if (maxCols > rowCells.length) {
+            sheet.getRange(targetRow, 1, 1, maxCols).clearContent();
+          }
+          sheet.getRange(targetRow, 1, 1, rowCells.length).setValues([rowCells]);
+          SpreadsheetApp.flush();
+          return { success: true, rescuedCount: rescuedCount, versionHash: versionHash };
+        }
+      }
+    }
+
+    sheet.getRange(lastRow + 1, 1, 1, rowCells.length).setValues([rowCells]);
+    SpreadsheetApp.flush();
     return { success: true, rescuedCount: rescuedCount, versionHash: versionHash };
   } finally {
     lock.releaseLock();
@@ -860,8 +956,8 @@ function getKeyHistory(targetKey) {
     var dbSheet = getOrCreateSheet('Database');
     var dbRows = dbSheet.getDataRange().getValues();
     for (var i = dbRows.length - 1; i >= 1; i--) {
-      if (dbRows[i][0] === targetKey && dbRows[i][1]) {
-        var rawStr = String(dbRows[i][1]);
+      if (String(dbRows[i][0]) === String(targetKey) && dbRows[i][1]) {
+        var rawStr = String(readDatabaseRowValueGas(dbRows[i]) || '');
         var h = String(dbRows[i][3] || computeGasHash(rawStr));
         if (!seenHashes[h]) {
           try {
@@ -888,7 +984,7 @@ function getKeyHistory(targetKey) {
       if (vaultSheet) {
         var vRows = vaultSheet.getDataRange().getValues();
         for (var j = vRows.length - 1; j >= 1; j--) {
-          var vRaw = String(vRows[j][4] || '');
+          var vRaw = String(readChunkedValueGas(vRows[j], 4, 5, 5) || '');
           var vh = String(vRows[j][3] || computeGasHash(vRaw));
           if (vRaw && !seenHashes[vh]) {
             try {
@@ -951,9 +1047,9 @@ function getOrCreateSheet(sheetName) {
 function sanitizeLog(text) {
   if (!text) return '';
   return text.toString()
-    .replace(/"password"\s*:\s*"[^"]*"/gi, '"password":"***"')
+    .replace(/"password"s*:s*"[^"]*"/gi, '"password":"***"')
     .replace(/password=[^&]*/gi, 'password=***')
-    .replace(/"newPassword"\s*:\s*"[^"]*"/gi, '"newPassword":"***"');
+    .replace(/"newPassword"s*:s*"[^"]*"/gi, '"newPassword":"***"');
 }
 
 function logDebug(type, details, payload) {
@@ -996,7 +1092,8 @@ function cleanupDatabase() {
     if (rowsByKey['riHappyEmployeesData'] && rowsByKey['riHappyEmployeesData'].length > 0) {
       var latestEmpRow = rowsByKey['riHappyEmployeesData'][rowsByKey['riHappyEmployeesData'].length - 1];
       try {
-        var parsedLatest = stripPlaceholders(JSON.parse(String(latestEmpRow[1] || '[]')));
+        var latestEmpRaw = readDatabaseRowValueGas(latestEmpRow);
+        var parsedLatest = stripPlaceholders(JSON.parse(String(latestEmpRaw || '[]')));
         if (parsedLatest.length > 0) {
           saveVaultSnapshotLocked(JSON.stringify(parsedLatest), parsedLatest.length, 'pre_vacuum');
         }
@@ -1004,6 +1101,7 @@ function cleanupDatabase() {
     }
     
     var preservedRows = [headers];
+    var maxColCount = colCount;
     for (var k in rowsByKey) {
       if (rowsByKey.hasOwnProperty(k)) {
         var list = rowsByKey[k];
@@ -1011,16 +1109,28 @@ function cleanupDatabase() {
         var sliceStart = Math.max(0, list.length - keepLimit);
         for (var j = sliceStart; j < list.length; j++) {
           var row = list[j];
-          while (row.length < colCount) row.push('');
-          preservedRows.push(row.slice(0, colCount));
+          // Preserva todas as colunas não-vazias (incluindo chunks __CHUNKED__ em colunas E+)
+          var lastNonEmpty = colCount;
+          for (var cIdx = row.length - 1; cIdx >= colCount; cIdx--) {
+            if (row[cIdx] !== '' && row[cIdx] !== null && row[cIdx] !== undefined) {
+              lastNonEmpty = cIdx + 1;
+              break;
+            }
+          }
+          if (lastNonEmpty > maxColCount) maxColCount = lastNonEmpty;
+          preservedRows.push(row.slice(0, lastNonEmpty));
         }
       }
+    }
+
+    for (var pr = 0; pr < preservedRows.length; pr++) {
+      while (preservedRows[pr].length < maxColCount) preservedRows[pr].push('');
     }
     
     var removedCount = totalOriginal - (preservedRows.length - 1);
     if (removedCount > 0) {
       sheet.clearContents();
-      sheet.getRange(1, 1, preservedRows.length, colCount).setValues(preservedRows);
+      sheet.getRange(1, 1, preservedRows.length, maxColCount).setValues(preservedRows);
       SpreadsheetApp.flush();
     }
     
