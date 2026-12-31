@@ -249,6 +249,18 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     });
   }, []);
   const [hoveredColDate, setHoveredColDate] = useState<string | null>(null);
+  const [hoveredCell, setHoveredCell] = useState<{
+    empName: string;
+    dateLabel: string;
+    weekday: string;
+    shift: string;
+    hours?: string;
+    lunch?: string;
+    cycleText?: string;
+    sundayText?: string;
+    alertText?: string;
+    diffText?: string;
+  } | null>(null);
   const [showMoreToolbarMenu, setShowMoreToolbarMenu] = useState(false);
   const [gridLayoutMode, setGridLayoutMode] = useState<'cubes' | 'traditional'>(() => {
     try {
@@ -861,6 +873,37 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     });
     return closed;
   }, [visibleDays, activeMonthEmployees]);
+
+  // Agrupamento de cabeçalho em dois níveis por semana ISO (ex.: Semana 51, 52 e 53)
+  const visibleWeekGroups = useMemo(() => {
+    const getISOWeek = (y: number, m: number, d: number) => {
+      const dt = new Date(Date.UTC(y, m, d));
+      const dayNum = dt.getUTCDay() || 7;
+      dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+      return Math.ceil((((dt.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+    };
+    const groups: Array<{ key: string; isoWeek: number; label: string; days: FiveByTwoDaySlot[] }> = [];
+    for (const d of visibleDays) {
+      const isoWeek = getISOWeek(d.year, d.month, d.num);
+      const key = `${d.year}-W${isoWeek}`;
+      const last = groups[groups.length - 1];
+      if (last && last.isoWeek === isoWeek) {
+        last.days.push(d);
+      } else {
+        groups.push({ key: `${key}-${groups.length}`, isoWeek, label: `Semana ${isoWeek}`, days: [d] });
+      }
+    }
+    return groups;
+  }, [visibleDays]);
+
+  const weekStartDateSet = useMemo(() => {
+    const s = new Set<string>();
+    visibleWeekGroups.forEach((g, idx) => {
+      if (idx > 0 && g.days[0]) s.add(g.days[0].dateStr);
+    });
+    return s;
+  }, [visibleWeekGroups]);
 
   // Mapa de avaliação de cobertura mínima por dia e turno (Abertura / Fechamento / Intermediário / Domingo)
   const dayShiftCoverageMap = useMemo<Map<string, DayShiftCoverageEvaluation>>(() => {
@@ -2152,11 +2195,39 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         >
           <table
             className="w-full border-separate border-spacing-0"
-            onMouseLeave={() => setHoveredColDate(null)}
+            onMouseLeave={() => {
+              setHoveredColDate(null);
+              setHoveredCell(null);
+            }}
           >
             <thead className="sticky top-0 z-40 bg-zinc-50 dark:bg-zinc-900 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-2px_rgba(0,0,0,0.45)]">
+              {/* Nível 1 do Cabeçalho: Agrupamento por Semana ISO (Semana 51, 52, 53...) */}
+              <tr data-testid="week-group-header-row" className="bg-zinc-100/90 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800">
+                <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 ${
+                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                }`}>
+                  Semanas (Seg–Dom)
+                </td>
+                {visibleWeekGroups.map((grp, grpIdx) => (
+                  <td
+                    key={grp.key}
+                    colSpan={grp.days.length}
+                    data-week-group={grp.isoWeek}
+                    className={`py-1 px-2 text-center text-[11px] font-bold tracking-tight text-zinc-700 dark:text-zinc-200 border-b border-zinc-200 dark:border-zinc-800 ${
+                      grpIdx > 0 ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : ''
+                    } ${grpIdx % 2 === 1 ? 'bg-zinc-200/45 dark:bg-zinc-800/60' : 'bg-zinc-100/80 dark:bg-zinc-900'}`}
+                  >
+                    {grp.label}
+                  </td>
+                ))}
+                <td className="sticky right-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 w-[84px] min-w-[84px] max-w-[84px]">
+                  Resumo 5x2
+                </td>
+              </tr>
               <tr className="bg-zinc-50 dark:bg-zinc-900">
-                <th className="sticky-scroll-shadow sticky top-0 left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
+                <th className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-2.5 text-left ${
+                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                }`}>
                   <div className="flex flex-col justify-center gap-1 min-h-[44px]">
                     {/* Linha 1: Título e Visibilidade de Ocultos */}
                     <div className="flex items-center justify-between">
@@ -2294,10 +2365,12 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                       }}
                       data-adjacent-month={d.isAdjacentMonth || undefined}
                       title={d.isAdjacentMonth ? 'Dia do mês vizinho (conferência da semana Seg–Dom) — não entra nos totais deste mês' : undefined}
-                      className={`sticky top-0 z-40 border-b border-[#E2E6EC] dark:border-zinc-800 ${d.isAdjacentMonth ? 'cursor-default' : 'cursor-pointer'} transition-colors ${
+                      className={`border-b border-[#E2E6EC] dark:border-zinc-800 ${d.isAdjacentMonth ? 'cursor-default' : 'cursor-pointer'} transition-colors ${
+                        weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
+                      } ${
                         effectiveLayoutMode === 'cubes'
-                          ? 'p-2.5 min-w-[116px] w-[calc((100%-240px)/7)]'
-                          : 'p-2 min-w-[46px] w-[48px]'
+                          ? 'p-2.5 min-w-[116px] w-[calc((100%-304px)/7)]'
+                          : 'py-1.5 px-0.5 min-w-[42px]'
                       } ${
                         fiveByTwoHeaderFrame
                           ? fiveByTwoHeaderFrame
@@ -2398,6 +2471,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     </th>
                   );
                 })}
+                <td className="sticky right-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 px-2 py-1.5 text-center text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 w-[84px] min-w-[84px] max-w-[84px]">
+                  2F / Sem.
+                </td>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -2497,7 +2573,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         } cursor-pointer select-none transition-colors group/groupheader`}
                         title={isCollapsed ? `Clique para expandir ${groupName}` : `Clique para minimizar ${groupName}`}
                       >
-                        <td className={`sticky left-0 z-20 py-1.5 px-3 font-bold text-[11px] uppercase border-r border-b shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] w-[240px] min-w-[240px] max-w-[240px] ${
+                        <td className={`sticky left-0 z-20 py-1.5 px-2.5 font-bold text-[11px] uppercase border-r border-b shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] ${
+                          effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                        } ${
                           isVerifiedGroup
                             ? 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-100 dark:bg-emerald-950'
                             : 'text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900'
@@ -2544,7 +2622,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                             <td 
                               key={d.dateStr} 
                               className={`h-7 border-b border-zinc-200/80 dark:border-zinc-800 ${
-                                effectiveLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-240px)/7)]' : 'min-w-[46px] w-[48px]'
+                                weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : ''
+                              } ${
+                                effectiveLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-304px)/7)]' : 'min-w-[42px]'
                               } text-center font-bold text-[11px] tabular-nums transition-colors ${non5x2DimClass} ${
                                 isSelected 
                                   ? 'bg-orange-500/10 dark:bg-orange-950/20' 
@@ -2569,6 +2649,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                             </td>
                           );
                         })}
+                        <td className="sticky right-0 z-20 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 w-[84px] min-w-[84px] max-w-[84px]" />
                       </tr>
 
                       {/* Employee Rows */}
@@ -2593,7 +2674,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   : 'hover:bg-[#EFF3F8]/80 dark:hover:bg-zinc-800/60'
                             }`}
                           >
-                             <td className={`sticky-scroll-shadow sticky left-0 z-[10] border-b border-r py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] ${
+                             <td className={`sticky-scroll-shadow sticky left-0 z-[10] border-b border-r py-1 px-2 ${
+                               effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                             } ${
                                isRowVerified
                                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-200 dark:border-emerald-800/70 border-l-4 border-l-emerald-500'
                                  : isAnticipatingVerify
@@ -2990,6 +3073,19 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                 };
 
                                 const isColHovered = hoveredColDate === d.dateStr;
+                                const isWeekStartCol = weekStartDateSet.has(d.dateStr);
+                                const softEdgeFill = (() => {
+                                  if (shift === 'N/A' || shift === '—') return 'bg-zinc-100/75 dark:bg-zinc-900/70 text-zinc-400 dark:text-zinc-500';
+                                  if (isWorkingShift(shift)) return 'bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/55';
+                                  if (shift === 'F') return 'bg-slate-100/85 dark:bg-slate-800/55 text-slate-700 dark:text-slate-200 hover:bg-slate-200/75 dark:hover:bg-slate-800/80';
+                                  if (shift?.startsWith('FF')) return 'bg-teal-50/85 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200';
+                                  if (shift === 'FE') return 'bg-purple-50/90 dark:bg-purple-950/45 text-purple-800 dark:text-purple-200';
+                                  if (shift === 'AT') return 'bg-rose-50/90 dark:bg-rose-950/45 text-rose-700 dark:text-rose-200';
+                                  if (shift === 'LF') return 'bg-zinc-200/85 dark:bg-zinc-800/85 text-zinc-700 dark:text-zinc-300';
+                                  if (shift === 'DO') return 'bg-fuchsia-50/90 dark:bg-fuchsia-950/40 text-fuchsia-800 dark:text-fuchsia-200';
+                                  if (shift === 'C') return 'bg-sky-50/90 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200';
+                                  return `${cellStyle.bg} ${cellStyle.text}`;
+                                })();
 
                                 return (
                                   <td
@@ -3001,12 +3097,28 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                     data-5x2-cell={in5x2Win ? (emp5x2Eval?.status || 'active') : undefined}
                                     data-col-hovered={isColHovered ? 'true' : undefined}
                                     data-shake-denied={isCellDenied ? 'true' : undefined}
-                                    onMouseEnter={() => setHoveredColDate(d.dateStr)}
+                                    onMouseEnter={() => {
+                                      setHoveredColDate(d.dateStr);
+                                      setHoveredCell({
+                                        empName: getShortName(emp.name, employees),
+                                        dateLabel: `${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}`,
+                                        weekday: d.weekday,
+                                        shift: shift === 'N/A' ? 'Fora de vigência' : shift === 'T' ? 'Trabalho (T)' : shift === 'F' ? 'Folga (F)' : shift,
+                                        hours: isWorkingDay ? dayHour : undefined,
+                                        lunch: isWorkingDay ? dayLunch : undefined,
+                                        cycleText: isWorkingDay ? `${cycleCounter}/${maxStreak}` : cycleMetric?.restLabel || undefined,
+                                        sundayText: isSunday && cycleMetric?.sunday ? cycleMetric.sunday.badgeText : undefined,
+                                        alertText: hasCellViolation ? 'Violação CLT' : mandatoryRest ? 'Folga obrigatória' : undefined,
+                                        diffText: cellDiff ? `Oficial ${cellDiff.officialVal} → Atual ${cellDiff.currentVal}` : undefined,
+                                      });
+                                    }}
                                     onClick={handleBlockedCellTap}
                                     className={`${
                                       effectiveLayoutMode === 'cubes'
-                                        ? 'p-1.5 min-w-[116px] w-[calc((100%-240px)/7)] align-middle'
-                                        : 'py-1 px-1 min-w-[46px] h-[48px]'
+                                        ? 'p-1.5 min-w-[116px] w-[calc((100%-304px)/7)] align-middle'
+                                        : `p-0 min-w-[42px] ${isCompactMode ? 'h-[36px]' : 'h-[42px]'}`
+                                    } ${
+                                      isWeekStartCol ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
                                     } ${
                                       fiveByTwoContourClass
                                         ? fiveByTwoContourClass
@@ -3014,8 +3126,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                             isRowVerified
                                               ? 'border-emerald-200/70 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/25'
                                               : shift === 'N/A'
-                                                ? `border-slate-300/70 dark:border-zinc-800 bg-slate-200/45 dark:bg-zinc-900/80 ${isStoreClosed ? 'border-x border-x-slate-300/80 dark:border-x-zinc-700' : d.isHoliday ? 'border-x border-x-amber-200/80 dark:border-x-amber-900/45' : d.isSunday ? 'border-x border-x-slate-200 dark:border-x-zinc-800' : ''}`
-                                                : `border-[#E2E6EC] dark:border-zinc-800 ${isColHovered ? 'bg-[#EFF3F8]/70 dark:bg-zinc-800/50' : specialColBodyClass}`
+                                                ? 'border-zinc-200/80 dark:border-zinc-800 bg-zinc-100/75 dark:bg-zinc-900/80'
+                                                : `border-[#E2E6EC] dark:border-zinc-800 ${isColHovered ? 'ring-1 ring-inset ring-zinc-300 dark:ring-zinc-600' : ''}`
                                           }`
                                     } text-center transition-colors relative ${mandatoryRest ? 'mandatory-rest-cell' : ''} ${weekImpossible ? 'week-impossible-cell' : ''} ${d.isAdjacentMonth ? 'opacity-65 saturate-50' : ''} ${isCellDenied ? 'animate-shake-deny' : ''} ${pastDimClass} ${non5x2DimClass} ${focusDimColClass} ${focusHighlight} ${
                                       !isReadOnly && hasCellViolation
@@ -3254,24 +3366,25 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                       </div>
                                     ) : (
                                       /* ============================================================ */
-                                      /* MODO TRADICIONAL (MÊS COMPLETO)                              */
+                                      /* MODO TRADICIONAL — CÉLULA BORDA-A-BORDA SEM COLISÃO          */
+                                      /* Topo-Esq: Ciclo 1/5–5/5 · Centro: Turno · Inf-Dir: 1D/1D✓    */
                                       /* ============================================================ */
-                                      <div className="relative group flex flex-col items-center justify-center">
-                                        {/* Indicador 4: Diferença pós-oficialização (Canto Inferior Esquerdo) */}
+                                      <div className="relative group w-full h-full flex items-center justify-center">
+                                        {/* Diferença pós-oficialização (Canto Inferior Esquerdo) */}
                                         {!isReadOnly && cellDiff && (
                                           <span 
-                                            className="absolute -bottom-0.5 -left-0.5 w-2 h-2 rounded-full bg-amber-500 ring-1.5 ring-white dark:ring-zinc-900 shadow-sm z-30 cursor-help"
+                                            className="absolute bottom-0.5 left-1 w-1.5 h-1.5 rounded-full bg-orange-500 z-30 cursor-help pointer-events-none"
                                             title={`Alteração pós-oficialização (${cellDiff.type}): Oficial [${cellDiff.officialVal}] ➔ Atual [${cellDiff.currentVal}]`}
                                             aria-label={`Alteração pós-oficialização (${cellDiff.type}): Oficial [${cellDiff.officialVal}] para Atual [${cellDiff.currentVal}]`}
                                             role="status"
                                           />
                                         )}
 
-                                        {/* Indicador 3: Ciclo 6x1 / 5x2 (Canto Superior Esquerdo) */}
+                                        {/* Contador de Ciclo 1/5–5/5 (Canto Superior Esquerdo) */}
                                         {sixByOneBadge && (
                                           <span
                                             onClick={(e) => { e.stopPropagation(); onSelectDay(d.num - 1); }}
-                                            className={`absolute -top-1 -left-1 px-1 py-0 text-[11px] leading-none font-black rounded-full z-30 transition-all cursor-help tracking-tighter ring-1 ring-white dark:ring-zinc-900 ${sixByOneBadge.className} ${sixByOneBadge.isHoverOnly ? 'opacity-0 group-hover:opacity-100' : ''}`}
+                                            className={`absolute top-0.5 left-0.5 px-1 py-0 text-[9.5px] leading-tight font-bold rounded z-30 transition-all cursor-help tracking-tighter ${sixByOneBadge.className} ${sixByOneBadge.isHoverOnly ? 'opacity-0 group-hover:opacity-100' : ''}`}
                                             title={sixByOneBadge.title}
                                             aria-label={sixByOneBadge.title}
                                             role="status"
@@ -3282,7 +3395,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
 
                                         {mandatoryBadge && (
                                           <span
-                                            className={`absolute -bottom-1 -left-1 px-1 py-0 text-[11px] leading-none font-black rounded-full z-30 cursor-help ring-1 ring-white dark:ring-zinc-900 ${mandatoryBadge.className}`}
+                                            className={`absolute bottom-0.5 left-0.5 px-1 py-0 text-[9px] leading-tight font-bold rounded z-30 cursor-help ${mandatoryBadge.className}`}
                                             title={mandatoryBadge.title}
                                             aria-label={mandatoryBadge.title}
                                             role="status"
@@ -3291,11 +3404,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           </span>
                                         )}
 
-                                        {/* Indicador 3: Domingo 1x1 (Canto Superior Direito) */}
+                                        {/* Marcação Dominical 1D / 1D✓ (Canto Inferior Direito — zero colisão com ciclo) */}
                                         {sundayBadge && (
                                           <span
                                             onClick={(e) => { e.stopPropagation(); onSelectDay(d.num - 1); }}
-                                            className={`absolute -top-1 -right-1 px-1 py-0 text-[11px] leading-none font-black rounded-full z-30 transition-all cursor-help tracking-tighter ring-1 ring-white dark:ring-zinc-900 ${sundayBadge.className} ${sundayBadge.isHoverOnly ? 'opacity-0 group-hover:opacity-100' : ''}`}
+                                            className={`absolute bottom-0.5 right-0.5 px-1 py-0 text-[9.5px] leading-tight font-bold rounded z-30 transition-all cursor-help tracking-tighter ${sundayBadge.className} ${sundayBadge.isHoverOnly ? 'opacity-0 group-hover:opacity-100' : ''}`}
                                             title={sundayBadge.title}
                                             aria-label={sundayBadge.title}
                                             role="status"
@@ -3304,10 +3417,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           </span>
                                         )}
 
-                                        {/* Indicador 4: Pedido de Colaborador (Canto Inferior Direito) */}
+                                        {/* Pedido de Colaborador (Canto Superior Direito) */}
                                         {dayRequest && (
                                           <div 
-                                            className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full z-30 ring-1.5 ring-white dark:ring-zinc-900 cursor-help flex items-center justify-center group/balloon"
+                                            className="absolute top-0.5 right-1 w-2 h-2 rounded-full z-30 ring-1 ring-white dark:ring-zinc-900 cursor-help flex items-center justify-center group/balloon"
                                             role="status"
                                             aria-label={`Pedido do colaborador: ${dayRequest.text} (${dayRequest.status})`}
                                           >
@@ -3332,7 +3445,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           </div>
                                         )}
 
-                                        {/* Botão Principal de Turno com Explicabilidade Algorítmica */}
+                                        {/* Botão Principal Borda-a-Borda com Preenchimento Semântico Suave */}
                                         <button
                                           type="button"
                                           onClick={() => {
@@ -3341,12 +3454,12 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           }}
                                           aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])] : ''}`}
                                           title={buttonTitle}
-                                          className={`tactile-press ${isCompactMode ? 'w-8 h-8 rounded-lg' : 'w-10 h-10 rounded-xl'} flex items-center justify-center font-bold shadow-xs relative border ${cellStyle.bg} ${cellStyle.text} ${cellStyle.border} ${
+                                          className={`w-full h-full flex items-center justify-center font-bold relative transition-colors ${softEdgeFill} ${
                                             dayRequest ? (
-                                              dayRequest.status === 'granted' ? 'ring-1.5 ring-emerald-500/80' :
-                                              dayRequest.status === 'refused' ? 'ring-1.5 ring-red-500/80' :
-                                              dayRequest.status === 'seen' ? 'ring-1.5 ring-blue-500/80' :
-                                              'ring-2 ring-orange-500 animate-pulse'
+                                              dayRequest.status === 'granted' ? 'ring-1 ring-inset ring-emerald-500/80' :
+                                              dayRequest.status === 'refused' ? 'ring-1 ring-inset ring-red-500/80' :
+                                              dayRequest.status === 'seen' ? 'ring-1 ring-inset ring-blue-500/80' :
+                                              'ring-2 ring-inset ring-orange-500'
                                             ) : ''
                                           }`}>
                                         {shift === 'AT' ? (
@@ -3494,6 +3607,52 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   </td>
                                 );
                             })}
+                            {/* Coluna Fixa Direita: Resumo 5x2 por colaborador (2F OK, 1F · !, Férias) */}
+                            {(() => {
+                              const visibleShifts = visibleDays
+                                .filter(d => !d.isAdjacentMonth || Boolean(emp.shifts?.[d.monthKey]))
+                                .map(d => resolveEffectiveShift(emp, d.dateStr, d.monthKey, d.dayIdx));
+                              const activeShifts = visibleShifts.filter(s => s !== 'N/A' && s !== '—');
+                              const isAllVacation = activeShifts.length > 0 && activeShifts.every(s => s === 'FE');
+                              const eval5x2 = fiveByTwoEvalByEmp.get(emp.id) || (visibleDays.length > 0
+                                ? evaluateEmployeeFiveByTwoWindow(emp, visibleDays.slice(0, 7), Boolean(lfCountsAsRest))
+                                : undefined);
+
+                              let badgeText = '2F OK';
+                              let badgeClass = 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800';
+                              let badgeTitle = 'Folgas 5x2 em conformidade';
+
+                              if (isAllVacation) {
+                                badgeText = 'Férias';
+                                badgeClass = 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800';
+                                badgeTitle = 'Colaborador em férias no período visível';
+                              } else if (eval5x2) {
+                                if (eval5x2.status === 'deficit') {
+                                  badgeText = `${eval5x2.restCount}F · !`;
+                                  badgeClass = 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 font-black';
+                                  badgeTitle = `Atenção: apenas ${eval5x2.restCount} folga(s) na semana 5x2`;
+                                } else if (eval5x2.status === 'surplus') {
+                                  badgeText = `${eval5x2.restCount}F · +`;
+                                  badgeClass = 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700';
+                                  badgeTitle = `${eval5x2.restCount} folgas na semana 5x2 (extra)`;
+                                } else {
+                                  badgeText = `${eval5x2.restCount}F OK`;
+                                  badgeTitle = `${eval5x2.restCount} folgas regulares na semana 5x2`;
+                                }
+                              }
+
+                              return (
+                                <td
+                                  data-testid="employee-5x2-summary"
+                                  className="sticky right-0 z-[10] bg-white dark:bg-zinc-950 border-b border-l border-zinc-200 dark:border-zinc-800 px-1.5 py-1 text-center w-[84px] min-w-[84px] max-w-[84px]"
+                                  title={badgeTitle}
+                                >
+                                  <span className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[11px] font-bold tabular-nums whitespace-nowrap ${badgeClass}`}>
+                                    {badgeText}
+                                  </span>
+                                </td>
+                              );
+                            })()}
                           </tr>
                         );
                       })}
@@ -3502,24 +3661,25 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 });
               })()}
             </tbody>
-            {/* Rodapé Fixo (Congelado e 100% opaco): Total em Turno (T) e Quantitativo por Turno */}
+            {/* Rodapé Fixo (Congelado e 100% opaco): Cobertura (T) destacando dias abaixo do piso */}
             <tfoot className="sticky bottom-0 z-40 bg-zinc-100 dark:bg-zinc-900 border-t-2 border-zinc-300 dark:border-zinc-700 shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.55)]">
-              {/* Linha Principal: Total em Turno (T) */}
+              {/* Linha Principal: Cobertura (T) */}
               <tr className="bg-zinc-100 dark:bg-zinc-900 font-bold border-b border-zinc-200 dark:border-zinc-800">
-                <td className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 py-2.5 px-3 text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <Icon name="groups" className="text-orange-500 text-sm" />
-                      <span className="truncate">Total em Turno (T)</span>
+                <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 py-2 px-2.5 text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 border-r border-zinc-300 dark:border-zinc-700 ${
+                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                }`}>
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Icon name="groups" className="text-zinc-500 text-sm shrink-0" />
+                      <span className="truncate">Cobertura (T)</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setIsSectorCoverageExpanded(!isSectorCoverageExpanded)}
-                      className="p-1 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors flex items-center gap-0.5 text-[11px] font-semibold"
+                      className="p-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors flex items-center gap-0.5 text-[10px] font-semibold shrink-0"
                       title={isSectorCoverageExpanded ? 'Recolher quantitativo por turno' : 'Expandir quantitativo por turno'}
                       aria-label={isSectorCoverageExpanded ? 'Recolher quantitativo por turno' : 'Expandir quantitativo por turno'}
                     >
-                      <span className="hidden sm:inline text-[11px] uppercase font-bold text-zinc-400">{isSectorCoverageExpanded ? 'Ocultar' : 'Turnos'}</span>
                       <Icon name={isSectorCoverageExpanded ? 'expand_less' : 'expand_more'} className="text-sm" />
                     </button>
                   </div>
@@ -3533,14 +3693,53 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     return isWorkingShift(s);
                   }).length;
                   const isWeekend = d.isSunday || d.weekday === 'SÁB' || d.weekday === 'SAB' || d.weekday === 'DOM';
+                  const isStoreClosed = closedDayDateSet.has(d.dateStr);
+                  const dayCov = !d.isAdjacentMonth ? dayShiftCoverageMap.get(d.dateStr) : undefined;
+                  const minFloor = d.isSunday
+                    ? (jornadaSettings.minSundayWorkers ?? 0)
+                    : dayCov?.target
+                    ? (dayCov.target.abertura + dayCov.target.fechamento + (dayCov.target.intermediario ?? 0))
+                    : 0;
+                  const isBelowFloor = !d.isAdjacentMonth && !isStoreClosed && (
+                    Boolean(dayCov?.sundayUnderstaffedWarning) ||
+                    (dayCov ? dayCov.totalWarningsCount > 0 : false) ||
+                    (minFloor > 0 && count < minFloor)
+                  );
                   return (
-                    <td key={d.dateStr} data-adjacent-month={d.isAdjacentMonth || undefined} className={`py-2 px-1 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
-                      isWeekend ? 'bg-zinc-200 dark:bg-zinc-800' : 'bg-zinc-100 dark:bg-zinc-900'
-                    }`}>
-                      <span className={`${d.isAdjacentMonth ? 'text-zinc-400 dark:text-zinc-500' : 'text-zinc-900 dark:text-zinc-100'} font-extrabold`}>{count}</span>
+                    <td
+                      key={d.dateStr}
+                      data-adjacent-month={d.isAdjacentMonth || undefined}
+                      data-coverage-below-floor={isBelowFloor ? 'true' : undefined}
+                      title={
+                        isBelowFloor
+                          ? `Cobertura abaixo do piso em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}: ${count} escalado(s)${minFloor > 0 ? ` (piso: ${minFloor})` : ''}`
+                          : `${count} colaborador(es) trabalhando em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}`
+                      }
+                      className={`py-2 px-0.5 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
+                        weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
+                      } ${
+                        isBelowFloor
+                          ? 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 ring-1 ring-inset ring-red-300 dark:ring-red-800'
+                          : isWeekend
+                          ? 'bg-zinc-200 dark:bg-zinc-800'
+                          : 'bg-zinc-100 dark:bg-zinc-900'
+                      }`}
+                    >
+                      <span className={`${
+                        isBelowFloor
+                          ? 'text-red-700 dark:text-red-300 font-black'
+                          : d.isAdjacentMonth
+                          ? 'text-zinc-400 dark:text-zinc-500'
+                          : 'text-zinc-900 dark:text-zinc-100'
+                      } font-extrabold`}>
+                        {count}
+                      </span>
                     </td>
                   );
                 })}
+                <td className="sticky right-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-300 dark:border-zinc-700 px-2 py-2 text-center text-[10px] font-bold uppercase text-zinc-500 dark:text-zinc-400 w-[84px] min-w-[84px] max-w-[84px]">
+                  Piso
+                </td>
               </tr>
 
               {/* Quantitativo estritamente por Turno (Abertura, Intermediário quando houver, Fechamento) — sem funções */}
@@ -3584,7 +3783,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   const dayCounts = countsByShift.get(sd.id) || [];
                   return (
                     <tr key={sd.id} data-footer-shift-row={sd.id} className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-xs">
-                      <td className="sticky-scroll-shadow sticky left-0 z-50 bg-white dark:bg-zinc-900 py-1.5 px-3 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
+                      <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-white dark:bg-zinc-900 py-1.5 px-2.5 border-r border-zinc-300 dark:border-zinc-700 ${
+                        effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
+                      }`}>
                         <div className="flex items-center gap-2">
                           <span className={`w-2 h-2 rounded-full ${sd.dotClass}`} />
                           <span className="text-[11px] font-bold text-zinc-700 dark:text-zinc-200">{sd.label}</span>
@@ -3624,12 +3825,61 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           </td>
                         );
                       })}
+                      <td className="sticky right-0 z-50 bg-white dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 w-[84px] min-w-[84px] max-w-[84px]" />
                     </tr>
                   );
                 });
               })()}
             </tfoot>
           </table>
+        </div>
+
+        {/* Inspetor Contextual de Célula ao passar o cursor */}
+        <div
+          data-testid="contextual-cell-inspector"
+          className="hidden lg:flex items-center justify-between gap-3 px-3 py-1.5 bg-zinc-50 dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300 min-h-[30px]"
+        >
+          {hoveredCell ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+              <span className="font-bold text-zinc-900 dark:text-zinc-100">{hoveredCell.empName}</span>
+              <span className="text-zinc-400">·</span>
+              <span className="font-semibold">{hoveredCell.weekday} {hoveredCell.dateLabel}</span>
+              <span className="text-zinc-400">·</span>
+              <span className="font-semibold text-zinc-800 dark:text-zinc-200">{hoveredCell.shift}</span>
+              {hoveredCell.hours && (
+                <>
+                  <span className="text-zinc-400">·</span>
+                  <span>{hoveredCell.hours}</span>
+                </>
+              )}
+              {hoveredCell.cycleText && (
+                <>
+                  <span className="text-zinc-400">·</span>
+                  <span>Ciclo: <strong>{hoveredCell.cycleText}</strong></span>
+                </>
+              )}
+              {hoveredCell.sundayText && (
+                <>
+                  <span className="text-zinc-400">·</span>
+                  <span>Dom: <strong>{hoveredCell.sundayText}</strong></span>
+                </>
+              )}
+              {hoveredCell.alertText && (
+                <span className="px-1.5 py-0.2 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 font-bold">
+                  {hoveredCell.alertText}
+                </span>
+              )}
+              {hoveredCell.diffText && (
+                <span className="px-1.5 py-0.2 rounded bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300 font-bold">
+                  {hoveredCell.diffText}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-zinc-400 dark:text-zinc-500">
+              Passe o cursor sobre uma célula para inspecionar jornada, ciclo 5x2, domingo e divergências.
+            </span>
+          )}
         </div>
       </div>
 

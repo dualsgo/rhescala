@@ -205,7 +205,7 @@ describe('Cubos (7d) sempre iniciando na Segunda-feira e Grade/Rodapé sem Funç
 
     const tfoot = table.querySelector('tfoot')!;
     const tfootText = tfoot.textContent || '';
-    expect(tfootText).toContain('Total em Turno (T)');
+    expect(tfootText).toContain('Cobertura (T)');
     expect(tfootText).not.toContain('Caixa');
     expect(tfootText).not.toContain('Vendas');
     expect(tfootText).not.toContain('Pacote');
