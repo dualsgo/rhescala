@@ -17,13 +17,20 @@ dist-ssr
 .env.*
 !.env.example
 
-# Planilhas com dados pessoais de colaboradores (LGPD)
+# Planilhas, PDFs e backups com dados pessoais de colaboradores (LGPD)
 *.xlsx
 *.xls
 *.csv
+*.pdf
+*backup*.json
+escala_vendas_*.json
 
-# Arquivos temporários
+# Arquivos temporários e pastas internas de agentes IA
 scratch/
+.agents/
+*.bak
+*.tmp
+Thumbs.db
 
 # Editor directories and files
 .vscode/*
