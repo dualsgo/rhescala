@@ -1680,226 +1680,26 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               </button>
             </div>
 
-            {/* Auditoria (toggle único) */}
+            {/* Botão do Menu Lateral Recolhível (Filtros, Auditoria, Densidade e Legenda) */}
             <button
               type="button"
-              onClick={handleToggleDensityMode}
-              aria-pressed={densityMode === 'audit'}
-              className={`flex items-center gap-1 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-                densityMode === 'audit'
+              onClick={() => setShowFilterPopover(prev => !prev)}
+              aria-expanded={showFilterPopover}
+              aria-label={`Filtros da Grade${activeFiltersCount > 0 ? ` (${activeFiltersCount} ativo${activeFiltersCount === 1 ? '' : 's'})` : ''}`}
+              className={`flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                showFilterPopover || activeFiltersCount > 0
                   ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
                   : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:text-[#17202A] hover:bg-[#F7F8FA]'
               }`}
-              title={
-                densityMode === 'audit'
-                  ? 'Modo Auditoria ativo: microcontadores 1/5, folgas 1ª/2ª e domingos 1x1 visíveis'
-                  : 'Visão Limpa: clique para ativar microcontadores de auditoria'
-              }
+              title="Abrir painel lateral recolhível (Filtros, Auditoria, Densidade e Legenda)"
             >
-              <Icon name={densityMode === 'audit' ? 'troubleshoot' : 'visibility'} className="text-sm" />
-              <span>Auditoria</span>
-            </button>
-
-            {/* Filtros ▾ (contextual da grade — inclui Densidade da grade) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowFilterPopover(prev => !prev)}
-                aria-expanded={showFilterPopover}
-                aria-label={`Filtros da Grade${activeFiltersCount > 0 ? ` (${activeFiltersCount} ativo${activeFiltersCount === 1 ? '' : 's'})` : ''}`}
-                className={`flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-                  activeFiltersCount > 0
-                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
-                    : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:text-[#17202A] hover:bg-[#F7F8FA]'
-                }`}
-                title="Filtros de período, presença, turno, contrato e densidade da grade"
-              >
-                <Icon name="tune" className="text-sm shrink-0" />
-                <span>Filtros</span>
-                {activeFiltersCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-white/20 dark:bg-zinc-900/20 text-[11px] font-bold tabular-nums">
-                    {activeFiltersCount}
-                  </span>
-                )}
-                <Icon name={showFilterPopover ? 'expand_less' : 'expand_more'} className="text-xs opacity-75" />
-              </button>
-
-              {showFilterPopover && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setShowFilterPopover(false)}
-                  />
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute top-full right-0 mt-1.5 w-80 max-w-[90vw] bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-3.5 space-y-3 text-[#17202A] dark:text-zinc-100"
-                  >
-                    <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
-                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
-                        Filtros e Densidade
-                      </span>
-                      {activeFiltersCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onClearFilters) {
-                              onClearFilters();
-                            } else {
-                              onFilterChange('all');
-                              setContractFilter('all');
-                              if (onlyWorkingToday) setOnlyWorkingToday(false);
-                              setSelectedGroup(null);
-                              setHidePastDays(false);
-                            }
-                          }}
-                          className="text-[11px] font-semibold text-red-600 hover:underline uppercase tracking-wider"
-                        >
-                          Limpar
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Período da Grade */}
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Período</label>
-                      <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
-                        {[
-                          { id: 'all', label: 'Mês Todo' },
-                          { id: 'week', label: 'Recorte 5x2' },
-                          { id: 'sunday', label: 'Domingos' },
-                          { id: 'holiday', label: 'Feriados' }
-                        ].map(p => (
-                          <button
-                            type="button"
-                            key={p.id}
-                            onClick={() => onFilterChange(p.id as any)}
-                            className={`py-1.5 text-[11px] font-semibold rounded-lg transition-colors text-center ${
-                              filter === p.id
-                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                            }`}
-                          >
-                            {p.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Presença no Dia */}
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Presença no dia ({String(safeSelectedDayIdx + 1).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')})
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setOnlyWorkingToday(!onlyWorkingToday)}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
-                          onlyWorkingToday
-                            ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
-                            : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100'
-                        }`}
-                      >
-                        <span>Apenas quem trabalha</span>
-                        <span className="text-[11px] uppercase">{onlyWorkingToday ? 'Ativo' : 'Todos'}</span>
-                      </button>
-                    </div>
-
-                    {/* Turno */}
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Turno</label>
-                      <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl text-center">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedGroup(null)}
-                          className={`col-span-2 py-1 text-[11px] font-semibold rounded-lg transition-colors ${
-                            !selectedGroup ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
-                          }`}
-                        >
-                          Todos os Turnos
-                        </button>
-                        {['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'].map(group => (
-                          <button
-                            type="button"
-                            key={group}
-                            onClick={() => setSelectedGroup(group)}
-                            className={`py-1 text-[11px] font-semibold rounded-lg transition-colors ${
-                              selectedGroup === group ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
-                            }`}
-                          >
-                            {group.split('/')[0]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Tipo de Contrato */}
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Contrato</label>
-                      <div className="grid grid-cols-3 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
-                        {[
-                          { id: 'all', label: 'Todos' },
-                          { id: 'clt', label: 'CLT' },
-                          { id: 'sazonal', label: 'Sazonais' }
-                        ].map(c => (
-                          <button
-                            type="button"
-                            key={c.id}
-                            onClick={() => setContractFilter(c.id as any)}
-                            className={`py-1 text-[11px] font-semibold rounded-lg transition-colors text-center ${
-                              contractFilter === c.id
-                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                                : 'text-zinc-600 dark:text-zinc-400'
-                            }`}
-                          >
-                            {c.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Densidade da grade (movida para dentro de Filtros) */}
-                    <div className="space-y-1 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Densidade da grade</label>
-                      <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
-                        <button
-                          type="button"
-                          onClick={() => { if (isCompactMode) handleToggleCompactMode(); }}
-                          className={`py-1 text-[11px] font-semibold rounded-lg transition-colors ${
-                            !isCompactMode ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
-                          }`}
-                        >
-                          Confortável
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { if (!isCompactMode) handleToggleCompactMode(); }}
-                          className={`py-1 text-[11px] font-semibold rounded-lg transition-colors ${
-                            isCompactMode ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
-                          }`}
-                        >
-                          Compacta
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </>
+              <Icon name={showFilterPopover ? 'right_panel_close' : 'right_panel_open'} className="text-sm shrink-0" />
+              <span>Filtros e opções</span>
+              {activeFiltersCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-white/20 dark:bg-zinc-900/20 text-[11px] font-bold tabular-nums">
+                  {activeFiltersCount}
+                </span>
               )}
-            </div>
-
-            {/* Legenda */}
-            <button
-              type="button"
-              onClick={() => setShowLegend(!showLegend)}
-              aria-expanded={showLegend}
-              className={`flex items-center gap-1 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-                showLegend
-                  ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
-                  : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:text-[#17202A] hover:bg-[#F7F8FA]'
-              }`}
-              title="Exibir ou ocultar legenda de siglas e cores"
-            >
-              <Icon name="info" className="text-sm" />
-              <span>Legenda</span>
             </button>
 
             {/* Recolher barra */}
@@ -2178,10 +1978,11 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         </div>
       )}
 
-      {/* Grid Container */}
-      <div className={`bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden flex-1 flex-col relative ${
+      {/* Grid Container + Painel Lateral Recolhível */}
+      <div className={`flex-1 flex gap-2 min-h-0 relative ${
         mobileViewMode === 'daily' ? 'hidden lg:flex' : 'flex'
       }`}>
+      <div className="bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden flex-1 flex flex-col min-w-0 relative">
         <div 
           ref={scrollContainerRef}
           data-scrolled-x={isHorizontallyScrolled ? 'true' : 'false'}
@@ -2203,9 +2004,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
             <thead className="sticky top-0 z-40 bg-zinc-50 dark:bg-zinc-900 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_12px_-2px_rgba(0,0,0,0.45)]">
               {/* Nível 1 do Cabeçalho: Agrupamento por Semana ISO (Semana 51, 52, 53...) */}
               <tr data-testid="week-group-header-row" className="bg-zinc-100/90 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800">
-                <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 ${
-                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                }`}>
+                <td className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 w-[240px] min-w-[240px] max-w-[240px]">
                   Semanas (Seg–Dom)
                 </td>
                 {visibleWeekGroups.map((grp, grpIdx) => (
@@ -2220,14 +2019,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     {grp.label}
                   </td>
                 ))}
-                <td className="sticky right-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 w-[84px] min-w-[84px] max-w-[84px]">
-                  Resumo 5x2
-                </td>
               </tr>
               <tr className="bg-zinc-50 dark:bg-zinc-900">
-                <th className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-2.5 text-left ${
-                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                }`}>
+                <th className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
                   <div className="flex flex-col justify-center gap-1 min-h-[44px]">
                     {/* Linha 1: Título e Visibilidade de Ocultos */}
                     <div className="flex items-center justify-between">
@@ -2369,7 +2163,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
                       } ${
                         effectiveLayoutMode === 'cubes'
-                          ? 'p-2.5 min-w-[116px] w-[calc((100%-304px)/7)]'
+                          ? 'p-2.5 min-w-[116px] w-[calc((100%-240px)/7)]'
                           : 'py-1.5 px-0.5 min-w-[42px]'
                       } ${
                         fiveByTwoHeaderFrame
@@ -2471,9 +2265,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     </th>
                   );
                 })}
-                <td className="sticky right-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 px-2 py-1.5 text-center text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 w-[84px] min-w-[84px] max-w-[84px]">
-                  2F / Sem.
-                </td>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -2573,9 +2364,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         } cursor-pointer select-none transition-colors group/groupheader`}
                         title={isCollapsed ? `Clique para expandir ${groupName}` : `Clique para minimizar ${groupName}`}
                       >
-                        <td className={`sticky left-0 z-20 py-1.5 px-2.5 font-bold text-[11px] uppercase border-r border-b shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] ${
-                          effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                        } ${
+                        <td className={`sticky left-0 z-20 py-1.5 px-3 font-bold text-[11px] uppercase border-r border-b shadow-[4px_0_12px_-2px_rgba(0,0,0,0.08)] w-[240px] min-w-[240px] max-w-[240px] ${
                           isVerifiedGroup
                             ? 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-100 dark:bg-emerald-950'
                             : 'text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900'
@@ -2624,7 +2413,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                               className={`h-7 border-b border-zinc-200/80 dark:border-zinc-800 ${
                                 weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : ''
                               } ${
-                                effectiveLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-304px)/7)]' : 'min-w-[42px]'
+                                effectiveLayoutMode === 'cubes' ? 'min-w-[116px] w-[calc((100%-240px)/7)]' : 'min-w-[42px]'
                               } text-center font-bold text-[11px] tabular-nums transition-colors ${non5x2DimClass} ${
                                 isSelected 
                                   ? 'bg-orange-500/10 dark:bg-orange-950/20' 
@@ -2649,7 +2438,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                             </td>
                           );
                         })}
-                        <td className="sticky right-0 z-20 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 w-[84px] min-w-[84px] max-w-[84px]" />
                       </tr>
 
                       {/* Employee Rows */}
@@ -2674,9 +2462,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   : 'hover:bg-[#EFF3F8]/80 dark:hover:bg-zinc-800/60'
                             }`}
                           >
-                             <td className={`sticky-scroll-shadow sticky left-0 z-[10] border-b border-r py-1 px-2 ${
-                               effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                             } ${
+                             <td className={`sticky-scroll-shadow sticky left-0 z-[10] border-b border-r py-1.5 px-2.5 w-[240px] min-w-[240px] max-w-[240px] ${
                                isRowVerified
                                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-200 dark:border-emerald-800/70 border-l-4 border-l-emerald-500'
                                  : isAnticipatingVerify
@@ -3076,14 +2862,14 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                 const isWeekStartCol = weekStartDateSet.has(d.dateStr);
                                 const softEdgeFill = (() => {
                                   if (shift === 'N/A' || shift === '—') return 'bg-zinc-100/75 dark:bg-zinc-900/70 text-zinc-400 dark:text-zinc-500';
-                                  if (isWorkingShift(shift)) return 'bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/55';
-                                  if (shift === 'F') return 'bg-slate-100/85 dark:bg-slate-800/55 text-slate-700 dark:text-slate-200 hover:bg-slate-200/75 dark:hover:bg-slate-800/80';
-                                  if (shift?.startsWith('FF')) return 'bg-teal-50/85 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200';
-                                  if (shift === 'FE') return 'bg-purple-50/90 dark:bg-purple-950/45 text-purple-800 dark:text-purple-200';
-                                  if (shift === 'AT') return 'bg-rose-50/90 dark:bg-rose-950/45 text-rose-700 dark:text-rose-200';
-                                  if (shift === 'LF') return 'bg-zinc-200/85 dark:bg-zinc-800/85 text-zinc-700 dark:text-zinc-300';
-                                  if (shift === 'DO') return 'bg-fuchsia-50/90 dark:bg-fuchsia-950/40 text-fuchsia-800 dark:text-fuchsia-200';
-                                  if (shift === 'C') return 'bg-sky-50/90 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200';
+                                  if (isWorkingShift(shift)) return 'bg-emerald-50/90 dark:bg-emerald-950/35 text-emerald-950 dark:text-emerald-100 hover:bg-emerald-100/90 dark:hover:bg-emerald-950/55';
+                                  if (shift === 'F') return 'bg-slate-600 dark:bg-slate-200 text-white dark:text-slate-950 font-black hover:bg-slate-700 dark:hover:bg-slate-300';
+                                  if (shift?.startsWith('FF')) return 'bg-teal-600/90 dark:bg-teal-300 text-white dark:text-teal-950';
+                                  if (shift === 'FE') return 'bg-purple-100 dark:bg-purple-950/55 text-purple-900 dark:text-purple-200';
+                                  if (shift === 'AT') return 'bg-rose-100 dark:bg-rose-950/55 text-rose-800 dark:text-rose-200';
+                                  if (shift === 'LF') return 'bg-zinc-300/85 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200';
+                                  if (shift === 'DO') return 'bg-fuchsia-100 dark:bg-fuchsia-950/50 text-fuchsia-900 dark:text-fuchsia-200';
+                                  if (shift === 'C') return 'bg-sky-100 dark:bg-sky-950/50 text-sky-900 dark:text-sky-200';
                                   return `${cellStyle.bg} ${cellStyle.text}`;
                                 })();
 
@@ -3115,7 +2901,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                     onClick={handleBlockedCellTap}
                                     className={`${
                                       effectiveLayoutMode === 'cubes'
-                                        ? 'p-1.5 min-w-[116px] w-[calc((100%-304px)/7)] align-middle'
+                                        ? 'p-1.5 min-w-[116px] w-[calc((100%-240px)/7)] align-middle'
                                         : `p-0 min-w-[42px] ${isCompactMode ? 'h-[36px]' : 'h-[42px]'}`
                                     } ${
                                       isWeekStartCol ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
@@ -3607,52 +3393,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                   </td>
                                 );
                             })}
-                            {/* Coluna Fixa Direita: Resumo 5x2 por colaborador (2F OK, 1F · !, Férias) */}
-                            {(() => {
-                              const visibleShifts = visibleDays
-                                .filter(d => !d.isAdjacentMonth || Boolean(emp.shifts?.[d.monthKey]))
-                                .map(d => resolveEffectiveShift(emp, d.dateStr, d.monthKey, d.dayIdx));
-                              const activeShifts = visibleShifts.filter(s => s !== 'N/A' && s !== '—');
-                              const isAllVacation = activeShifts.length > 0 && activeShifts.every(s => s === 'FE');
-                              const eval5x2 = fiveByTwoEvalByEmp.get(emp.id) || (visibleDays.length > 0
-                                ? evaluateEmployeeFiveByTwoWindow(emp, visibleDays.slice(0, 7), Boolean(lfCountsAsRest))
-                                : undefined);
-
-                              let badgeText = '2F OK';
-                              let badgeClass = 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800';
-                              let badgeTitle = 'Folgas 5x2 em conformidade';
-
-                              if (isAllVacation) {
-                                badgeText = 'Férias';
-                                badgeClass = 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800';
-                                badgeTitle = 'Colaborador em férias no período visível';
-                              } else if (eval5x2) {
-                                if (eval5x2.status === 'deficit') {
-                                  badgeText = `${eval5x2.restCount}F · !`;
-                                  badgeClass = 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 font-black';
-                                  badgeTitle = `Atenção: apenas ${eval5x2.restCount} folga(s) na semana 5x2`;
-                                } else if (eval5x2.status === 'surplus') {
-                                  badgeText = `${eval5x2.restCount}F · +`;
-                                  badgeClass = 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700';
-                                  badgeTitle = `${eval5x2.restCount} folgas na semana 5x2 (extra)`;
-                                } else {
-                                  badgeText = `${eval5x2.restCount}F OK`;
-                                  badgeTitle = `${eval5x2.restCount} folgas regulares na semana 5x2`;
-                                }
-                              }
-
-                              return (
-                                <td
-                                  data-testid="employee-5x2-summary"
-                                  className="sticky right-0 z-[10] bg-white dark:bg-zinc-950 border-b border-l border-zinc-200 dark:border-zinc-800 px-1.5 py-1 text-center w-[84px] min-w-[84px] max-w-[84px]"
-                                  title={badgeTitle}
-                                >
-                                  <span className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-md border text-[11px] font-bold tabular-nums whitespace-nowrap ${badgeClass}`}>
-                                    {badgeText}
-                                  </span>
-                                </td>
-                              );
-                            })()}
                           </tr>
                         );
                       })}
@@ -3665,9 +3405,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
             <tfoot className="sticky bottom-0 z-40 bg-zinc-100 dark:bg-zinc-900 border-t-2 border-zinc-300 dark:border-zinc-700 shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-4px_rgba(0,0,0,0.55)]">
               {/* Linha Principal: Cobertura (T) */}
               <tr className="bg-zinc-100 dark:bg-zinc-900 font-bold border-b border-zinc-200 dark:border-zinc-800">
-                <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 py-2 px-2.5 text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 border-r border-zinc-300 dark:border-zinc-700 ${
-                  effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                }`}>
+                <td className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 py-2 px-3 text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
                   <div className="flex items-center justify-between gap-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <Icon name="groups" className="text-zinc-500 text-sm shrink-0" />
@@ -3737,9 +3475,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     </td>
                   );
                 })}
-                <td className="sticky right-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-l border-zinc-300 dark:border-zinc-700 px-2 py-2 text-center text-[10px] font-bold uppercase text-zinc-500 dark:text-zinc-400 w-[84px] min-w-[84px] max-w-[84px]">
-                  Piso
-                </td>
               </tr>
 
               {/* Quantitativo estritamente por Turno (Abertura, Intermediário quando houver, Fechamento) — sem funções */}
@@ -3783,9 +3518,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   const dayCounts = countsByShift.get(sd.id) || [];
                   return (
                     <tr key={sd.id} data-footer-shift-row={sd.id} className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-xs">
-                      <td className={`sticky-scroll-shadow sticky left-0 z-50 bg-white dark:bg-zinc-900 py-1.5 px-2.5 border-r border-zinc-300 dark:border-zinc-700 ${
-                        effectiveLayoutMode === 'cubes' ? 'w-[220px] min-w-[220px] max-w-[220px]' : 'w-[176px] min-w-[176px] max-w-[176px]'
-                      }`}>
+                      <td className="sticky-scroll-shadow sticky left-0 z-50 bg-white dark:bg-zinc-900 py-1.5 px-3 border-r border-zinc-300 dark:border-zinc-700 w-[240px] min-w-[240px] max-w-[240px]">
                         <div className="flex items-center gap-2">
                           <span className={`w-2 h-2 rounded-full ${sd.dotClass}`} />
                           <span className="text-[11px] font-bold text-zinc-700 dark:text-zinc-200">{sd.label}</span>
@@ -3825,7 +3558,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           </td>
                         );
                       })}
-                      <td className="sticky right-0 z-50 bg-white dark:bg-zinc-900 border-b border-l border-zinc-200 dark:border-zinc-800 w-[84px] min-w-[84px] max-w-[84px]" />
                     </tr>
                   );
                 });
@@ -3881,6 +3613,232 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
             </span>
           )}
         </div>
+      </div>
+
+      {/* Menu Lateral Recolhível: Filtros, Auditoria, Densidade e Legenda */}
+      {showFilterPopover && (
+        <aside
+          data-testid="grid-side-drawer"
+          aria-label="Painel lateral de filtros e opções da grade"
+          className="hidden lg:flex flex-col w-72 shrink-0 bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
+            <div className="flex items-center gap-1.5">
+              <Icon name="tune" className="text-sm text-zinc-500" />
+              <span className="text-xs font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-100">
+                Filtros e opções
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              {activeFiltersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onClearFilters) {
+                      onClearFilters();
+                    } else {
+                      onFilterChange('all');
+                      setContractFilter('all');
+                      if (onlyWorkingToday) setOnlyWorkingToday(false);
+                      setSelectedGroup(null);
+                      setHidePastDays(false);
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-red-600 hover:underline px-1.5 py-0.5"
+                >
+                  Limpar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFilterPopover(false)}
+                aria-label="Fechar painel lateral"
+                className="p-1 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 transition-colors"
+                title="Recolher painel lateral"
+              >
+                <Icon name="close" className="text-base" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto custom-scrollbar p-3.5 space-y-4 text-xs">
+            {/* Período */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Período da grade</label>
+              <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
+                {[
+                  { id: 'all', label: 'Mês Todo' },
+                  { id: 'week', label: 'Recorte 5x2' },
+                  { id: 'sunday', label: 'Domingos' },
+                  { id: 'holiday', label: 'Feriados' }
+                ].map(p => (
+                  <button
+                    type="button"
+                    key={p.id}
+                    onClick={() => onFilterChange(p.id as any)}
+                    className={`py-1.5 text-[11px] font-semibold rounded-lg transition-colors text-center ${
+                      filter === p.id
+                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Presença no dia */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Presença ({String(safeSelectedDayIdx + 1).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')})
+              </label>
+              <button
+                type="button"
+                onClick={() => setOnlyWorkingToday(!onlyWorkingToday)}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  onlyWorkingToday
+                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100'
+                }`}
+              >
+                <span>Apenas quem trabalha</span>
+                <span className="text-[11px] uppercase">{onlyWorkingToday ? 'Ativo' : 'Todos'}</span>
+              </button>
+            </div>
+
+            {/* Turno */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Turno</label>
+              <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl text-center">
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroup(null)}
+                  className={`col-span-2 py-1 text-[11px] font-semibold rounded-lg transition-colors ${
+                    !selectedGroup ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  Todos os Turnos
+                </button>
+                {['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'].map(group => (
+                  <button
+                    type="button"
+                    key={group}
+                    onClick={() => setSelectedGroup(group)}
+                    className={`py-1 text-[11px] font-semibold rounded-lg transition-colors ${
+                      selectedGroup === group ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    {group.split('/')[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Contrato */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Contrato</label>
+              <div className="grid grid-cols-3 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'clt', label: 'CLT' },
+                  { id: 'sazonal', label: 'Sazonais' }
+                ].map(c => (
+                  <button
+                    type="button"
+                    key={c.id}
+                    onClick={() => setContractFilter(c.id as any)}
+                    className={`py-1 text-[11px] font-semibold rounded-lg transition-colors text-center ${
+                      contractFilter === c.id
+                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Auditoria & Microcontadores */}
+            <div className="space-y-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Auditoria visual</label>
+              <button
+                type="button"
+                onClick={handleToggleDensityMode}
+                aria-pressed={densityMode === 'audit'}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  densityMode === 'audit'
+                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Icon name={densityMode === 'audit' ? 'troubleshoot' : 'visibility'} className="text-sm" />
+                  <span>Microcontadores 5x2</span>
+                </span>
+                <span className="text-[11px] uppercase">{densityMode === 'audit' ? 'Ativo' : 'Limpo'}</span>
+              </button>
+            </div>
+
+            {/* Densidade da grade */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Densidade das células</label>
+              <div className="grid grid-cols-2 gap-1 bg-zinc-100 dark:bg-zinc-800/70 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => { if (isCompactMode) handleToggleCompactMode(); }}
+                  className={`py-1.5 text-[11px] font-semibold rounded-lg transition-colors ${
+                    !isCompactMode ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  Confortável
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { if (!isCompactMode) handleToggleCompactMode(); }}
+                  className={`py-1.5 text-[11px] font-semibold rounded-lg transition-colors ${
+                    isCompactMode ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  Compacta
+                </button>
+              </div>
+            </div>
+
+            {/* Legenda integrada */}
+            <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Legenda da matriz</label>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold flex items-center justify-center text-[10px]">T</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Trabalho</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-slate-600 text-white font-black flex items-center justify-center text-[10px]">F</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Folga</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-purple-100 border border-purple-200 text-purple-900 font-bold flex items-center justify-center text-[10px]">FE</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Férias</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-rose-100 border border-rose-200 text-rose-800 font-bold flex items-center justify-center text-[10px]">AT</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Atestado</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-zinc-300 text-zinc-800 font-bold flex items-center justify-center text-[10px]">LF</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Loja Fechada</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-fuchsia-100 border border-fuchsia-200 text-fuchsia-900 font-bold flex items-center justify-center text-[10px]">DO</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">Aniversário</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
       </div>
 
       {/* Barra de Transparência Anti-"Sumiço Visual": avisa sempre que houver cadastros ocultos ou fora de vigência no mês */}

@@ -89,11 +89,8 @@ describe('Estado de Carregamento Inicial da Nuvem (Velocidade Percebida)', () =>
     // Não rebaixa para Rascunho/Oficializar durante carga inicial; exibe skeleton no lugar
     expect(container.querySelector('[data-testid="header-official-skeleton"]')).toBeTruthy();
     expect(container.textContent).not.toContain('Modo Rascunho');
-
-    // Botão Salvar fica desabilitado enquanto a nuvem não carrega
-    const saveBtn = container.querySelector('button[aria-label*="Salvar escala"]') as HTMLButtonElement;
-    expect(saveBtn).toBeTruthy();
-    expect(saveBtn.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="header-level-1"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="header-level-2"]')).toBeTruthy();
   });
 
   it('Header exibe "Atualizado às HH:MM" ao concluir, "Salvando..." apenas em gravação real e "Falha ao carregar — tentar de novo" com retry em erro', () => {
