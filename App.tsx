@@ -50,6 +50,7 @@ import {
   persistLastSavedEmployeesSnapshot,
 } from './src/services/saveChangeTracker';
 import {
+  isPlaceholderOnlyEmployees,
   mergeEmployeesThreeWay,
   registerExplicitEmployeePurge,
 } from './src/services/syncVersionControl';
@@ -90,7 +91,7 @@ import { getAuthSession, setAuthSession, AuthSession } from './src/infrastructur
 import { executeManualSave, determineSaveFeedback } from './src/infrastructure/storage/persistenceCoordinator';
 
 const App: React.FC = () => {
-  const [employeesRaw, setEmployeesRaw] = useLocalStorage<Employee[]>(STORAGE_KEYS.employees, [PLACEHOLDER_EMPLOYEE]);
+  const [employeesRaw, setEmployeesRaw, refreshEmployees, employeesLoadState] = useLocalStorage<Employee[]>(STORAGE_KEYS.employees, [PLACEHOLDER_EMPLOYEE]);
   const {
     employees,
     setEmployees,
@@ -200,18 +201,49 @@ const App: React.FC = () => {
   const [publishConfig, setPublishConfig] = useState<SchedulePublishConfig>({ periodType: 'full_month' });
   const [currentView, setCurrentView] = useState<string>('grid');
   const [currentMY, setCurrentMY] = useState<MonthYear>({ month: new Date().getMonth(), year: new Date().getFullYear() });
-  const [isChangingMonth, setIsChangingMonth] = useState(false);
-
   const handleMonthChange = useCallback((newMY: MonthYear | ((prev: MonthYear) => MonthYear)) => {
-    setIsChangingMonth(true);
     setCurrentMY(newMY);
-    const timer = setTimeout(() => {
-      setIsChangingMonth(false);
-    }, 200);
-    return () => clearTimeout(timer);
   }, []);
   const [sectionAssignments, setSectionAssignments] = useLocalStorage<Record<string, any>>(STORAGE_KEYS.sectionAssignments, {});
-  const [validatedMonths, setValidatedMonths] = useLocalStorage<Record<string, boolean>>(STORAGE_KEYS.validatedMonths, {});
+  const [validatedMonths, setValidatedMonths, refreshValidatedMonths, validatedMonthsLoadState] = useLocalStorage<Record<string, boolean>>(STORAGE_KEYS.validatedMonths, {});
+
+  const isCloudReady = employeesLoadState.isLoaded && validatedMonthsLoadState.isLoaded;
+  const initialCloudLoadError =
+    (!employeesLoadState.isLoaded && employeesLoadState.error) ||
+    (!validatedMonthsLoadState.isLoaded && validatedMonthsLoadState.error) ||
+    null;
+  const isInitialCloudLoading = !isCloudReady && !initialCloudLoadError;
+
+  const [isCloudLoadSlow, setIsCloudLoadSlow] = useState(false);
+  const [loadStageTick, setLoadStageTick] = useState(0);
+
+  useEffect(() => {
+    if (!isInitialCloudLoading) {
+      setIsCloudLoadSlow(false);
+      setLoadStageTick(0);
+      return;
+    }
+    const stageTimer = window.setTimeout(() => setLoadStageTick(1), 1500);
+    const slowTimer = window.setTimeout(() => setIsCloudLoadSlow(true), 4000);
+    return () => {
+      window.clearTimeout(stageTimer);
+      window.clearTimeout(slowTimer);
+    };
+  }, [isInitialCloudLoading]);
+
+  const monthNamesLower = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const currentMonthLabelLower = monthNamesLower[currentMY.month] || 'mês atual';
+  const cloudLoadingStageText =
+    !employeesLoadState.isLoaded && loadStageTick === 0
+      ? 'Carregando equipe…'
+      : `Carregando escala de ${currentMonthLabelLower}…`;
+
+  const handleRetryInitialCloudLoad = useCallback(() => {
+    setIsCloudLoadSlow(false);
+    setLoadStageTick(0);
+    if (!employeesLoadState.isLoaded) void refreshEmployees();
+    if (!validatedMonthsLoadState.isLoaded) void refreshValidatedMonths();
+  }, [employeesLoadState.isLoaded, validatedMonthsLoadState.isLoaded, refreshEmployees, refreshValidatedMonths]);
   const [selectedDayIdx, setSelectedDayIdx] = useState(new Date().getDate() - 1);
   const [showInconsistencyModal, setShowInconsistencyModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
@@ -394,17 +426,18 @@ const App: React.FC = () => {
   const pendingSaveChangesCountRef = useRef(0);
   pendingSaveChangesCountRef.current = pendingSaveChanges.length;
 
-  // Inicializa snapshot persistido na primeira sessão se ainda não existir
+  // Inicializa snapshot persistido somente após a carga real da nuvem (nunca grava o estado semente)
   useEffect(() => {
-    if (!loadLastSavedEmployeesSnapshot() && employees.length > 0) {
+    if (!isCloudReady) return;
+    if (!loadLastSavedEmployeesSnapshot() && employees.length > 0 && !isPlaceholderOnlyEmployees(employees)) {
       lastSavedEmployeesRef.current = employees;
       persistLastSavedEmployeesSnapshot(employees);
       setSaveBaselineVersion(v => v + 1);
     }
-  }, []);
+  }, [isCloudReady, employees]);
 
   const performManualSave = useCallback(async () => {
-    if (isSaving) return;
+    if (!isCloudReady || isSaving) return;
     setIsSaving(true);
 
     try {
@@ -466,19 +499,20 @@ const App: React.FC = () => {
     sectionAssignments,
     validatedMonths,
     auditLogs,
+    isCloudReady,
     isSaving,
     showDialog
   ]);
 
   const handleManualSave = useCallback(async () => {
-    if (isSaving) return;
+    if (!isCloudReady || isSaving) return;
     const diffs = computeEmployeeSaveDiffs(lastSavedEmployeesRef.current, employees);
     if (diffs.length > 0) {
       setSaveChangesModal({ isOpen: true, mode: 'confirm_save' });
       return;
     }
     await performManualSave();
-  }, [isSaving, employees, performManualSave]);
+  }, [isCloudReady, isSaving, employees, performManualSave]);
 
   // Atalhos de teclado globais: Ctrl+S (Salvar), Ctrl+Z (Desfazer), Ctrl+Y / Ctrl+Shift+Z (Refazer)
   useEffect(() => {
@@ -951,13 +985,14 @@ const App: React.FC = () => {
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
 
-  // Migration: Abbreviate ESTOQUE to ESTQ in existing data
+  // Migration: Abbreviate ESTOQUE to ESTQ in existing data (only after real cloud data loads)
   useEffect(() => {
+    if (!isCloudReady) return;
     const { employees: migrated, hasChanged } = migrateLegacyEmployeeData(employees);
     if (hasChanged) {
       setEmployees(migrated);
     }
-  }, [employees, setEmployees]);
+  }, [isCloudReady, employees, setEmployees]);
 
 
   const {
@@ -1492,11 +1527,25 @@ const App: React.FC = () => {
               onClearFilters={handleClearFilters}
               densityMode={densityMode}
               onToggleDensityMode={() => setDensityMode(prev => prev === 'clean' ? 'audit' : 'clean')}
+              isInitialCloudLoading={isInitialCloudLoading}
+              initialCloudLoadError={initialCloudLoadError}
+              onRetryCloudLoad={handleRetryInitialCloudLoad}
             />
 
-       <main className="flex-1 overflow-y-auto print:overflow-visible p-2 sm:p-4 pb-24 lg:pb-4 print:p-0">
+       <main
+         aria-busy={isInitialCloudLoading}
+         className="flex-1 overflow-y-auto print:overflow-visible p-2 sm:p-4 pb-24 lg:pb-4 print:p-0"
+       >
          <Suspense fallback={<ScheduleSkeleton />}>
-         {(() => {
+         {!isCloudReady ? (
+           <ScheduleSkeleton
+             mode="auto"
+             stageText={cloudLoadingStageText}
+             isSlow={isCloudLoadSlow}
+             errorMessage={initialCloudLoadError}
+             onRetry={handleRetryInitialCloudLoad}
+           />
+         ) : (() => {
            const dateStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(selectedDayIdx + 1).padStart(2, '0')}`;
            const isHoliday = buildHolidaySet(currentMY.year, customHolidays, deletedNationalHolidays).has(dateStr);
            const isSunday = new Date(currentMY.year, currentMY.month, selectedDayIdx + 1).getDay() === 0;
@@ -1511,9 +1560,6 @@ const App: React.FC = () => {
 
            switch (currentView) {
              case 'grid': {
-                if (isChangingMonth) {
-                  return <ScheduleSkeleton mode="auto" />;
-                }
                if (isReadOnly && !isValidated) {
                  return (
                    <div className="h-full flex flex-col items-center justify-center p-8 text-center animate-fade-in">
@@ -1628,7 +1674,7 @@ const App: React.FC = () => {
                           onUpdateEmployee={onUpdateEmployee}
                           tacticalDisplayMode={tacticalDisplayMode}
                           onToggleTacticalDisplayMode={(mode) => { if (mode) setTacticalDisplayMode(mode); else setTacticalDisplayMode(prev => prev === "off" ? "positions" : prev === "positions" ? "roles" : "off"); }}
-                          isLoading={isChangingMonth}
+                          isLoading={isInitialCloudLoading}
                         />
                       </div>
                       <div className="hidden lg:block h-full">

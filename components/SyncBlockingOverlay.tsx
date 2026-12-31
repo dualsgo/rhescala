@@ -12,7 +12,7 @@ export const SyncBlockingOverlay: React.FC<SyncBlockingOverlayProps> = ({ syncSt
   const [successPhase, setSuccessPhase] = useState(false);
 
   const isSyncing = syncStatus.state === 'syncing' && !syncStatus.isSilent;
-  const isError = syncStatus.state === 'error';
+  const isError = syncStatus.state === 'error' && !syncStatus.isSilent && syncStatus.operation !== 'loading';
   const isSynced = syncStatus.state === 'synced';
 
   const currentMessage = syncStatus.history && syncStatus.history.length > 0

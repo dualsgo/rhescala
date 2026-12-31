@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { SyncState, SyncStatus, SyncHistoryItem } from '../types';
+import { SyncOperation, SyncState, SyncStatus, SyncHistoryItem } from '../types';
 import { apiStore } from '../src/gas-api';
 import { formatDateTimeBr } from '../src/services/saveChangeTracker';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
@@ -63,6 +63,7 @@ export function setCloudEmployeesGuardEnabled(enabled: boolean): void {
 // Global state for sync status tracking
 const GLOBAL_SYNC_STATUS: SyncStatus = {
     state: 'idle',
+    operation: 'idle',
     lastSync: readPersistedLastSync(),
     history: []
 };
@@ -98,8 +99,18 @@ export function getLocalKeyGeneration(key: string): number {
     return keyGenerationMap.get(key) || 0;
 }
 
-export function updateGlobalSync(state: SyncState, key: string, message?: string, isSilent = false) {
+export function updateGlobalSync(
+    state: SyncState,
+    key: string,
+    message?: string,
+    isSilent = false,
+    operation?: SyncOperation
+) {
+    const resolvedOperation: SyncOperation =
+        operation ?? (state === 'syncing' ? 'saving' : 'idle');
+
     GLOBAL_SYNC_STATUS.state = state;
+    GLOBAL_SYNC_STATUS.operation = resolvedOperation;
     GLOBAL_SYNC_STATUS.isSilent = isSilent;
     if (state === 'synced') {
         const formatted = formatDateTimeBr(new Date());
@@ -110,6 +121,7 @@ export function updateGlobalSync(state: SyncState, key: string, message?: string
     const newItem: SyncHistoryItem = {
         timestamp: formatDateTimeBr(new Date()),
         state,
+        operation: resolvedOperation,
         key,
         message,
         isSilent
@@ -164,11 +176,19 @@ export function useSyncStatus() {
     return status;
 }
 
-export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T | ((val: T) => T)) => void, () => Promise<void>] {
+export interface CloudLoadState {
+    isLoading: boolean;
+    isLoaded: boolean;
+    error: string | null;
+}
+
+export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T | ((val: T) => T)) => void, () => Promise<void>, CloudLoadState] {
     // Modo 100% Nuvem: nunca carrega cache obsoleto do localStorage; a fonte única de verdade é a Planilha Google.
     const [storedValue, setStoredValue] = useState<T>(initialValue);
     const storedValueRef = useRef(storedValue);
-    const [isLoaded, setIsLoaded] = useState(false);
+    const [isInitialLoading, setIsInitialLoading] = useState(true);
+    const [hasInitialLoadSucceeded, setHasInitialLoadSucceeded] = useState(false);
+    const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
 
     useEffect(() => {
         clearLegacyLocalStorageKey(key);
@@ -377,19 +397,33 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
     const downloadFromCloud = async (force = false) => {
         if (syncInProgress.current) return;
 
-        // Se for forçado (botão manual do usuário), exibe modal bloqueante (isSilent = false).
-        // Se for polling/carga de fundo, é silencioso (isSilent = true).
+        const isInitialAttempt = !initialLoadSuccess.current;
+        if (isInitialAttempt) {
+            setIsInitialLoading(true);
+            setInitialLoadError(null);
+        }
+
+        // Durante a carga inicial (ou retry dela), o feedback é inline (skeleton/status), nunca modal de salvamento.
+        const isSilentLoad = isInitialAttempt ? true : !force;
         markKeyCloudReadPending(key);
-        updateGlobalSync('syncing', key, force ? 'Buscando Dados...' : 'Consultando Servidor...', !force);
+        updateGlobalSync(
+            'syncing',
+            key,
+            isInitialAttempt ? 'Carregando da nuvem...' : (force ? 'Buscando Dados...' : 'Consultando Servidor...'),
+            isSilentLoad,
+            'loading'
+        );
         try {
             const cloudData = await apiStore.get(key);
 
             initialLoadSuccess.current = true;
+            setHasInitialLoadSucceeded(true);
+            setInitialLoadError(null);
             markKeyCloudReadVerified(key);
             if (cloudData) {
                 if (Array.isArray(initialValue) && !Array.isArray(cloudData)) {
                     console.warn(`[useLocalStorage] Ignorando cloudData inválido para ${key} (esperava Array)`);
-                    updateGlobalSync('synced', key, 'Salvo na Planilha', !force);
+                    updateGlobalSync('synced', key, 'Dados Atualizados', isSilentLoad, 'idle');
                     return;
                 }
                 const dataStr = JSON.stringify(cloudData);
@@ -482,21 +516,33 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                             detail: { employees: cloudData }
                         }));
                     }
-                    updateGlobalSync('synced', key, force ? 'Dados Atualizados' : 'Salvo na Planilha', !force);
+                    updateGlobalSync('synced', key, force ? 'Dados Atualizados' : 'Atualizado da Nuvem', isSilentLoad, 'idle');
                 } else {
-                    updateGlobalSync(isDirty.current ? 'error' : 'synced', key, isDirty.current ? 'Alterações Locais Pendentes' : 'Salvo na Planilha', !force);
+                    updateGlobalSync(
+                        isDirty.current ? 'error' : 'synced',
+                        key,
+                        isDirty.current ? 'Alterações Locais Pendentes' : 'Atualizado da Nuvem',
+                        isSilentLoad,
+                        isDirty.current ? 'saving' : 'idle'
+                    );
                 }
             } else {
                 // Caso cloudData seja null (planilha nova)
-                updateGlobalSync('synced', key, 'Salvo na Planilha', !force);
+                updateGlobalSync('synced', key, 'Atualizado da Nuvem', isSilentLoad, 'idle');
                 lastCloudValue.current = null;
             }
         } catch (err) {
             console.error('Download error:', err);
-            markKeyCloudReadFailed(key, err instanceof Error ? err.message : String(err));
-            updateGlobalSync('error', key, 'Erro de Conexão', false);
+            const errMsg = err instanceof Error ? err.message : String(err);
+            markKeyCloudReadFailed(key, errMsg);
+            if (isInitialAttempt) {
+                setInitialLoadError(errMsg || 'Falha de conexão ao carregar dados da nuvem.');
+                updateGlobalSync('error', key, 'Falha ao carregar da nuvem', true, 'loading');
+            } else {
+                updateGlobalSync('error', key, 'Erro de Conexão', true, 'loading');
+            }
         } finally {
-            setIsLoaded(true);
+            setIsInitialLoading(false);
             isFirstLoadDone.current = true;
         }
     };
@@ -540,7 +586,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                 if (syncInProgress.current) return;
                 syncInProgress.current = true;
 
-                updateGlobalSync('syncing', key, 'Salvando Alterações...', true);
+                updateGlobalSync('syncing', key, 'Salvando Alterações...', true, 'saving');
                 let dataToSync = currentValueStr;
 
                 try {
@@ -684,7 +730,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
 
                     if (retryCount.current < 2) {
                         retryCount.current++;
-                        updateGlobalSync('error', key, `Tentando Salvar... (${retryCount.current}/2)`, false);
+                        updateGlobalSync('error', key, `Tentando Salvar... (${retryCount.current}/2)`, false, 'saving');
                         setTimeout(() => {
                             // Validação no disparo do timer: enfileira somente se ainda for a versão atual
                             if (taskGeneration === (keyGenerationMap.get(key) || 0)) {
@@ -692,7 +738,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                             }
                         }, 5000);
                     } else {
-                        updateGlobalSync('error', key, 'Erro ao Salvar na Nuvem', false);
+                        updateGlobalSync('error', key, 'Erro ao Salvar na Nuvem', false, 'saving');
                         // Dispara evento para sugerir backup
                         window.dispatchEvent(new CustomEvent('sync-persistent-error', {
                             detail: { key, data: dataToSync }
@@ -736,7 +782,16 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
         });
     };
 
-    return [storedValue, setValue, () => downloadFromCloud(true)];
+    return [
+        storedValue,
+        setValue,
+        () => downloadFromCloud(true),
+        {
+            isLoading: isInitialLoading,
+            isLoaded: hasInitialLoadSucceeded,
+            error: initialLoadError,
+        },
+    ];
 }
 
 /**

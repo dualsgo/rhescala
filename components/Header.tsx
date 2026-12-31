@@ -67,6 +67,9 @@ interface HeaderProps {
   pendingSaveChangesCount?: number;
   onOpenSaveHistory?: () => void;
   onOpenCommandPalette?: () => void;
+  isInitialCloudLoading?: boolean;
+  initialCloudLoadError?: string | null;
+  onRetryCloudLoad?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -132,6 +135,9 @@ export const Header: React.FC<HeaderProps> = ({
   pendingSaveChangesCount = 0,
   onOpenSaveHistory,
   onOpenCommandPalette,
+  isInitialCloudLoading = false,
+  initialCloudLoadError = null,
+  onRetryCloudLoad,
 }) => {
   const [showConfigMenu, setShowConfigMenu] = useState(false); // Mantido por compatibilidade interna (Rotinas)
   const [showRoutinesMenu, setShowRoutinesMenu] = useState(false);
@@ -147,18 +153,23 @@ export const Header: React.FC<HeaderProps> = ({
 
   // Regra do Pico-Fim + Ação Secundária: brilho e pop celebratório ao Oficializar a Escala
   const prevValidatedRef = useRef(isValidated);
+  const prevCloudPendingRef = useRef(isInitialCloudLoading || Boolean(initialCloudLoadError));
   const [justOfficialized, setJustOfficialized] = useState(false);
   const [viewPillStretching, setViewPillStretching] = useState(false);
 
+  const isCloudPending = isInitialCloudLoading || Boolean(initialCloudLoadError);
+
   useEffect(() => {
-    if (!prevValidatedRef.current && isValidated) {
+    if (!isCloudPending && !prevCloudPendingRef.current && !prevValidatedRef.current && isValidated) {
       setJustOfficialized(true);
       const t = window.setTimeout(() => setJustOfficialized(false), 1400);
       prevValidatedRef.current = isValidated;
+      prevCloudPendingRef.current = isCloudPending;
       return () => window.clearTimeout(t);
     }
     prevValidatedRef.current = isValidated;
-  }, [isValidated]);
+    prevCloudPendingRef.current = isCloudPending;
+  }, [isValidated, isCloudPending]);
 
   const handlePrimaryViewSwitch = (nextView: 'grid' | 'analysis') => {
     if (currentView !== nextView) {
@@ -507,52 +518,87 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Indicador de Status de Salvamento sempre legível (P0.3: "Salvo às HH:MM" / "Alterações pendentes: n", sem jargão) */}
+          {/* Indicador de Status Honesto e Permanente ("Carregando da nuvem" / "Atualizado às HH:MM" / "Salvando..." / "Falha ao carregar") */}
           {(() => {
             const timeMatch = syncStatus.lastSync?.match(/(\d{2}:\d{2})/);
             const timeHHMM = timeMatch ? timeMatch[1] : null;
-            const hasPending = !isReadOnly && pendingSaveChangesCount > 0;
-            const isSyncingNow = isSaving || syncStatus.state === 'syncing';
-            const isSyncError = syncStatus.state === 'error';
+            const isLoadError =
+              Boolean(initialCloudLoadError) ||
+              (syncStatus.state === 'error' && syncStatus.operation === 'loading');
+            const isLoadingFromCloud =
+              !isLoadError &&
+              (isInitialCloudLoading || (syncStatus.state === 'syncing' && syncStatus.operation === 'loading'));
+            const isSavingNow =
+              !isInitialCloudLoading &&
+              !isLoadError &&
+              (isSaving || (syncStatus.state === 'syncing' && syncStatus.operation !== 'loading'));
+            const isSaveError =
+              !isInitialCloudLoading &&
+              !isLoadError &&
+              syncStatus.state === 'error' &&
+              syncStatus.operation !== 'loading';
+            const hasPending =
+              !isReadOnly &&
+              !isInitialCloudLoading &&
+              !isLoadError &&
+              pendingSaveChangesCount > 0;
 
-            const statusLabel = isSyncingNow
+            const statusLabel = isLoadError
+              ? 'Falha ao carregar — tentar de novo'
+              : isLoadingFromCloud
+              ? 'Carregando da nuvem'
+              : isSavingNow
               ? 'Salvando...'
               : hasPending
               ? `Alterações pendentes: ${pendingSaveChangesCount}`
-              : isSyncError
+              : isSaveError
               ? 'Falha ao salvar na planilha'
               : timeHHMM
-              ? `Salvo às ${timeHHMM}`
-              : 'Salvo localmente';
+              ? `Atualizado às ${timeHHMM}`
+              : 'Atualizado';
 
-            const statusTooltip = isSyncingNow
+            const statusTooltip = isLoadError
+              ? `${initialCloudLoadError || 'Erro ao buscar dados da nuvem'} • Clique para tentar novamente`
+              : isLoadingFromCloud
+              ? 'Buscando dados atualizados da planilha na nuvem...'
+              : isSavingNow
               ? 'Gravando alterações na planilha...'
               : hasPending
               ? `${pendingSaveChangesCount} alteração(ões) pendente(s) de revisão • Clique para revisar por colaborador`
-              : isSyncError
-              ? 'Não foi possível enviar para a planilha (dados seguros neste computador)'
+              : isSaveError
+              ? 'Não foi possível enviar para a planilha'
               : syncStatus.lastSync
-              ? `Último salvamento concluído em ${syncStatus.lastSync}${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico' : ''}`
-              : 'Dados salvos neste navegador';
+              ? `Última sincronização concluída em ${syncStatus.lastSync}${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico' : ''}`
+              : 'Sincronizado com a nuvem';
+
+            const handleStatusClick = isLoadError && onRetryCloudLoad
+              ? onRetryCloudLoad
+              : !isReadOnly && !isInitialCloudLoading && onOpenSaveHistory
+              ? onOpenSaveHistory
+              : undefined;
 
             return (
               <button
                 type="button"
                 data-testid="header-save-status"
-                onClick={!isReadOnly && onOpenSaveHistory ? onOpenSaveHistory : undefined}
+                aria-live="polite"
+                onClick={handleStatusClick}
                 className={`hidden sm:flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border shrink-0 text-xs font-medium tabular-nums transition-colors ${
-                  hasPending
-                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold'
-                    : isSyncError
+                  isLoadError || isSaveError
                     ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
+                    : isLoadingFromCloud
+                    ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 font-medium'
+                    : hasPending
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold'
                     : 'bg-[#F7F8FA] dark:bg-zinc-800/80 border-[#E2E6EC] dark:border-zinc-700/70 text-[#5B6774] dark:text-zinc-300'
-                } ${!isReadOnly && onOpenSaveHistory ? 'hover:bg-zinc-200/70 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'}`}
+                } ${handleStatusClick ? 'hover:bg-zinc-200/70 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'}`}
                 title={statusTooltip}
               >
                 <span className={`w-2 h-2 rounded-full shrink-0 ${
-                  isSyncingNow ? 'bg-amber-500' :
+                  isLoadError || isSaveError ? 'bg-red-600' :
+                  isLoadingFromCloud ? 'bg-sky-500 animate-pulse' :
+                  isSavingNow ? 'bg-amber-500 animate-pulse' :
                   hasPending ? 'bg-amber-500' :
-                  isSyncError ? 'bg-red-600' :
                   'bg-emerald-600'
                 }`} />
                 <span className="hidden md:inline whitespace-nowrap">
@@ -568,21 +614,29 @@ export const Header: React.FC<HeaderProps> = ({
           })()}
 
           {/* Publicação / Oficialização separada de Preparar (P4 + Regra do Pico-Fim) */}
-          <button
-            type="button"
-            onClick={isReadOnly ? undefined : onToggleValidation}
-            data-just-officialized={justOfficialized ? 'true' : undefined}
-            aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
-            className={`tactile-press hidden md:flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border font-semibold text-xs tabular-nums shrink-0 ${
-              isValidated
-                ? `bg-emerald-600 text-white border-emerald-700 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-400/50' : ''}`
-                : 'bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200 border-amber-300 dark:border-amber-800'
-            } ${isReadOnly ? 'cursor-default' : ''}`}
-            title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar com resumo de impacto')}
-          >
-            <Icon name={isValidated ? 'verified' : 'publish'} className="text-sm shrink-0" />
-            <span className="hidden xl:inline">{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Oficializar'}</span>
-          </button>
+          {isCloudPending ? (
+            <div
+              data-testid="header-official-skeleton"
+              aria-hidden="true"
+              className="hidden md:flex items-center gap-1.5 px-2.5 min-h-[34px] w-[92px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 animate-pulse shrink-0"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={isReadOnly ? undefined : onToggleValidation}
+              data-just-officialized={justOfficialized ? 'true' : undefined}
+              aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
+              className={`tactile-press hidden md:flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border font-semibold text-xs tabular-nums shrink-0 ${
+                isValidated
+                  ? `bg-emerald-600 text-white border-emerald-700 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-400/50' : ''}`
+                  : 'bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200 border-amber-300 dark:border-amber-800'
+              } ${isReadOnly ? 'cursor-default' : ''}`}
+              title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar com resumo de impacto')}
+            >
+              <Icon name={isValidated ? 'verified' : 'publish'} className="text-sm shrink-0" />
+              <span className="hidden xl:inline">{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Oficializar'}</span>
+            </button>
+          )}
         </div>
 
         {/* ============================================================== */}
@@ -991,16 +1045,18 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onManualSave}
-                disabled={isSaving}
+                disabled={isSaving || isCloudPending}
                 aria-label={isSaving ? 'Salvando escala...' : isJustSaved ? 'Escala salva com sucesso' : 'Salvar escala agora (Atalho Ctrl+S)'}
                 className={`tactile-press hidden sm:flex items-center gap-1 px-2.5 min-h-[34px] rounded-lg border font-bold text-[11px] sm:text-xs tabular-nums uppercase tracking-wider shadow-xs shrink-0 ${
-                  isJustSaved
+                  isCloudPending
+                    ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-400 dark:text-zinc-500 cursor-not-allowed'
+                    : isJustSaved
                     ? 'bg-emerald-600 border-emerald-700 text-white shadow-emerald-500/30 animate-badge-pop official-sheen'
                     : isSaving
                     ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 animate-pulse'
                     : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 hover:scale-[1.02] shadow-emerald-500/20'
                 }`}
-                title="Salvar escala agora para garantir que as alterações sejam preservadas (Atalho: Ctrl+S)"
+                title={isCloudPending ? 'Aguarde o carregamento da nuvem concluir' : 'Salvar escala agora para garantir que as alterações sejam preservadas (Atalho: Ctrl+S)'}
               >
                 <Icon 
                   name={isJustSaved ? 'check_circle' : isSaving ? 'sync' : 'save'} 
@@ -1403,18 +1459,25 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300">Status da Escala:</span>
-                    <button
-                      type="button"
-                      onClick={onToggleValidation}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider flex items-center gap-1 border shadow-xs ${
-                        isValidated
-                          ? 'bg-emerald-500 text-white border-emerald-600'
-                          : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
-                      }`}
-                    >
-                      <Icon name={isValidated ? 'verified' : 'pending_actions'} className="text-xs" />
-                      <span>{isValidated ? 'Oficializada' : 'Modo Rascunho'}</span>
-                    </button>
+                    {isCloudPending ? (
+                      <div
+                        aria-hidden="true"
+                        className="w-28 h-7 rounded-xl bg-zinc-200 dark:bg-zinc-800 animate-pulse"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onToggleValidation}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider flex items-center gap-1 border shadow-xs ${
+                          isValidated
+                            ? 'bg-emerald-500 text-white border-emerald-600'
+                            : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                        }`}
+                      >
+                        <Icon name={isValidated ? 'verified' : 'pending_actions'} className="text-xs" />
+                        <span>{isValidated ? 'Oficializada' : 'Modo Rascunho'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 

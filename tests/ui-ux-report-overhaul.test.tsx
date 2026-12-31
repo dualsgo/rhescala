@@ -100,10 +100,10 @@ describe('Relatório Técnico de UI/UX (P0 a P4) — Confiança, Leitura Rápida
       root.render(<Header {...baseHeaderProps} pendingSaveChangesCount={0} />);
     });
 
-    // 1) Status legível "Salvo às 14:35" sem jargão "synced"
+    // 1) Status legível "Atualizado às 14:35" sem jargão "synced"
     const saveStatus = container.querySelector('[data-testid="header-save-status"]') as HTMLElement;
     expect(saveStatus).toBeTruthy();
-    expect(saveStatus.textContent).toContain('Salvo às 14:35');
+    expect(saveStatus.textContent).toContain('Atualizado às 14:35');
     expect(saveStatus.getAttribute('title') || '').not.toContain('synced');
 
     // 2) Quando há alterações pendentes, exibe explicitamente "Alterações pendentes: 4"

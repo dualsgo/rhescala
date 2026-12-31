@@ -367,7 +367,7 @@ export async function flushCloudStorage(
 
   // Ativa o bloqueio visual temporário durante o salvamento manual na planilha
   if (typeof window !== 'undefined') {
-    updateGlobalSync('syncing', STORAGE_KEYS.employees, 'Salvando na Planilha (Aguarde)...', false);
+    updateGlobalSync('syncing', STORAGE_KEYS.employees, 'Salvando na Planilha (Aguarde)...', false, 'saving');
   }
 
   const results = await Promise.allSettled(items.map(item => globalSyncQueue.enqueue(item.task)));
@@ -392,11 +392,11 @@ export async function flushCloudStorage(
 
   if (typeof window !== 'undefined') {
     if (conflictKeys.length > 0) {
-      updateGlobalSync('error', conflictKeys[0], 'Conflito de Versão Detectado', false);
+      updateGlobalSync('error', conflictKeys[0], 'Conflito de Versão Detectado', false, 'saving');
     } else if (failedKeys.length > 0) {
-      updateGlobalSync('error', failedKeys[0], `${failedKeys.length} item(ns) falharam ao salvar`, false);
+      updateGlobalSync('error', failedKeys[0], `${failedKeys.length} item(ns) falharam ao salvar`, false, 'saving');
     } else {
-      updateGlobalSync('synced', STORAGE_KEYS.employees, 'Salvo na Planilha', false);
+      updateGlobalSync('synced', STORAGE_KEYS.employees, 'Salvo na Planilha', false, 'idle');
     }
   }
 

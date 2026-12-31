@@ -290,10 +290,12 @@ export interface MonthYear {
 }
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'error';
+export type SyncOperation = 'idle' | 'loading' | 'saving';
 
 export interface SyncHistoryItem {
   timestamp: string;
   state: SyncState;
+  operation?: SyncOperation;
   key: string;
   message?: string;
   isSilent?: boolean;
@@ -301,6 +303,7 @@ export interface SyncHistoryItem {
 
 export interface SyncStatus {
   state: SyncState;
+  operation?: SyncOperation;
   lastSync?: string;
   history: SyncHistoryItem[];
   isSilent?: boolean;
