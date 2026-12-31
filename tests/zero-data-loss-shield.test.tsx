@@ -376,6 +376,12 @@ describe('Blindagem Zero Perda de Dados (5 Camadas)', () => {
       );
     });
 
+    const filtersBtn = container.querySelector('button[aria-label^="Filtros da Grade"]') as HTMLElement;
+    expect(filtersBtn).toBeTruthy();
+    act(() => {
+      filtersBtn.click();
+    });
+
     const banner = container.querySelector('[data-testid="grid-non-visible-employees-banner"]');
     expect(banner).not.toBeNull();
     expect(banner?.textContent).toContain('2 colaboradores cadastrados não aparecem na grade deste mês');

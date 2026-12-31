@@ -1122,7 +1122,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   }, [activeEvalDays, displayedEmployees, fiveByTwoEvalByEmp]);
 
   return (
-    <div className={`flex flex-col ${menusMinimized ? 'gap-1.5' : 'gap-2.5 sm:gap-3'} relative h-full`}>
+    <div className={`flex flex-col ${menusMinimized ? 'gap-1' : 'gap-1.5'} relative h-full min-h-0`}>
       {/* ============================================================ */}
       {/* MOBILE CONTROLS & HEADER (< lg)                              */}
       {/* ============================================================ */}
@@ -2005,14 +2005,14 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       )}
 
       {/* Grid Container + Painel Lateral Recolhível */}
-      <div className={`flex-1 flex gap-2 min-h-0 relative ${
+      <div className={`flex-1 min-h-0 flex gap-2 relative ${
         mobileViewMode === 'daily' ? 'hidden lg:flex' : 'flex'
       }`}>
-      <div className="bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden flex-1 flex flex-col min-w-0 relative">
+      <div className="bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden flex-1 min-h-0 flex flex-col min-w-0 relative">
         <div 
           ref={scrollContainerRef}
           data-scrolled-x={isHorizontallyScrolled ? 'true' : 'false'}
-          className="overflow-auto custom-scrollbar flex-1"
+          className="overflow-auto custom-scrollbar flex-1 min-h-0"
           onScroll={(e) => {
             const sl = e.currentTarget.scrollLeft;
             if (!hasScrolled && sl > 10) setHasScrolled(true);
@@ -3598,53 +3598,47 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
           </table>
         </div>
 
-        {/* Inspetor Contextual de Célula ao passar o cursor */}
-        <div
-          data-testid="contextual-cell-inspector"
-          className="hidden lg:flex items-center justify-between gap-3 px-3 py-1.5 bg-zinc-50 dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-300 min-h-[30px]"
-        >
-          {hoveredCell ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
-              <span className="font-bold text-zinc-900 dark:text-zinc-100">{hoveredCell.empName}</span>
-              <span className="text-zinc-400">·</span>
-              <span className="font-semibold">{hoveredCell.weekday} {hoveredCell.dateLabel}</span>
-              <span className="text-zinc-400">·</span>
-              <span className="font-semibold text-zinc-800 dark:text-zinc-200">{hoveredCell.shift}</span>
-              {hoveredCell.hours && (
-                <>
-                  <span className="text-zinc-400">·</span>
-                  <span>{hoveredCell.hours}</span>
-                </>
-              )}
-              {hoveredCell.cycleText && (
-                <>
-                  <span className="text-zinc-400">·</span>
-                  <span>Ciclo: <strong>{hoveredCell.cycleText}</strong></span>
-                </>
-              )}
-              {hoveredCell.sundayText && (
-                <>
-                  <span className="text-zinc-400">·</span>
-                  <span>Dom: <strong>{hoveredCell.sundayText}</strong></span>
-                </>
-              )}
-              {hoveredCell.alertText && (
-                <span className="px-1.5 py-0.2 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 font-bold">
-                  {hoveredCell.alertText}
-                </span>
-              )}
-              {hoveredCell.diffText && (
-                <span className="px-1.5 py-0.2 rounded bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300 font-bold">
-                  {hoveredCell.diffText}
-                </span>
-              )}
-            </div>
-          ) : (
-            <span className="text-zinc-400 dark:text-zinc-500">
-              Passe o cursor sobre uma célula para inspecionar jornada, ciclo 5x2, domingo e divergências.
-            </span>
-          )}
-        </div>
+        {/* Inspetor Contextual Flutuante (0px de altura fixa — aparece apenas ao passar o cursor sobre uma célula) */}
+        {hoveredCell && (
+          <div
+            data-testid="contextual-cell-inspector"
+            className="animate-fade-in pointer-events-none hidden lg:flex items-center gap-2.5 px-3 py-1.5 fixed bottom-3 right-4 z-[90] rounded-xl bg-zinc-900/95 dark:bg-zinc-800/95 text-white shadow-xl border border-zinc-700/70 text-[11px] tabular-nums"
+          >
+            <span className="font-bold">{hoveredCell.empName}</span>
+            <span className="text-zinc-400">·</span>
+            <span className="font-semibold text-zinc-200">{hoveredCell.weekday} {hoveredCell.dateLabel}</span>
+            <span className="text-zinc-400">·</span>
+            <span className="font-semibold">{hoveredCell.shift}</span>
+            {hoveredCell.hours && (
+              <>
+                <span className="text-zinc-400">·</span>
+                <span className="text-zinc-200">{hoveredCell.hours}</span>
+              </>
+            )}
+            {hoveredCell.cycleText && (
+              <>
+                <span className="text-zinc-400">·</span>
+                <span>Ciclo <strong>{hoveredCell.cycleText}</strong></span>
+              </>
+            )}
+            {hoveredCell.sundayText && (
+              <>
+                <span className="text-zinc-400">·</span>
+                <span>Dom <strong>{hoveredCell.sundayText}</strong></span>
+              </>
+            )}
+            {hoveredCell.alertText && (
+              <span className="px-1.5 py-0.2 rounded bg-red-600 text-white font-bold">
+                {hoveredCell.alertText}
+              </span>
+            )}
+            {hoveredCell.diffText && (
+              <span className="px-1.5 py-0.2 rounded bg-orange-500 text-white font-bold">
+                {hoveredCell.diffText}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Menu Lateral Recolhível: Filtros, Auditoria, Densidade e Legenda */}
@@ -3868,37 +3862,37 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Aviso de cadastros não exibidos no mês (movido do rodapé da grade para o painel lateral) */}
+            {!isReadOnly && totalNonVisibleCount > 0 && (
+              <div
+                data-testid="grid-non-visible-employees-banner"
+                className="p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 space-y-2 text-[11px]"
+              >
+                <div className="flex items-start gap-1.5 text-amber-900 dark:text-amber-200 font-medium leading-snug">
+                  <Icon name="visibility_off" className="text-sm text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{totalNonVisibleCount}</strong>{' '}
+                    {totalNonVisibleCount === 1 ? 'colaborador cadastrado não aparece' : 'colaboradores cadastrados não aparecem'} na grade deste mês
+                    {hiddenEmployeesInMonth.length > 0 ? ` (${hiddenEmployeesInMonth.length} oculto${hiddenEmployeesInMonth.length > 1 ? 's' : ''}` : ' ('}
+                    {hiddenEmployeesInMonth.length > 0 && outOfScopeEmployeesInMonth.length > 0 ? ' • ' : ''}
+                    {outOfScopeEmployeesInMonth.length > 0 ? `${outOfScopeEmployeesInMonth.length} fora de vigência/desativado${outOfScopeEmployeesInMonth.length > 1 ? 's' : ''}` : ''}
+                    {')'}. Os dados continuam salvos no banco.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowVisibilityModal(true)}
+                  className="w-full py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 hover:bg-amber-100/60 font-bold text-[11px] transition-colors"
+                >
+                  Ver motivos / Reexibir
+                </button>
+              </div>
+            )}
           </div>
         </aside>
       )}
       </div>
-
-      {/* Barra de Transparência Anti-"Sumiço Visual": avisa sempre que houver cadastros ocultos ou fora de vigência no mês */}
-      {!isReadOnly && totalNonVisibleCount > 0 && (
-        <div
-          data-testid="grid-non-visible-employees-banner"
-          className="mt-2 px-3.5 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/50 flex flex-wrap items-center justify-between gap-2 text-xs"
-        >
-          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-medium">
-            <Icon name="visibility_off" className="text-sm text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>
-              <strong>{totalNonVisibleCount}</strong>{' '}
-              {totalNonVisibleCount === 1 ? 'colaborador cadastrado não aparece' : 'colaboradores cadastrados não aparecem'} na grade deste mês
-              {hiddenEmployeesInMonth.length > 0 ? ` (${hiddenEmployeesInMonth.length} oculto${hiddenEmployeesInMonth.length > 1 ? 's' : ''}` : ' ('}
-              {hiddenEmployeesInMonth.length > 0 && outOfScopeEmployeesInMonth.length > 0 ? ' • ' : ''}
-              {outOfScopeEmployeesInMonth.length > 0 ? `${outOfScopeEmployeesInMonth.length} fora de vigência/desativado${outOfScopeEmployeesInMonth.length > 1 ? 's' : ''}` : ''}
-              {')'}. Os dados continuam salvos no banco.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowVisibilityModal(true)}
-            className="px-3 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 hover:bg-amber-100/60 font-bold text-xs transition-colors shrink-0"
-          >
-            Ver motivos / Reexibir
-          </button>
-        </div>
-      )}
 
       {/* Recados Box in UI */}
       {showNotes && (

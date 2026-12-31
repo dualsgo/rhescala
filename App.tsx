@@ -1545,7 +1545,7 @@ const App: React.FC = () => {
 
        <main
          aria-busy={isInitialCloudLoading}
-         className="flex-1 overflow-y-auto print:overflow-visible p-2 sm:p-4 pb-24 lg:pb-4 print:p-0"
+         className={`flex-1 min-h-0 flex flex-col ${currentView === 'grid' ? 'lg:overflow-hidden overflow-y-auto' : 'overflow-y-auto'} print:overflow-visible p-2 sm:p-3 pb-24 lg:pb-2 print:p-0`}
        >
          <Suspense fallback={<ScheduleSkeleton />}>
          {!isCloudReady ? (

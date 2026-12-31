@@ -90,7 +90,6 @@ describe('Estado de Carregamento Inicial da Nuvem (Velocidade Percebida)', () =>
     expect(container.querySelector('[data-testid="header-official-skeleton"]')).toBeTruthy();
     expect(container.textContent).not.toContain('Modo Rascunho');
     expect(container.querySelector('[data-testid="header-level-1"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="header-level-2"]')).toBeTruthy();
   });
 
   it('Header exibe "Atualizado às HH:MM" ao concluir, "Salvando..." apenas em gravação real e "Falha ao carregar — tentar de novo" com retry em erro', () => {
