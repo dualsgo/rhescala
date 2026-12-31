@@ -212,6 +212,26 @@ export const Header: React.FC<HeaderProps> = ({
     setShowPrepareMenu(false);
   };
 
+  const hasAnyMenuOpen =
+    showConfigMenu ||
+    showRoutinesMenu ||
+    showShareMenu ||
+    showManagementMenu ||
+    showFilterMenu ||
+    showProfileMenu ||
+    showPrepareMenu;
+
+  useEffect(() => {
+    if (!hasAnyMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeAllMenus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hasAnyMenuOpen]);
+
   const activeFiltersCount = (
     (filter !== 'all' ? 1 : 0) +
     (contractFilter !== 'all' ? 1 : 0) +
@@ -267,20 +287,22 @@ export const Header: React.FC<HeaderProps> = ({
             closeAllMenus();
             setShowFilterMenu(next);
           }}
-          className={embedded ? `flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-md text-xs font-semibold uppercase tracking-wider transition-all ${
+          className={embedded ? `flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-md text-xs font-semibold uppercase tracking-wider transition-colors ${
             activeFiltersCount > 0
               ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 font-black'
               : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-          }` : `flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border text-xs font-semibold uppercase tracking-wider transition-all shadow-xs ${
+          }` : `flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border text-xs font-semibold uppercase tracking-wider transition-colors shadow-xs ${
             activeFiltersCount > 0
               ? 'bg-orange-50 dark:bg-orange-950/40 border-orange-500 text-orange-600 dark:text-orange-400 font-black shadow-sm'
               : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 hover:border-orange-400'
           }`}
+          aria-expanded={showFilterMenu}
+          aria-haspopup="menu"
           aria-label={`Filtros da Escala${activeFiltersCount > 0 ? ` (${activeFiltersCount} ativo${activeFiltersCount === 1 ? '' : 's'})` : ''}`}
           title="Filtros da Escala (Turnos, Presença, Contrato e Período)"
         >
           <Icon name="tune" className={`text-sm shrink-0 ${activeFiltersCount > 0 ? 'text-orange-500' : 'text-zinc-500 dark:text-zinc-400'}`} />
-          <span className="hidden 2xl:inline">Filtros</span>
+          <span className="hidden sm:inline">Filtros</span>
           {activeFiltersCount > 0 && (
             <span className="w-4 h-4 rounded-full bg-orange-500 text-white text-[11px] font-black flex items-center justify-center shrink-0">
               {activeFiltersCount}
@@ -291,8 +313,10 @@ export const Header: React.FC<HeaderProps> = ({
 
         {showFilterMenu && (
           <div
+            role="menu"
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-full right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-3.5 space-y-3 animate-in fade-in slide-in-from-top-1 duration-150 text-zinc-800 dark:text-zinc-100"
+            style={{ '--popover-origin': 'top right' } as React.CSSProperties}
+            className="animate-popover-origin absolute top-full right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-3.5 space-y-3 text-zinc-800 dark:text-zinc-100"
           >
             {/* Header do Menu Filtros */}
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
@@ -478,7 +502,7 @@ export const Header: React.FC<HeaderProps> = ({
           }
           onMonthChange({ month: newMonth, year: newYear });
         }}
-        className="min-h-[30px] min-w-[30px] p-1 rounded-md hover:bg-white dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-all flex items-center justify-center active:scale-95"
+        className="min-h-[36px] min-w-[36px] p-1 rounded-md hover:bg-white dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-[background-color,color,transform] duration-[var(--dur-fast)] flex items-center justify-center active:scale-95"
         title="Mês Anterior"
         aria-label="Mês Anterior"
       >
@@ -504,7 +528,7 @@ export const Header: React.FC<HeaderProps> = ({
           onMonthChange({ month: newMonth, year: newYear });
         }}
         disabled={!canGoNext}
-        className={`min-h-[30px] min-w-[30px] p-1 rounded-md text-zinc-500 transition-all flex items-center justify-center ${
+        className={`min-h-[36px] min-w-[36px] p-1 rounded-md text-zinc-500 transition-[background-color,color,transform] duration-[var(--dur-fast)] flex items-center justify-center ${
           canGoNext ? 'hover:bg-white dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer active:scale-95' : 'opacity-30 cursor-not-allowed'
         }`}
         title={canGoNext ? 'Próximo Mês' : 'Avanço restrito pelo perfil'}
@@ -581,7 +605,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={isReadOnly ? undefined : onToggleValidation}
             data-just-officialized={justOfficialized ? 'true' : undefined}
             aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
-            className={`tactile-press flex items-center gap-1 px-2.5 min-h-[32px] font-semibold transition-colors ${
+            className={`tactile-press flex items-center gap-1 px-2.5 min-h-[36px] font-semibold transition-colors ${
               isReadOnly ? 'cursor-default' : 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
             } ${justOfficialized ? 'animate-badge-pop official-sheen bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : ''}`}
             title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar')}
@@ -608,7 +632,7 @@ export const Header: React.FC<HeaderProps> = ({
           data-testid="header-save-status"
           aria-live="polite"
           onClick={handleStatusClick}
-          className={`flex items-center gap-1.5 px-2.5 min-h-[32px] font-medium transition-colors whitespace-nowrap ${
+          className={`flex items-center gap-1.5 px-2.5 min-h-[36px] font-medium transition-colors whitespace-nowrap ${
             handleStatusClick ? 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer' : 'cursor-default'
           }`}
           title={statusTooltip}
@@ -663,7 +687,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* ============================================================== */}
       <div
         data-testid="header-level-1"
-        className="flex items-center justify-between h-12 px-2 sm:px-3 lg:px-4 gap-1.5 w-full relative z-50"
+        className="flex items-center justify-between min-h-[52px] py-1.5 px-2 sm:px-3 lg:px-4 gap-1.5 w-full relative z-50"
       >
         {/* Esquerda: Marca · Mês · Hoje · Abas */}
         <div className="flex items-center gap-1.5 min-w-0 shrink-0">
@@ -687,7 +711,7 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               aria-label="Ir para hoje"
               title="Ir para o mês e dia de hoje"
-              className="hidden sm:inline-flex items-center gap-1 px-2 min-h-[30px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <Icon name="today" className="text-sm text-[#5B6774] dark:text-zinc-400 shrink-0" />
               <span>Hoje</span>
@@ -720,7 +744,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => handlePrimaryViewSwitch('grid')}
                   aria-label="Grade"
                   title="Visualizar Grade Mensal"
-                  className={`tactile-press relative z-10 px-2 min-h-[26px] rounded-md text-xs font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                  className={`tactile-press relative z-10 px-2 min-h-[32px] rounded-md text-xs font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                     currentView === 'grid'
                       ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
                       : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -735,7 +759,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => handlePrimaryViewSwitch('analysis')}
                   aria-label="Análise"
                   title="Visualizar Escala Semanal e Individual"
-                  className={`tactile-press relative z-10 px-2 min-h-[26px] rounded-md text-xs font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                  className={`tactile-press relative z-10 px-2 min-h-[32px] rounded-md text-xs font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                     currentView === 'analysis'
                       ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
                       : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -754,7 +778,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Equipe"
                 title="Gestão de Equipe e Cadastros"
-                className={`px-2 min-h-[30px] rounded-lg text-xs font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
+                className={`px-2.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
                   currentView === 'team'
                     ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
                     : 'bg-white dark:bg-zinc-900 border-transparent text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800'
@@ -772,7 +796,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Solicitações"
                 title="Visualizar Solicitações"
-                className={`relative px-2 min-h-[30px] rounded-lg text-xs font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
+                className={`relative px-2.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
                   currentView === 'requests'
                     ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
                     : 'bg-white dark:bg-zinc-900 border-transparent text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800'
@@ -835,7 +859,7 @@ export const Header: React.FC<HeaderProps> = ({
                     ? `${inconsistencyCount} alerta${inconsistencyCount === 1 ? '' : 's'} de inconsistência CLT`
                     : '0 alertas de inconsistência CLT'
                 }
-                className={`hidden md:inline-flex items-center gap-1 px-2 min-h-[30px] rounded-lg border text-xs font-semibold tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                className={`hidden md:inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg border text-xs font-semibold tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0 ${
                   alertPulsing ? 'animate-alert-pulse-once' : ''
                 } ${
                   inconsistencyCount > 0
@@ -862,7 +886,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={onOpenDiffModal}
                 aria-label={`${diffCount} divergência${diffCount === 1 ? '' : 's'} pós-oficialização`}
-                className="animate-fade-in hidden md:inline-flex items-center gap-1 px-2 min-h-[30px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0"
+                className="animate-fade-in hidden md:inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0"
                 title={`Alterações após oficializar: ${diffCount} mudança${diffCount === 1 ? '' : 's'} em relação à escala publicada`}
               >
                 <Icon name="difference" className="text-sm shrink-0" />
@@ -884,7 +908,8 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Menu Preparar Escala"
                 aria-expanded={showPrepareMenu}
-                className={`flex items-center gap-1 px-2 min-h-[30px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                aria-haspopup="menu"
+                className={`flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                   showPrepareMenu
                     ? 'bg-[#E2E6EC] dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[#17202A] dark:text-zinc-100'
                     : 'bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 border-[#E2E6EC] dark:border-zinc-800'
@@ -1007,8 +1032,9 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Menu Operações & Loja"
                 aria-expanded={showRoutinesMenu}
+                aria-haspopup="menu"
                 title="Menu Operações (Exportar/CSV, Jornada, Feriados, Dados, Sincronizar férias e Visibilidade)"
-                className={`px-2 min-h-[30px] rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 border ${
+                className={`px-2.5 min-h-[36px] rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 border ${
                   ['cleaning','sections','jornada','feriados','data'].includes(currentView)
                     ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
                     : showRoutinesMenu

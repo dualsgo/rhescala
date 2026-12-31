@@ -43,54 +43,60 @@ export const SyncBlockingOverlay: React.FC<SyncBlockingOverlayProps> = ({ syncSt
   if (!showOverlay) return null;
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-zinc-950/75 glass-overlay flex items-center justify-center p-4 select-none animate-fade-in transition-all duration-300">
-      <div className="glass-card bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-800 shadow-2xl rounded-3xl p-6 sm:p-8 max-w-md w-full text-center relative overflow-hidden animate-scale-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-live="polite"
+      aria-label={
+        successPhase
+          ? 'Alterações salvas na planilha'
+          : isError
+          ? 'Erro ao salvar alterações'
+          : 'Sincronizando alterações com a planilha'
+      }
+      className="fixed inset-0 z-[9999] bg-zinc-950/70 glass-overlay flex items-center justify-center p-4 select-none animate-fade-in"
+    >
+      <div className="glass-card bg-[var(--color-surface)] border border-[var(--color-border)] shadow-2xl rounded-2xl p-6 sm:p-8 max-w-md w-full text-center relative overflow-hidden animate-scale-in">
         
-        {/* Shimmer top accent bar */}
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+        {/* Top status accent bar (sem shimmer decorativo) */}
+        <div className="absolute top-0 left-0 right-0 h-1 bg-[var(--color-surface-subtle)] overflow-hidden">
           {isSyncing && (
-            <div className="h-full w-full bg-gradient-to-r from-amber-500 via-orange-500 to-blue-500 animate-shimmer" />
+            <div className="h-full w-full bg-[var(--color-primary)]" />
           )}
           {successPhase && (
-            <div className="h-full w-full bg-emerald-500" />
+            <div className="h-full w-full bg-[var(--color-success)]" />
           )}
           {isError && (
-            <div className="h-full w-full bg-rose-500" />
+            <div className="h-full w-full bg-[var(--color-error)]" />
           )}
         </div>
 
-        {/* Ambient glow effect */}
-        <div className="absolute -top-12 -left-12 w-32 h-32 bg-orange-500/20 rounded-full blur-2xl pointer-events-none animate-pulse-glow" />
-        <div className="absolute -bottom-12 -right-12 w-32 h-32 bg-blue-500/20 rounded-full blur-2xl pointer-events-none animate-pulse-glow" />
-
-        {/* Icon & Animation Ring */}
-        <div className="relative mx-auto w-20 h-20 mb-5 flex items-center justify-center">
+        {/* Icon & Status Indicator */}
+        <div className="relative mx-auto w-16 h-16 mb-5 flex items-center justify-center">
           {isSyncing && (
             <>
-              {/* Outer spinning ring */}
-              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-orange-500 border-r-blue-500 animate-spin" />
-              {/* Inner glowing pulse */}
-              <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-orange-500/20 to-blue-500/20 flex items-center justify-center animate-pulse-glow">
-                <Icon name="cloud_sync" className="text-3xl text-orange-500 dark:text-orange-400 animate-bounce" />
+              <div className="absolute inset-0 rounded-full border-[3px] border-[var(--color-border)] border-t-[var(--color-primary)] animate-spin" />
+              <div className="w-12 h-12 rounded-full bg-[var(--color-surface-subtle)] flex items-center justify-center">
+                <Icon name="cloud_sync" className="text-2xl text-[var(--color-primary)]" />
               </div>
             </>
           )}
 
           {successPhase && (
-            <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 flex items-center justify-center animate-scale-in">
-              <Icon name="check_circle" className="text-4xl" />
+            <div className="w-14 h-14 rounded-full bg-emerald-500/15 text-[var(--color-success)] flex items-center justify-center animate-scale-in">
+              <Icon name="check_circle" className="text-3xl" />
             </div>
           )}
 
           {isError && !successPhase && (
-            <div className="w-16 h-16 rounded-full bg-rose-500/20 text-rose-500 dark:text-rose-400 flex items-center justify-center animate-scale-in">
-              <Icon name="cloud_off" className="text-4xl" />
+            <div className="w-14 h-14 rounded-full bg-red-600/15 text-[var(--color-error)] flex items-center justify-center animate-scale-in">
+              <Icon name="cloud_off" className="text-3xl" />
             </div>
           )}
         </div>
 
         {/* Header Title */}
-        <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2 tracking-tight">
+        <h3 className="text-lg font-bold text-[var(--color-text)] mb-2 tracking-tight">
           {successPhase
             ? 'Alterações Salvas!'
             : isError
@@ -99,19 +105,19 @@ export const SyncBlockingOverlay: React.FC<SyncBlockingOverlayProps> = ({ syncSt
         </h3>
 
         {/* Dynamic Status Pill */}
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold mb-4 bg-slate-100 dark:bg-zinc-800/80 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700/60">
-          <span className={`w-2 h-2 rounded-full ${
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold mb-4 bg-[var(--color-surface-subtle)] text-[var(--color-text)] border border-[var(--color-border)]">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${
             successPhase
-              ? 'bg-emerald-500'
+              ? 'bg-[var(--color-success)]'
               : isError
-              ? 'bg-rose-500 animate-ping'
-              : 'bg-orange-500 animate-ping'
+              ? 'bg-[var(--color-error)]'
+              : 'bg-[var(--color-primary)]'
           }`} />
           {currentMessage || 'Gravando alterações no Google Sheets...'}
         </div>
 
         {/* Informative Description */}
-        <p className="text-sm text-slate-600 dark:text-zinc-400 mb-6 leading-relaxed">
+        <p className="text-sm text-[var(--color-muted)] mb-6 leading-relaxed">
           {successPhase ? (
             'Seus dados foram atualizados no servidor com sucesso. A tela está pronta para uso.'
           ) : isError ? (
@@ -126,23 +132,25 @@ export const SyncBlockingOverlay: React.FC<SyncBlockingOverlayProps> = ({ syncSt
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             {onRetrySync && (
               <button
+                type="button"
                 onClick={onRetrySync}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-medium text-sm transition-all shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2"
+                className="w-full sm:w-auto min-h-[40px] px-5 py-2 rounded-xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
                 <Icon name="refresh" className="text-lg" />
                 Tentar Novamente
               </button>
             )}
             <button
+              type="button"
               onClick={() => setShowOverlay(false)}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 font-medium text-sm transition-all"
+              className="w-full sm:w-auto min-h-[40px] px-5 py-2 rounded-xl bg-[var(--color-surface-subtle)] hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[var(--color-text)] font-semibold text-sm transition-colors border border-[var(--color-border)]"
             >
               Continuar Offline
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-400 dark:text-zinc-500 bg-slate-100/60 dark:bg-zinc-800/40 py-2.5 px-4 rounded-xl border border-slate-200/50 dark:border-zinc-800">
-            <Icon name="lock" className="text-sm text-orange-500" />
+          <div className="flex items-center justify-center gap-2 text-xs font-semibold text-[var(--color-muted)] bg-[var(--color-surface-subtle)] py-2.5 px-4 rounded-xl border border-[var(--color-border)]">
+            <Icon name="lock" className="text-sm text-[var(--color-primary)]" />
             <span>Bloqueio temporário de edições ativo</span>
           </div>
         )}

@@ -93,11 +93,11 @@ export const ROLE_VISUAL_MAP: Record<EmployeeRole, RoleVisualMeta> = {
  * Tokens de Superfícies & Elevação padronizados exclusivamente na família Zinc
  */
 export const SURFACE_TOKENS = {
-  canvas: 'bg-[#F7F8FA] dark:bg-zinc-950',
-  primary: 'bg-white dark:bg-zinc-900',
-  secondary: 'bg-[#F1F4F8] dark:bg-zinc-800/70',
-  border: 'border-[#E2E6EC] dark:border-zinc-800',
-  brand: 'bg-orange-500 hover:bg-orange-600 text-white',
+  canvas: 'bg-[var(--color-background)]',
+  primary: 'bg-[var(--color-surface)]',
+  secondary: 'bg-[var(--color-surface-subtle)]',
+  border: 'border-[var(--color-border)]',
+  brand: 'bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white',
 } as const;
 
 /**

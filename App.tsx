@@ -2118,7 +2118,7 @@ const App: React.FC = () => {
                 onClick={() => {
                   historyToast.onAction?.();
                 }}
-                className="ml-1 px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-xs flex items-center gap-1"
+                className="ml-1 min-h-[36px] px-3 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-bold text-xs uppercase tracking-wider transition-[background-color,transform] duration-[var(--dur-fast)] shadow-xs flex items-center gap-1"
               >
                 <span>{historyToast.actionLabel}</span>
               </button>
@@ -2128,7 +2128,7 @@ const App: React.FC = () => {
               type="button"
               onClick={() => setHistoryToast(null)}
               aria-label="Fechar notificação"
-              className="p-1 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
             >
               <Icon name="close" className="text-sm" />
             </button>

@@ -72,7 +72,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         data-ui-button={variant}
         className={[
           'inline-flex items-center justify-center font-black uppercase tracking-wider select-none whitespace-nowrap cursor-pointer',
-          'transition-all duration-[var(--dur-fast)] active:scale-[0.98]',
+          'transition-[background-color,border-color,color,transform,opacity] duration-[var(--dur-fast)] ease-out active:scale-[0.98]',
           'disabled:opacity-50 disabled:pointer-events-none',
           VARIANT_CLASSES[variant],
           SIZE_CLASSES[size],

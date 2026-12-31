@@ -28,7 +28,7 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<BadgeSize, string> = {
-  sm: 'px-2 py-0.5 text-[10px] gap-1',
+  sm: 'px-2 py-0.5 text-[11px] gap-1',
   md: 'px-2.5 py-1 text-[11px] gap-1.5',
 };
 

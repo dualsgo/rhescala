@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Employee, MonthYear, Holiday, JornadaSettings, ShiftType, TacticalDisplayMode, normalizeEmployeeRole } from '../types';
 import { ROLE_VISUAL_MAP, getShiftCellStyle, EmployeeRole } from '../src/utils/design-system';
 import { Icon } from './Icon';
@@ -52,6 +52,114 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
   const [roleFilter, setRoleFilter] = useState<'Todos' | EmployeeRole>('Todos');
   const [showEmpSelector, setShowEmpSelector] = useState(false);
   const [selectedDayOffset, setSelectedDayOffset] = useState<number | null>(null);
+
+  // Estados de microinteração mobile (scroll, pílula flutuante, gestos e atalhos)
+  const [isScrolledHeader, setIsScrolledHeader] = useState(false);
+  const [isNavHidden, setIsNavHidden] = useState(false);
+  const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
+  const [shortcutTab, setShortcutTab] = useState<'hoje' | 'semana' | 'equipe' | 'mes' | null>(null);
+  const [tappedTab, setTappedTab] = useState<string | null>(null);
+
+  const lastScrollTopRef = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const didLongPressRef = useRef(false);
+
+  const TAB_ORDER: ('hoje' | 'semana' | 'equipe' | 'mes')[] = ['hoje', 'semana', 'equipe', 'mes'];
+
+  useEffect(() => {
+    if (!isQuickMenuOpen && !shortcutTab) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsQuickMenuOpen(false);
+        setShortcutTab(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isQuickMenuOpen, shortcutTab]);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
+
+  const handleViewerScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop;
+    const delta = top - lastScrollTopRef.current;
+    setIsScrolledHeader(top > 32);
+    if (top <= 24) {
+      setIsNavHidden(false);
+    } else if (delta > 16 && top > 110 && !isQuickMenuOpen && !shortcutTab) {
+      setIsNavHidden(true);
+    } else if (delta < -8) {
+      setIsNavHidden(false);
+    }
+    lastScrollTopRef.current = top;
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleViewerTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+    const idx = TAB_ORDER.indexOf(activeTab);
+    if (dx < 0 && idx < TAB_ORDER.length - 1) {
+      const next = TAB_ORDER[idx + 1];
+      setActiveTab(next);
+      triggerTabPop(next);
+    } else if (dx > 0 && idx > 0) {
+      const prev = TAB_ORDER[idx - 1];
+      setActiveTab(prev);
+      triggerTabPop(prev);
+    }
+  };
+
+  const handleSelectorTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+
+    // Deslizar pra voltar de qualquer parte da tela
+    if (currentEmp && dx >= 72 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      setShowEmpSelector(false);
+    }
+  };
+
+  const triggerTabPop = (id: string) => {
+    setTappedTab(id);
+    window.setTimeout(() => {
+      setTappedTab(prev => (prev === id ? null : prev));
+    }, 200);
+  };
+
+  const startTabLongPress = (tabId: 'hoje' | 'semana' | 'equipe' | 'mes') => {
+    didLongPressRef.current = false;
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      didLongPressRef.current = true;
+      setIsQuickMenuOpen(false);
+      setIsNavHidden(false);
+      setShortcutTab(tabId);
+    }, 420);
+  };
+
+  const cancelTabLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   // Navegação entre meses
   const handlePrevMonth = () => {
@@ -423,7 +531,11 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
     });
 
     return (
-      <div className="max-w-md mx-auto min-h-dvh flex flex-col p-5 bg-zinc-50 dark:bg-zinc-950 animate-fade-in">
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleSelectorTouchEnd}
+        className="max-w-md mx-auto min-h-dvh flex flex-col px-5 pt-5 pb-3 bg-[var(--color-background)] animate-fade-in"
+      >
         {/* Cabeçalho da Loja com Grade Link */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
@@ -452,38 +564,13 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
         </div>
 
         {/* Boas-Vindas & Instrução */}
-        <div className="mt-2 mb-4">
+        <div className="mt-1 mb-3">
           <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-100 tracking-tight">
             Quem é você na loja?
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
-            Selecione seu perfil para acessar sua escala, horários de trabalho e folgas do mês.
+            Selecione seu perfil para acessar sua escala, horários e folgas do mês.{currentEmp ? ' Deslize para a direita para voltar.' : ''}
           </p>
-        </div>
-
-        {/* Barra de Busca Instantânea (iOS Safari Zoom Safe: text-base md:text-sm) */}
-        <div className="relative mb-3">
-          <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 text-lg pointer-events-none" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Buscar por seu nome..."
-            inputMode="search"
-            autoComplete="off"
-            spellCheck={false}
-            className="w-full h-12 pl-11 pr-12 rounded-2xl text-base md:text-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-orange-500 shadow-xs transition-all"
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => setSearchTerm('')}
-              className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
-              title="Limpar pesquisa"
-            >
-              <Icon name="close" className="text-base" />
-            </button>
-          )}
         </div>
 
         {/* Chips de Filtro Rápido pelas 6 Funções Oficiais */}
@@ -496,7 +583,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                 key={roleItem}
                 type="button"
                 onClick={() => setRoleFilter(roleItem)}
-                className={`min-h-[40px] px-3.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all border flex items-center gap-1.5 active:scale-95 ${
+                className={`min-h-[40px] px-3.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition-colors border flex items-center gap-1.5 active:scale-95 ${
                   isSelected
                     ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
                     : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:border-orange-400'
@@ -514,7 +601,7 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
         </div>
 
         {/* Lista de Colaboradores em Cards Clicáveis */}
-        <div className="space-y-2 flex-1 overflow-y-auto custom-scrollbar pr-0.5">
+        <div className="space-y-2 flex-1 overflow-y-auto custom-scrollbar pr-0.5 pb-4">
           {filteredEmployees.map(emp => {
             const role = normalizeEmployeeRole(emp.cargo || emp.role);
             const meta = ROLE_VISUAL_MAP[role];
@@ -580,17 +667,48 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
           )}
         </div>
 
-        {/* Botão de Cancelar Seleção se já houver colaborador ativo */}
-        {currentEmp && (
-          <button
-            type="button"
-            onClick={() => setShowEmpSelector(false)}
-            className="min-h-[44px] w-full mt-3 py-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition shadow-xs flex items-center justify-center gap-2 active:scale-[0.99]"
-          >
-            <Icon name="arrow_back" className="text-sm" />
-            <span>Voltar para Meu Dia</span>
-          </button>
-        )}
+        {/* Busca embaixo, no alcance do dedão (sticky bottom) + Voltar */}
+        <div
+          data-testid="mobile-thumb-search"
+          className="sticky bottom-0 pt-2.5 bg-[var(--color-background)]/95 backdrop-blur-md border-t border-[var(--color-border)] space-y-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]"
+        >
+          <div className="relative">
+            <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 text-lg pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar por seu nome..."
+              aria-label="Buscar colaborador pelo nome"
+              inputMode="search"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full h-12 pl-11 pr-12 rounded-full text-base md:text-sm bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text)] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] shadow-sm transition-colors"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                aria-label="Limpar pesquisa"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+                title="Limpar pesquisa"
+              >
+                <Icon name="close" className="text-base" />
+              </button>
+            )}
+          </div>
+
+          {currentEmp && (
+            <button
+              type="button"
+              onClick={() => setShowEmpSelector(false)}
+              className="min-h-[44px] w-full py-2.5 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] text-xs font-bold hover:bg-[var(--color-surface-subtle)] transition-colors shadow-xs flex items-center justify-center gap-2 active:scale-[0.99]"
+            >
+              <Icon name="arrow_back" className="text-sm" />
+              <span>Voltar para Meu Dia</span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -599,53 +717,75 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
   const roleMeta = ROLE_VISUAL_MAP[role];
 
   return (
-    <div className="h-full flex flex-col max-w-lg mx-auto pb-24 animate-fade-in overflow-y-auto custom-scrollbar px-2 sm:px-3 pt-2">
-      
-      {/* 1. Header Mobile Fixo com Touch Targets de 44px */}
-      <header className="h-16 px-4 sticky top-0 z-30 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm flex items-center justify-between gap-2 mb-3">
-        {/* Identificação: Avatar + Nome + Badge */}
-        <div 
-          onClick={() => setShowEmpSelector(true)}
-          className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer group"
-          title="Clique para trocar de colaborador"
-        >
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white flex items-center justify-center font-black text-xs uppercase shadow-sm shrink-0 group-hover:scale-105 transition-transform">
-            {currentEmp.name.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}
-          </div>
-          
-          <div className="min-w-0 flex-1">
-            <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 uppercase truncate block group-hover:text-orange-500 transition-colors">
-              {currentEmp.name}
-            </span>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${roleMeta.badgeClass}`}>
-                {roleMeta.label}
-              </span>
+    <div
+      onScroll={handleViewerScroll}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleViewerTouchEnd}
+      className="h-full flex flex-col max-w-lg mx-auto pb-28 animate-fade-in overflow-y-auto custom-scrollbar px-2 sm:px-3 pt-2"
+    >
+      {/* 1. Título Grande que Encolhe ao Rolar -> Cabeçalho Compacto Sticky */}
+      <header
+        data-scrolled={isScrolledHeader ? 'true' : 'false'}
+        className={`sticky top-0 z-30 bg-[var(--color-surface)]/95 backdrop-blur-md border border-[var(--color-border)] rounded-2xl shadow-sm transition-[transform,opacity] duration-[180ms] ease-out mb-3 ${
+          isScrolledHeader ? 'px-3 py-2' : 'px-4 py-3.5'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div
+            onClick={() => setShowEmpSelector(true)}
+            className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer group"
+            title="Clique para trocar de colaborador"
+          >
+            <div
+              className={`rounded-xl bg-[var(--color-primary)] text-white flex items-center justify-center font-black text-xs uppercase shadow-sm shrink-0 transition-transform duration-[180ms] ease-out ${
+                isScrolledHeader ? 'w-9 h-9 scale-95' : 'w-11 h-11 scale-100'
+              }`}
+            >
+              {currentEmp.name.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <h1
+                className={`font-black text-[var(--color-text)] uppercase truncate block group-hover:text-[var(--color-primary)] transition-[transform,opacity] duration-[180ms] ease-out origin-left ${
+                  isScrolledHeader ? 'text-sm scale-95' : 'text-lg sm:text-xl scale-100'
+                }`}
+              >
+                {currentEmp.name}
+              </h1>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${roleMeta.badgeClass}`}>
+                  {roleMeta.label}
+                </span>
+                {!isScrolledHeader && (
+                  <span className="text-[11px] font-semibold text-[var(--color-muted)] capitalize truncate">
+                    • {new Date(currentMY.year, currentMY.month, 1).toLocaleDateString('pt-BR', { month: 'long' })}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Ações: Trocar Colaborador (44x44px) + Grade da Loja */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowEmpSelector(true)}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-orange-500 hover:text-white dark:hover:bg-orange-500 dark:hover:text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 active:scale-95 shadow-xs"
-            title="Trocar colaborador"
-          >
-            <Icon name="sync" className="text-sm" />
-            <span>Trocar</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowEmpSelector(true)}
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-[var(--color-surface-subtle)] text-[var(--color-text)] hover:bg-[var(--color-primary)] hover:text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 active:scale-95"
+              title="Trocar colaborador"
+            >
+              <Icon name="sync" className="text-sm" />
+              <span>Trocar</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onSwitchToFullGrid}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-bold flex items-center justify-center gap-1 transition-all active:scale-95"
-            title="Ver grade completa da loja"
-          >
-            <Icon name="grid_view" className="text-base text-orange-500" />
-            <span className="hidden sm:inline">Grade</span>
-          </button>
+            <button
+              type="button"
+              onClick={onSwitchToFullGrid}
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-[var(--color-surface-subtle)] text-[var(--color-text)] hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-bold flex items-center justify-center gap-1 transition-colors active:scale-95"
+              title="Ver grade completa da loja"
+            >
+              <Icon name="grid_view" className="text-base text-[var(--color-primary)]" />
+              <span className="hidden sm:inline">Grade</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1254,55 +1394,223 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
         </div>
       )}
 
-      {/* 6. NAVEGAÇÃO INFERIOR CONSOLIDADA NA ZONA DO POLEGAR (TOUCH TARGETS 44x44px) */}
-      <nav 
-        aria-label="Navegação móvel"
-        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 px-3 py-1 shadow-lg pb-[max(env(safe-area-inset-bottom),0.5rem)]"
+      {/* 6. PÍLULA FLUTUANTE INFERIOR (ENCOLHE AO ROLAR + SOME/VOLTA + ATALHOS LONG-PRESS + AÇÃO QUE VIRA MENU) */}
+      {(isQuickMenuOpen || shortcutTab) && (
+        <div
+          aria-hidden="true"
+          onClick={() => {
+            setIsQuickMenuOpen(false);
+            setShortcutTab(null);
+          }}
+          className="fixed inset-0 z-30 bg-zinc-950/25 animate-fade-in"
+        />
+      )}
+
+      <div
+        data-mobile-viewer-pill="true"
+        data-compact={isScrolledHeader ? 'true' : 'false'}
+        data-hidden={isNavHidden ? 'true' : 'false'}
+        className={`fixed left-3 right-3 z-40 flex flex-col items-center pointer-events-none transition-[transform,opacity] duration-[180ms] ${
+          isNavHidden
+            ? 'translate-y-[130%] opacity-0 ease-in'
+            : 'translate-y-0 opacity-100 ease-out'
+        }`}
+        style={{ bottom: 'max(env(safe-area-inset-bottom), 0.75rem)' }}
       >
-        <div className="relative grid grid-cols-4 max-w-md mx-auto items-center">
-          <span
-            aria-hidden="true"
-            data-sliding-pill="mobile-viewer-tabs"
-            style={{
-              transform: `translateX(${
-                (['hoje', 'semana', 'equipe', 'mes'].indexOf(activeTab) * 100)
-              }%)`,
-            }}
-            className="sliding-pill pointer-events-none absolute bottom-0.5 left-0 w-1/4 flex justify-center"
+        {/* Atalhos rápidos ao segurar a aba */}
+        {shortcutTab && (
+          <div
+            role="menu"
+            aria-label="Atalhos da aba"
+            className="pointer-events-auto mb-2 w-full max-w-xs rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xl p-2 animate-pill-menu-in"
           >
-            <span className="w-6 h-1 rounded-full bg-orange-500" />
-          </span>
-          {[
-            { id: 'hoje', label: 'Hoje', title: 'Meu Dia', icon: 'today' },
-            { id: 'semana', label: '7 Dias', title: 'Semana', icon: 'date_range' },
-            { id: 'equipe', label: 'Quem Trabalha', title: 'Equipe', icon: 'groups' },
-            { id: 'mes', label: 'Mês Todo', title: 'Calendário', icon: 'calendar_month' },
-          ].map(tab => {
-            const isActive = activeTab === tab.id;
-            return (
+            <div className="flex items-center justify-between px-2.5 py-1 border-b border-[var(--color-border)] mb-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
+                Atalhos rápidos
+              </span>
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as 'hoje' | 'semana' | 'equipe' | 'mes')}
-                className={`tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center rounded-xl relative ${
-                  isActive 
-                    ? 'text-orange-600 dark:text-orange-400 font-black' 
-                    : 'text-zinc-500 dark:text-zinc-400 font-medium hover:text-zinc-800 dark:hover:text-zinc-200'
-                }`}
+                onClick={() => setShortcutTab(null)}
+                aria-label="Fechar atalhos"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[var(--color-muted)]"
               >
-                <div className={`p-1 rounded-xl transition-transform duration-150 ${isActive ? 'bg-orange-50 dark:bg-orange-950/50 scale-105' : ''}`}>
-                  <Icon name={tab.icon} className="text-xl" />
-                </div>
-                <span className="text-[11px] tracking-tight truncate mt-0.5 font-bold">
-                  {tab.title}
-                </span>
-                {/* Texto secundário para leitores de tela e cobertura de testes */}
-                <span className="sr-only">{tab.label}</span>
+                <Icon name="close" className="text-sm" />
               </button>
-            );
-          })}
-        </div>
-      </nav>
+            </div>
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSelectedDayOffset(null);
+                  setActiveTab('hoje');
+                  setShortcutTab(null);
+                }}
+                className="min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-subtle)] text-left"
+              >
+                <Icon name="my_location" className="text-base text-[var(--color-primary)]" />
+                <span>Voltar ao dia atual</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowEmpSelector(true);
+                  setShortcutTab(null);
+                }}
+                className="min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-subtle)] text-left"
+              >
+                <Icon name="sync" className="text-base text-[var(--color-primary)]" />
+                <span>Trocar colaborador</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSwitchToFullGrid();
+                  setShortcutTab(null);
+                }}
+                className="min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-subtle)] text-left"
+              >
+                <Icon name="grid_view" className="text-base text-[var(--color-primary)]" />
+                <span>Abrir grade da loja</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Menu expandido a partir do botão de ação */}
+        {isQuickMenuOpen && (
+          <div
+            role="menu"
+            aria-label="Ações rápidas do colaborador"
+            className="pointer-events-auto mb-2 w-full max-w-xs rounded-3xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-2xl p-2.5 animate-pill-menu-in"
+          >
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsQuickMenuOpen(false);
+                  onOpenEmployeeCard(currentEmp, 'pedidos');
+                }}
+                className="min-h-[44px] px-3.5 rounded-2xl bg-[var(--color-surface-subtle)] hover:bg-zinc-200 dark:hover:bg-zinc-700 flex items-center gap-2.5 text-xs font-bold text-[var(--color-text)] transition-colors text-left"
+              >
+                <Icon name="assignment" className="text-base text-[var(--color-primary)]" />
+                <span>Fazer pedido ou aviso</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsQuickMenuOpen(false);
+                  setShowEmpSelector(true);
+                }}
+                className="min-h-[44px] px-3.5 rounded-2xl bg-[var(--color-surface-subtle)] hover:bg-zinc-200 dark:hover:bg-zinc-700 flex items-center gap-2.5 text-xs font-bold text-[var(--color-text)] transition-colors text-left"
+              >
+                <Icon name="person_search" className="text-base text-[var(--color-primary)]" />
+                <span>Buscar outro colaborador</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsQuickMenuOpen(false);
+                  onSwitchToFullGrid();
+                }}
+                className="min-h-[44px] px-3.5 rounded-2xl bg-[var(--color-surface-subtle)] hover:bg-zinc-200 dark:hover:bg-zinc-700 flex items-center gap-2.5 text-xs font-bold text-[var(--color-text)] transition-colors text-left"
+              >
+                <Icon name="grid_view" className="text-base text-[var(--color-primary)]" />
+                <span>Ver grade completa da loja</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <nav
+          aria-label="Navegação móvel"
+          className={`pointer-events-auto w-full max-w-md rounded-full bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-[var(--color-border)] shadow-[0_10px_28px_-6px_rgba(23,32,42,0.22)] transition-[transform,opacity] duration-[180ms] ease-out ${
+            isScrolledHeader ? 'px-2 py-1 scale-[0.96]' : 'px-2.5 py-1.5 scale-100'
+          }`}
+        >
+          <div className="relative grid grid-cols-5 items-center gap-0.5">
+            {[
+              { id: 'hoje' as const, label: 'Hoje', title: 'Meu Dia', icon: 'today' },
+              { id: 'semana' as const, label: '7 Dias', title: 'Semana', icon: 'date_range' },
+              { id: 'equipe' as const, label: 'Quem Trabalha', title: 'Equipe', icon: 'groups' },
+              { id: 'mes' as const, label: 'Mês Todo', title: 'Calendário', icon: 'calendar_month' },
+            ].map(tab => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onPointerDown={() => startTabLongPress(tab.id)}
+                  onPointerUp={cancelTabLongPress}
+                  onPointerLeave={cancelTabLongPress}
+                  onPointerCancel={cancelTabLongPress}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setShortcutTab(tab.id);
+                  }}
+                  onClick={() => {
+                    if (didLongPressRef.current) {
+                      didLongPressRef.current = false;
+                      return;
+                    }
+                    setActiveTab(tab.id);
+                    triggerTabPop(tab.id);
+                    setIsQuickMenuOpen(false);
+                    setShortcutTab(null);
+                  }}
+                  className={`tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center rounded-full relative transition-colors ${
+                    isActive
+                      ? 'text-[var(--color-primary)] font-bold bg-orange-500/10'
+                      : 'text-[var(--color-muted)] font-medium hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  <div className={tappedTab === tab.id ? 'animate-tab-icon-pop' : ''}>
+                    <Icon name={tab.icon} className="text-xl block" />
+                  </div>
+                  {!isScrolledHeader && (
+                    <span className="text-[11px] tracking-tight truncate leading-none mt-0.5 font-bold">
+                      {tab.title}
+                    </span>
+                  )}
+                  <span className="sr-only">{tab.label}</span>
+                </button>
+              );
+            })}
+
+            {/* Botão de ação que cresce e vira menu */}
+            <button
+              type="button"
+              aria-expanded={isQuickMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                triggerTabPop('actions');
+                setShortcutTab(null);
+                setIsQuickMenuOpen(prev => !prev);
+              }}
+              className={`tactile-press min-h-[44px] min-w-[44px] flex flex-col items-center justify-center rounded-full transition-[background-color,color,transform] duration-[180ms] ease-out ${
+                isQuickMenuOpen
+                  ? 'bg-[var(--color-primary)] text-white font-bold scale-105'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-text)] font-medium'
+              }`}
+              title="Ações rápidas"
+            >
+              <div className={tappedTab === 'actions' ? 'animate-tab-icon-pop' : ''}>
+                <Icon name={isQuickMenuOpen ? 'close' : 'add'} className="text-xl block" />
+              </div>
+              {!isScrolledHeader && (
+                <span className="text-[11px] tracking-tight truncate leading-none mt-0.5 font-bold">
+                  {isQuickMenuOpen ? 'Fechar' : 'Ações'}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
+      </div>
 
     </div>
   );

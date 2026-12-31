@@ -171,6 +171,17 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     }
   }, [openVisibilityModalSignal]);
 
+  useEffect(() => {
+    if (!showFilterPopover) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowFilterPopover(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showFilterPopover]);
+
   const eligibleEmployeesInMonth = useMemo(() => {
     return employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID && isEmployeeEligibleForMonth(e, currentMY.year, currentMY.month));
   }, [employees, currentMY.year, currentMY.month]);
@@ -1484,7 +1495,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   onClick={onToggleEdit}
                   aria-pressed={isEditable}
                   aria-label={isEditable ? 'Modo de Edição Ativo. Clique para bloquear.' : 'Habilitar Modo de Edição da Grade.'}
-                  className={`flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
                     isEditable
                       ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
                       : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-700'
@@ -1507,7 +1518,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         onClick={onManualSave}
                         disabled={isSaving || isCloudPending}
                         aria-label={isSaving ? 'Salvando escala...' : isJustSaved ? 'Escala salva com sucesso' : 'Salvar escala agora (Atalho Ctrl+S)'}
-                        className={`tactile-press flex items-center gap-1 px-2.5 min-h-[32px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`tactile-press flex items-center gap-1 px-2.5 min-h-[36px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
                           isCloudPending
                             ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-400 cursor-not-allowed'
                             : isJustSaved
@@ -1539,7 +1550,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         disabled={!canUndo}
                         aria-label={canUndo ? `Desfazer: ${lastUndoDescription || 'última alteração'} (Ctrl+Z)` : 'Nada para desfazer (Ctrl+Z)'}
                         title={canUndo ? `Desfazer: ${lastUndoDescription || 'última alteração'} (Ctrl+Z)` : 'Nada para desfazer (Ctrl+Z)'}
-                        className={`flex items-center gap-1 px-2 min-h-[32px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`flex items-center gap-1 px-2 min-h-[36px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                           canUndo
                             ? 'text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700'
                             : 'text-zinc-400 dark:text-zinc-600 cursor-not-allowed opacity-50'
@@ -1557,7 +1568,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         disabled={!canRedo}
                         aria-label={canRedo ? `Refazer: ${lastRedoDescription || 'alteração'} (Ctrl+Y)` : 'Nada para refazer (Ctrl+Y)'}
                         title={canRedo ? `Refazer: ${lastRedoDescription || 'alteração'} (Ctrl+Y)` : 'Nada para refazer (Ctrl+Y)'}
-                        className={`flex items-center gap-1 px-2 min-h-[32px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`flex items-center gap-1 px-2 min-h-[36px] rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                           canRedo
                             ? 'text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700'
                             : 'text-zinc-400 dark:text-zinc-600 cursor-not-allowed opacity-50'
@@ -1573,7 +1584,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         type="button"
                         onClick={onToggleRetroactive}
                         aria-pressed={allowRetroactive}
-                        className={`flex items-center gap-1 px-2 min-h-[32px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`flex items-center gap-1 px-2 min-h-[36px] rounded-md border text-xs font-semibold transition-colors whitespace-nowrap ${
                           allowRetroactive
                             ? 'bg-zinc-800 dark:bg-zinc-200 border-zinc-800 dark:border-zinc-200 text-white dark:text-zinc-900'
                             : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-400 hover:bg-[#F7F8FA]'
@@ -1597,7 +1608,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     type="button"
                     onClick={() => handleStepCubeDays(-7)}
                     disabled={safeCubeStartIdx === 0}
-                    className="min-w-[28px] min-h-[28px] rounded-md text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center"
+                    className="min-w-[36px] min-h-[36px] rounded-md text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center"
                     title="Semana anterior (segunda a domingo)"
                     aria-label="Semana anterior"
                   >
@@ -1622,7 +1633,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                     type="button"
                     onClick={() => handleStepCubeDays(7)}
                     disabled={safeCubeStartIdx >= maxCubeStart}
-                    className="min-w-[28px] min-h-[28px] rounded-md text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center"
+                    className="min-w-[36px] min-h-[36px] rounded-md text-[#17202A] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center justify-center"
                     title="Próxima semana (segunda a domingo)"
                     aria-label="Próxima semana"
                   >
@@ -1711,8 +1722,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               type="button"
               onClick={() => setShowFilterPopover(prev => !prev)}
               aria-expanded={showFilterPopover}
+              aria-haspopup="dialog"
               aria-label={`Filtros da Grade${activeFiltersCount > 0 ? ` (${activeFiltersCount} ativo${activeFiltersCount === 1 ? '' : 's'})` : ''}`}
-              className={`flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                 showFilterPopover || activeFiltersCount > 0
                   ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
                   : 'bg-white dark:bg-zinc-800 border-[#E2E6EC] dark:border-zinc-700 text-[#5B6774] dark:text-zinc-300 hover:text-[#17202A] hover:bg-[#F7F8FA]'
