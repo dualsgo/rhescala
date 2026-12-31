@@ -366,12 +366,17 @@ function extractProfileOnlyGas(emp) {
 }
 
 function profileRecordToSheetRow(prof, now) {
-  var payloadStr = JSON.stringify(prof.profilePayload || {});
+  var trimmedName = String(prof.name || '').trim();
+  var payloadObj = prof.profilePayload || {};
+  if (payloadObj && typeof payloadObj.name === 'string') {
+    payloadObj = Object.assign({}, payloadObj, { name: payloadObj.name.trim() });
+  }
+  var payloadStr = JSON.stringify(payloadObj);
   var rHash = prof.rowHash || computeGasHash(payloadStr);
   return [
     String(prof.empId || ''),
-    String(prof.matricula || ''),
-    String(prof.name || ''),
+    String(prof.matricula || '').trim(),
+    trimmedName,
     String(prof.status || 'active'),
     String(prof.deletedAt || ''),
     String(prof.cargo || 'Apoio'),
@@ -390,36 +395,43 @@ function profileRecordToSheetRow(prof, now) {
   ];
 }
 
+function isValidMonthKeyGas(mk) {
+  return /^\\d{4}-(0[1-9]|1[0-2])$/.test(String(mk || '').trim());
+}
+
 function normalizeMonthKeyGas(rawMonthVal, rowKey) {
   var rk = String(rowKey || '').trim();
-  var rkMatch = rk.match(/^(\\d{4}-\\d{2})::/);
+  var rkMatch = rk.match(/^(\\d{4}-(0[1-9]|1[0-2]))::/);
   if (rkMatch) return rkMatch[1];
 
   if (rawMonthVal instanceof Date && !isNaN(rawMonthVal.getTime())) {
     try {
-      return Utilities.formatDate(rawMonthVal, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+      var fmt1 = Utilities.formatDate(rawMonthVal, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+      if (isValidMonthKeyGas(fmt1)) return fmt1;
     } catch (eFmt) {
       var y = rawMonthVal.getFullYear();
       var m = rawMonthVal.getMonth() + 1;
-      return y + '-' + (m < 10 ? '0' + m : String(m));
+      var fb1 = y + '-' + (m < 10 ? '0' + m : String(m));
+      if (isValidMonthKeyGas(fb1)) return fb1;
     }
   }
 
   var str = String(rawMonthVal || '').trim();
-  var exactMatch = str.match(/^(\\d{4}-\\d{2})$/);
-  if (exactMatch) return exactMatch[1];
+  if (isValidMonthKeyGas(str)) return str;
 
   var parsedDate = new Date(str);
   if (str && !isNaN(parsedDate.getTime())) {
     try {
-      return Utilities.formatDate(parsedDate, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+      var fmt2 = Utilities.formatDate(parsedDate, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM');
+      if (isValidMonthKeyGas(fmt2)) return fmt2;
     } catch (eFmt2) {
       var y2 = parsedDate.getFullYear();
       var m2 = parsedDate.getMonth() + 1;
-      return y2 + '-' + (m2 < 10 ? '0' + m2 : String(m2));
+      var fb2 = y2 + '-' + (m2 < 10 ? '0' + m2 : String(m2));
+      if (isValidMonthKeyGas(fb2)) return fb2;
     }
   }
-  return str;
+  return '';
 }
 
 function monthRecordToSheetRow(sched, now) {
@@ -449,14 +461,16 @@ function decomposeRawEmployeesGas(empList) {
 
   for (var i = 0; i < clean.length; i++) {
     var emp = clean[i];
+    var trimmedEmpName = String(emp.name || 'Colaborador').trim();
     var profOnly = extractProfileOnlyGas(emp);
+    profOnly.name = trimmedEmpName;
     var vacSummary = emp.vacationStart
       ? (emp.vacationStart + (emp.vacationEnd ? ' a ' + emp.vacationEnd : ''))
       : '';
     profiles.push({
       empId: emp.id,
       matricula: emp.matricula ? String(emp.matricula).trim() : '',
-      name: emp.name || 'Colaborador',
+      name: trimmedEmpName,
       status: emp.status || 'active',
       deletedAt: emp.deletedAt || '',
       cargo: String(emp.primaryRole || emp.cargo || emp.role || 'Apoio'),
@@ -486,7 +500,7 @@ function decomposeRawEmployeesGas(empList) {
       var mp = mapsToScan[mIdx];
       if (mp && typeof mp === 'object') {
         for (var mk in mp) {
-          if (mp.hasOwnProperty(mk)) monthsMap[mk] = true;
+          if (mp.hasOwnProperty(mk) && isValidMonthKeyGas(mk)) monthsMap[String(mk).trim()] = true;
         }
       }
     }
@@ -785,7 +799,8 @@ function upsertRelationalEmployeesUnlocked(deltaPayload, allowShrink) {
     var sched = upsertMonths[m];
     if (!sched || !sched.empId || sched.empId === '__placeholder__' || !sched.monthKey) continue;
     var normalizedMk = normalizeMonthKeyGas(sched.monthKey, sched.rowKey);
-    var sKey = String(sched.rowKey || (normalizedMk + '::' + sched.empId));
+    if (!isValidMonthKeyGas(normalizedMk)) continue;
+    var sKey = normalizedMk + '::' + sched.empId;
     var sRowValues = monthRecordToSheetRow(sched, now);
     var existingEscRow = escRowByKey[sKey];
     if (existingEscRow) {

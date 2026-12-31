@@ -830,7 +830,29 @@ const App: React.FC = () => {
   }, [employees]);
 
   const onUpdateEmployee = useCallback((empId: string, data: Partial<Employee>) => {
-    setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, ...data } : emp));
+    const normalizedData: Partial<Employee> = {
+      ...data,
+      ...(typeof data.name === 'string' ? { name: data.name.trim() } : {}),
+      ...(typeof data.matricula === 'string' ? { matricula: data.matricula.trim() || undefined } : {}),
+    };
+
+    if (
+      typeof normalizedData.password === 'string' &&
+      normalizedData.password.trim().length > 0 &&
+      !isHashedPassword(normalizedData.password)
+    ) {
+      const plain = normalizedData.password;
+      const { password: _omittedPlain, ...restData } = normalizedData;
+      if (Object.keys(restData).length > 0) {
+        setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, ...restData } : emp));
+      }
+      void hashEmployeePassword(plain, empId).then(hashed => {
+        setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, password: hashed } : emp));
+      });
+      return;
+    }
+
+    setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, ...normalizedData } : emp));
   }, [setEmployees]);
 
   const sundayViolations = useMemo(() => findSundayViolations(employees, currentMY), [employees, currentMY]);
@@ -875,7 +897,7 @@ const App: React.FC = () => {
     }
   }, [setEmployees, onRestoreDeletedEmployee]);
 
-  const onAddEmployee = useCallback((name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string, matricula?: string) => {
+  const onAddEmployee = useCallback(async (name: string, isYoung: boolean, courseDay: string, cargo: any, birthday: string, contractType?: 'CLT' | 'Sazonal', jornada?: '6x1' | '5x2', hiredAt?: string, firedAt?: string, secondaryRole?: 'Caixa' | 'Pacote' | 'Vendas' | 'Apoio', workPeriod?: string, preferredDayOffParam?: string, preferredDayOff2Param?: string, matricula?: string) => {
     let preferredDayOff = preferredDayOffParam === 'Nenhum' ? '' : (preferredDayOffParam || '');
     let preferredDayOff2 = preferredDayOff2Param === 'Nenhum' ? '' : (preferredDayOff2Param || '');
     if (cargo === 'Estoquista' || cargo === 'Estoque') preferredDayOff = 'Domingo';
@@ -891,10 +913,14 @@ const App: React.FC = () => {
     const classification = getShiftClassification(baseWorkPeriod, false, migratedJornadaSettings);
     const shiftName = classification === 'N/A' ? 'Abertura' : classification;
 
+    const newEmpId = generateStableEmployeeId();
+    const initialPasswordHash = await hashEmployeePassword('1234', newEmpId);
+
     const newEmp: Employee = {
       ...PLACEHOLDER_EMPLOYEE,
-      id: generateStableEmployeeId(),
-      name,
+      id: newEmpId,
+      name: name.trim(),
+      password: initialPasswordHash,
       matricula: matricula?.trim() || undefined,
       isYoungApprentice: isYoung,
       courseDay: isYoung ? courseDay : undefined,
@@ -1429,15 +1455,17 @@ const App: React.FC = () => {
       const entered = password.trim();
       const isValid = await verifyEmployeePassword(entered, emp.password, emp.id);
       if (isValid) {
-        // Migração transparente: se a senha ainda estava em texto puro ou vazia, converte para hash SHA-256
+        // Migração transparente: se a senha ainda estava em texto puro ou vazia, converte para hash sha256v1:
+        let employeeForCard = emp;
         if (!isHashedPassword(emp.password)) {
           const hashed = await hashEmployeePassword(entered, emp.id);
+          employeeForCard = { ...emp, password: hashed };
           setEmployees(prev => prev.map(e => (e.id === emp.id ? { ...e, password: hashed } : e)));
         }
         setAuthenticatedEmployeeId(emp.id);
         setEmployeeCardInitialTab(tab);
         setEmployeeCardInitialDate(initialDate);
-        setSelectedEmployeeForCard(emp);
+        setSelectedEmployeeForCard(employeeForCard);
       } else {
         showDialog({ 
           title: 'Senha Incorreta', 

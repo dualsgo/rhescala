@@ -3,6 +3,8 @@ import {
     computeRelationalEmployeeDelta,
     getRelationalBaseline,
     isRelationalDeltaEmpty,
+    normalizeEmployeesForCloud,
+    normalizeMonthKeyRecord,
     resetRelationalBaseline,
     setRelationalBaseline,
 } from './services/relationalEmployeeSync';
@@ -11,6 +13,24 @@ declare const google: any;
 
 const STORAGE_KEY_API_URL = 'escala_gas_api_url';
 const EMPLOYEES_STORAGE_KEY = 'riHappyEmployeesData';
+const MONTH_KEYED_STORAGE_KEYS = new Set<string>([
+    'riHappyValidatedMonths',
+    'riHappyMonthNotes',
+    'riHappyOfficialSnapshots',
+    'riHappyProtectedDays',
+    'riHappyMonthGuidelines',
+    'riHappySectionAssignments',
+]);
+
+function normalizeOutboundPayload(key: string, value: any): any {
+    if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value)) {
+        return normalizeEmployeesForCloud(value as Employee[]);
+    }
+    if (MONTH_KEYED_STORAGE_KEYS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+        return normalizeMonthKeyRecord(value as Record<string, unknown>);
+    }
+    return value;
+}
 
 /**
  * Retorna a URL do GAS configurada pelo usuário (salva no localStorage).
@@ -134,13 +154,16 @@ export const apiStore = {
         if (!url) return;
 
         const shrinkSuffix = options?.allowShrink ? '&allowShrink=true' : '';
+        const normalizedValue = normalizeOutboundPayload(key, value);
         try {
-            // Para colaboradores (riHappyEmployeesData), utiliza o protocolo relacional v3 por ID
-            // (`?action=upsert_employees`), enviando SOMENTE as linhas alteradas nas abas `Colaboradores` e `Escalas_Mensais`.
-            // Se a planilha ainda estiver com Código.gs antigo ("Key not provided"), faz fallback transparente!
-            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value) && !options?.forceFullSync) {
-                const baseline = getRelationalBaseline();
-                const delta = computeRelationalEmployeeDelta(baseline, value as Employee[], {
+            // Para colaboradores (riHappyEmployeesData), utiliza SEMPRE o protocolo relacional v3 por ID
+            // (`?action=upsert_employees`), gravando perfis em `Colaboradores` e cada mês em `Escalas_Mensais`
+            // sem reenviar todo o histórico de shifts/dailyHours na aba `Database`.
+            // Em `forceFullSync`, passa baseline=null para sincronizar todos os registros via v3;
+            // só faz fallback para `?key=riHappyEmployeesData` se o backend legado retornar "Key not provided".
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(normalizedValue)) {
+                const baseline = options?.forceFullSync ? null : getRelationalBaseline();
+                const delta = computeRelationalEmployeeDelta(baseline, normalizedValue as Employee[], {
                     allowShrink: options?.allowShrink,
                 });
 
@@ -178,7 +201,7 @@ export const apiStore = {
                 }
 
                 if (!needsLegacyFallback) {
-                    setRelationalBaseline(value as Employee[]);
+                    setRelationalBaseline(normalizedValue as Employee[]);
                     return;
                 }
             }
@@ -186,7 +209,7 @@ export const apiStore = {
             const response = await fetchWithTimeout(`${url}?key=${encodeURIComponent(key)}${shrinkSuffix}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify(value),
+                body: JSON.stringify(normalizedValue),
                 redirect: 'follow',
             });
             if (!response.ok) throw new Error(`Erro na API: ${response.statusText}`);
@@ -207,8 +230,8 @@ export const apiStore = {
                     }
                 }
             }
-            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(value)) {
-                setRelationalBaseline(value as Employee[]);
+            if (key === EMPLOYEES_STORAGE_KEY && Array.isArray(normalizedValue)) {
+                setRelationalBaseline(normalizedValue as Employee[]);
             }
         } catch (e) {
             console.error(`Erro ao salvar ${key}:`, e);
@@ -351,12 +374,15 @@ export const apiStore = {
         if (!url) {
             return { success: false, error: 'URL da Planilha não configurada.' };
         }
+        const normalizedSeed = Array.isArray(currentEmployees)
+            ? normalizeEmployeesForCloud(currentEmployees)
+            : undefined;
         try {
             const response = await fetchWithTimeout(`${url}?action=migrate_relational`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify({
-                    seedEmployees: Array.isArray(currentEmployees) ? currentEmployees : undefined,
+                    seedEmployees: normalizedSeed,
                 }),
                 redirect: 'follow',
             });

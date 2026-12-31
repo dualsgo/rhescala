@@ -79,6 +79,9 @@ function createInMemoryGasSandbox() {
         setBackground() {
           return chain;
         },
+        setNumberFormat() {
+          return chain;
+        },
         setValue(val: any) {
           while (self.rows.length < row) self.rows.push([]);
           self.rows[row - 1][col - 1] = val;

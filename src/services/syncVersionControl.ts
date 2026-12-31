@@ -2,7 +2,10 @@ import { Employee } from '../../types';
 import { apiStore, getConfiguredApiUrl } from '../gas-api';
 import { STORAGE_KEYS } from '../infrastructure/storage/storageKeys';
 import { formatDateTimeBr } from './saveChangeTracker';
-import { resetRelationalBaseline } from './relationalEmployeeSync';
+import {
+  normalizeEmployeesForCloud,
+  resetRelationalBaseline,
+} from './relationalEmployeeSync';
 
 export interface VersionStamp {
   hash: string;
@@ -95,11 +98,11 @@ export function isPlaceholderOnlyEmployees(value: unknown): boolean {
 }
 
 /**
- * Remove qualquer registro __placeholder__ residual antes de enviar colaboradores para a planilha.
+ * Remove qualquer registro __placeholder__ residual, aplica .trim() nos nomes
+ * e descarta chaves de mês inválidas antes de enviar colaboradores para a planilha.
  */
 export function sanitizeEmployeesForCloud(employees: Employee[]): Employee[] {
-  if (!Array.isArray(employees)) return [];
-  return employees.filter((emp) => emp && emp.id !== PLACEHOLDER_ID);
+  return normalizeEmployeesForCloud(employees);
 }
 
 interface PurgedEmployeeTombstone {

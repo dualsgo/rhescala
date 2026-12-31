@@ -7,6 +7,58 @@ import {
 
 const PLACEHOLDER_EMP_ID = '__placeholder__';
 
+export const VALID_MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function isValidMonthKey(key: string): boolean {
+  return typeof key === 'string' && VALID_MONTH_KEY_REGEX.test(key.trim());
+}
+
+export function normalizeMonthKeyRecord<T>(
+  record: Record<string, T> | undefined | null
+): Record<string, T> {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return {};
+  const out: Record<string, T> = {};
+  for (const [rawKey, val] of Object.entries(record)) {
+    const trimmedKey = rawKey.trim();
+    if (VALID_MONTH_KEY_REGEX.test(trimmedKey)) {
+      out[trimmedKey] = val;
+    }
+  }
+  return out;
+}
+
+export function normalizeEmployeeForCloud(emp: Employee): Employee {
+  const normalizedName = typeof emp.name === 'string' ? emp.name.trim() : emp.name;
+  const normalizedMatricula =
+    typeof emp.matricula === 'string' ? emp.matricula.trim() || undefined : emp.matricula;
+  return {
+    ...emp,
+    name: normalizedName,
+    ...(emp.matricula !== undefined ? { matricula: normalizedMatricula } : {}),
+    shifts: normalizeMonthKeyRecord(emp.shifts),
+    dailyHours: normalizeMonthKeyRecord(emp.dailyHours),
+    ...(emp.dailyAssignedRoles !== undefined
+      ? { dailyAssignedRoles: normalizeMonthKeyRecord(emp.dailyAssignedRoles) }
+      : {}),
+    ...(emp.tacticalPositions !== undefined
+      ? { tacticalPositions: normalizeMonthKeyRecord(emp.tacticalPositions) }
+      : {}),
+    ...(emp.decisionReasons !== undefined
+      ? { decisionReasons: normalizeMonthKeyRecord(emp.decisionReasons) }
+      : {}),
+    ...(emp.crossoverLockedDays !== undefined
+      ? { crossoverLockedDays: normalizeMonthKeyRecord(emp.crossoverLockedDays) }
+      : {}),
+  };
+}
+
+export function normalizeEmployeesForCloud(employees: Employee[]): Employee[] {
+  if (!Array.isArray(employees)) return [];
+  return employees
+    .filter((emp) => emp && emp.id !== PLACEHOLDER_EMP_ID)
+    .map(normalizeEmployeeForCloud);
+}
+
 let relationalBaselineMemory: Employee[] | null = null;
 
 export function getRelationalBaseline(): Employee[] | null {
@@ -19,7 +71,7 @@ export function setRelationalBaseline(employees: Employee[] | null): void {
     return;
   }
   relationalBaselineMemory = JSON.parse(
-    JSON.stringify(employees.filter((e) => e && e.id !== PLACEHOLDER_EMP_ID))
+    JSON.stringify(normalizeEmployeesForCloud(employees))
   ) as Employee[];
 }
 
@@ -43,8 +95,7 @@ function hashRelationalRow(serialized: string): string {
 }
 
 function filterValidEmployees(employees: Employee[]): Employee[] {
-  if (!Array.isArray(employees)) return [];
-  return employees.filter((emp) => emp && emp.id !== PLACEHOLDER_EMP_ID);
+  return normalizeEmployeesForCloud(employees);
 }
 
 /**
@@ -186,7 +237,10 @@ export function decomposeEmployeesToRelational(employees: Employee[]): Relationa
       ...Object.keys(emp.crossoverLockedDays || {}),
     ]);
 
-    const sortedMonths = Array.from(monthKeysSet).sort();
+    const sortedMonths = Array.from(monthKeysSet)
+      .map((mk) => mk.trim())
+      .filter((mk) => VALID_MONTH_KEY_REGEX.test(mk))
+      .sort();
     for (const monthKey of sortedMonths) {
       const shifts = emp.shifts?.[monthKey] || [];
       const dailyHours = emp.dailyHours?.[monthKey] || [];
