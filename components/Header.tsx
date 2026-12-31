@@ -74,6 +74,7 @@ interface HeaderProps {
   onOpenRefreshModal?: () => void;
   onOpenVisibilityModal?: () => void;
   hiddenEmployeesCount?: number;
+  storeLabel?: string;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -146,6 +147,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenRefreshModal,
   onOpenVisibilityModal,
   hiddenEmployeesCount = 0,
+  storeLabel = '1187 · Carioca',
 }) => {
   const [showConfigMenu, setShowConfigMenu] = useState(false); // Mantido por compatibilidade interna (Rotinas)
   const [showRoutinesMenu, setShowRoutinesMenu] = useState(false);
@@ -451,12 +453,186 @@ export const Header: React.FC<HeaderProps> = ({
     );
   };
 
+  const renderMonthSelector = () => (
+    <div className="flex items-center bg-zinc-100 dark:bg-zinc-900 rounded-lg p-0.5 border border-zinc-200/80 dark:border-zinc-800 shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          let newMonth = currentMY.month - 1;
+          let newYear = currentMY.year;
+          if (newMonth < 0) {
+            newMonth = 11;
+            newYear--;
+          }
+          onMonthChange({ month: newMonth, year: newYear });
+        }}
+        className="min-h-[30px] min-w-[30px] p-1 rounded-md hover:bg-white dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-all flex items-center justify-center active:scale-95"
+        title="Mês Anterior"
+        aria-label="Mês Anterior"
+      >
+        <Icon name="chevron_left" className="text-base" />
+      </button>
+
+      <div className="px-2 text-center select-none whitespace-nowrap">
+        <span className="text-xs sm:text-[13px] font-black text-zinc-800 dark:text-zinc-100 uppercase tracking-tight tabular-nums">
+          {currentMonthName} {currentMY.year}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          if (!canGoNext) return;
+          let newMonth = currentMY.month + 1;
+          let newYear = currentMY.year;
+          if (newMonth > 11) {
+            newMonth = 0;
+            newYear++;
+          }
+          onMonthChange({ month: newMonth, year: newYear });
+        }}
+        disabled={!canGoNext}
+        className={`min-h-[30px] min-w-[30px] p-1 rounded-md text-zinc-500 transition-all flex items-center justify-center ${
+          canGoNext ? 'hover:bg-white dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer active:scale-95' : 'opacity-30 cursor-not-allowed'
+        }`}
+        title={canGoNext ? 'Próximo Mês' : 'Avanço restrito pelo perfil'}
+        aria-label={canGoNext ? 'Próximo Mês' : 'Avanço restrito pelo perfil'}
+      >
+        <Icon name="chevron_right" className="text-base" />
+      </button>
+    </div>
+  );
+
+  const renderUnifiedStatusPill = () => {
+    const timeMatch = syncStatus.lastSync?.match(/(\d{2}:\d{2})/);
+    const timeHHMM = timeMatch ? timeMatch[1] : null;
+    const isLoadError =
+      Boolean(initialCloudLoadError) ||
+      (syncStatus.state === 'error' && syncStatus.operation === 'loading');
+    const isLoadingFromCloud =
+      !isLoadError &&
+      (isInitialCloudLoading || (syncStatus.state === 'syncing' && syncStatus.operation === 'loading'));
+    const isSavingNow =
+      !isInitialCloudLoading &&
+      !isLoadError &&
+      (isSaving || (syncStatus.state === 'syncing' && syncStatus.operation !== 'loading'));
+    const isSaveError =
+      !isInitialCloudLoading &&
+      !isLoadError &&
+      syncStatus.state === 'error' &&
+      syncStatus.operation !== 'loading';
+    const hasPending =
+      !isReadOnly &&
+      !isInitialCloudLoading &&
+      !isLoadError &&
+      pendingSaveChangesCount > 0;
+
+    const statusTooltip = isLoadError
+      ? `${initialCloudLoadError || 'Erro ao buscar dados da nuvem'} • Clique para tentar novamente`
+      : isLoadingFromCloud
+      ? 'Buscando dados atualizados da planilha na nuvem...'
+      : isSavingNow
+      ? 'Gravando alterações na planilha...'
+      : hasPending
+      ? `${pendingSaveChangesCount} alteração(ões) pendente(s) de revisão • Clique para revisar por colaborador`
+      : isSaveError
+      ? 'Não foi possível enviar para a planilha'
+      : syncStatus.lastSync
+      ? `Última sincronização concluída em ${syncStatus.lastSync}${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico' : ''}`
+      : 'Sincronizado com a nuvem';
+
+    const handleStatusClick = isLoadError && onRetryCloudLoad
+      ? onRetryCloudLoad
+      : !isReadOnly && !isInitialCloudLoading && onOpenSaveHistory
+      ? onOpenSaveHistory
+      : undefined;
+
+    return (
+      <div
+        data-testid="unified-publish-cloud-pill"
+        className={`hidden md:inline-flex items-center rounded-lg border text-xs tabular-nums shrink-0 overflow-hidden ${
+          isLoadError || isSaveError
+            ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+            : 'bg-[#F7F8FA] dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#17202A] dark:text-zinc-200'
+        }`}
+      >
+        {/* Segmento 1: Publicação (Oficial / Rascunho) */}
+        {isCloudPending ? (
+          <div
+            data-testid="header-official-skeleton"
+            aria-hidden="true"
+            className="flex items-center px-2.5 min-h-[32px] w-[72px] bg-zinc-200/70 dark:bg-zinc-800 animate-pulse"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={isReadOnly ? undefined : onToggleValidation}
+            data-just-officialized={justOfficialized ? 'true' : undefined}
+            aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
+            className={`tactile-press flex items-center gap-1 px-2.5 min-h-[32px] font-semibold transition-colors ${
+              isReadOnly ? 'cursor-default' : 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
+            } ${justOfficialized ? 'animate-badge-pop official-sheen bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : ''}`}
+            title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar')}
+          >
+            <Icon
+              name={isValidated ? 'verified' : 'edit_document'}
+              className={`text-sm shrink-0 ${isValidated ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#5B6774] dark:text-zinc-400'}`}
+            />
+            <span>{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Rascunho'}</span>
+          </button>
+        )}
+
+        <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700 select-none px-0.5">·</span>
+
+        {/* Segmento 2: Status de Nuvem (14:28 / Salvando... / Pendentes / Falha) */}
+        <button
+          type="button"
+          data-testid="header-save-status"
+          aria-live="polite"
+          onClick={handleStatusClick}
+          className={`flex items-center gap-1.5 px-2.5 min-h-[32px] font-medium transition-colors whitespace-nowrap ${
+            handleStatusClick ? 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer' : 'cursor-default'
+          }`}
+          title={statusTooltip}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            isLoadError || isSaveError ? 'bg-red-600' :
+            isLoadingFromCloud ? 'bg-sky-500 animate-pulse' :
+            isSavingNow ? 'bg-zinc-500 animate-pulse' :
+            hasPending ? 'bg-orange-500' :
+            'bg-emerald-600'
+          }`} />
+          <span>
+            {isLoadError ? (
+              'Falha ao carregar — tentar de novo'
+            ) : isLoadingFromCloud ? (
+              'Carregando da nuvem'
+            ) : isSavingNow ? (
+              'Salvando...'
+            ) : hasPending ? (
+              `Alterações pendentes: ${pendingSaveChangesCount}`
+            ) : isSaveError ? (
+              'Falha ao salvar'
+            ) : timeHHMM ? (
+              <>
+                <span className="sr-only">Atualizado às </span>
+                <span>{timeHHMM}</span>
+              </>
+            ) : (
+              'Atualizado'
+            )}
+          </span>
+        </button>
+      </div>
+    );
+  };
+
   return (
-    <header className="bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-50 shadow-xs transition-colors h-16 px-2 sm:px-4 lg:px-6">
+    <header className="bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-50 shadow-xs transition-colors">
       {/* Backdrop overlay to prevent clicking behind open dropdowns */}
       {(showConfigMenu || showRoutinesMenu || showShareMenu || showProfileMenu || showFilterMenu || showPrepareMenu || showManagementMenu) && (
-        <div 
-          className="fixed inset-0 z-40 bg-black/10 backdrop-blur-[0.5px]" 
+        <div
+          className="fixed inset-0 z-40 bg-black/10 backdrop-blur-[0.5px]"
           onClick={(e) => {
             e.stopPropagation();
             closeAllMenus();
@@ -464,346 +640,147 @@ export const Header: React.FC<HeaderProps> = ({
         />
       )}
 
-      <div className="flex items-center justify-between h-full gap-1.5 sm:gap-2 lg:gap-3 w-full relative z-50">
-        
-        {/* ============================================================== */}
-        {/* ZONA 1 (ESQUERDA) — NAVEGAÇÃO: onde estou                      */}
-        {/* ‹ DEZEMBRO 2026 › · Grade | Semanal · Equipe · Solicitações    */}
-        {/* ============================================================== */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Seletor de Mês/Ano (ícone sozinho apenas nas setas) */}
-          <div className="flex items-center bg-zinc-100 dark:bg-zinc-900 rounded-xl p-0.5 border border-zinc-200/80 dark:border-zinc-800 shadow-inner">
-            <button
-              type="button"
-              onClick={() => {
-                let newMonth = currentMY.month - 1;
-                let newYear = currentMY.year;
-                if (newMonth < 0) {
-                  newMonth = 11;
-                  newYear--;
-                }
-                onMonthChange({ month: newMonth, year: newYear });
-              }}
-              className="min-h-[36px] min-w-[34px] p-1 rounded-lg hover:bg-white dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-all flex items-center justify-center active:scale-95"
-              title="Mês Anterior"
-              aria-label="Mês Anterior"
-            >
-              <Icon name="chevron_left" className="text-base" />
-            </button>
-
-            <div className="px-1.5 sm:px-2 text-center select-none min-w-[64px] sm:min-w-[74px]">
-              <span className="block text-xs sm:text-[13px] font-black text-zinc-800 dark:text-zinc-100 uppercase tracking-tight leading-tight">
-                {currentMonthName}
+      {/* ============================================================== */}
+      {/* NÍVEL 1 — NAVEGAÇÃO GLOBAL E CONTA                             */}
+      {/* Marca Rhescala + Loja · Abas · Selo Oficial·HH:MM · Busca · RH */}
+      {/* ============================================================== */}
+      <div
+        data-testid="header-level-1"
+        className="flex items-center justify-between h-12 px-2 sm:px-4 lg:px-6 gap-2 w-full relative z-50"
+      >
+        {/* Esquerda: Marca Rhescala + Loja + Abas primárias */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 select-none">
+            <div className="w-7 h-7 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center font-black text-xs tracking-tighter">
+              RH
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-black tracking-tight text-[#17202A] dark:text-zinc-100">
+                Rhescala
               </span>
-              <span className="block text-[10px] font-bold text-zinc-400 tracking-widest tabular-nums leading-tight">
-                {currentMY.year}
+              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#F1F4F8] dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 text-[11px] font-semibold text-[#5B6774] dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                {storeLabel}
               </span>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!canGoNext) return;
-                let newMonth = currentMY.month + 1;
-                let newYear = currentMY.year;
-                if (newMonth > 11) {
-                  newMonth = 0;
-                  newYear++;
-                }
-                onMonthChange({ month: newMonth, year: newYear });
-              }}
-              disabled={!canGoNext}
-              className={`min-h-[36px] min-w-[34px] p-1 rounded-lg text-zinc-500 transition-all flex items-center justify-center ${
-                canGoNext ? 'hover:bg-white dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer active:scale-95' : 'opacity-30 cursor-not-allowed'
-              }`}
-              title={canGoNext ? 'Próximo Mês' : 'Avanço restrito pelo perfil'}
-              aria-label={canGoNext ? 'Próximo Mês' : 'Avanço restrito pelo perfil'}
-            >
-              <Icon name="chevron_right" className="text-base" />
-            </button>
           </div>
 
           {!isReadOnly && (
-            <nav className="hidden lg:flex items-center gap-1 shrink-0" aria-label="Navegação principal">
-              {/* Grade | Semanal (pílula deslizante neutra) */}
-              <div
-                className="relative grid grid-cols-2 items-center bg-[#F1F4F8] dark:bg-zinc-900 p-0.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-800 shrink-0 overflow-hidden"
-                role="group"
-                aria-label="Modos de Visão da Escala"
-              >
-                {(currentView === 'grid' || currentView === 'analysis') && (
-                  <span
-                    aria-hidden="true"
-                    data-sliding-pill="header-view"
-                    data-stretching={viewPillStretching ? 'true' : 'false'}
-                    style={{
-                      '--pill-x': currentView === 'analysis' ? '100%' : '0%',
-                      transform: viewPillStretching
-                        ? undefined
-                        : `translateX(${currentView === 'analysis' ? '100%' : '0%'})`,
-                    } as React.CSSProperties}
-                    className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white dark:bg-zinc-800 shadow-2xs"
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => handlePrimaryViewSwitch('grid')}
-                  aria-label="Grade"
-                  title="Visualizar Grade Mensal"
-                  className={`tactile-press relative z-10 px-2.5 min-h-[32px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
-                    currentView === 'grid'
-                      ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
-                      : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
+            <>
+              <div className="hidden lg:block w-px h-5 bg-[#E2E6EC] dark:bg-zinc-800" />
+              <nav className="hidden lg:flex items-center gap-1 shrink-0" aria-label="Navegação principal">
+                {/* Grade | Semanal (pílula deslizante) */}
+                <div
+                  className="relative grid grid-cols-2 items-center bg-[#F1F4F8] dark:bg-zinc-900 p-0.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-800 shrink-0 overflow-hidden"
+                  role="group"
+                  aria-label="Modos de Visão da Escala"
                 >
-                  <Icon name="grid_view" className="text-sm shrink-0" />
-                  <span>Grade</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handlePrimaryViewSwitch('analysis')}
-                  aria-label="Análise"
-                  title="Visualizar Escala Semanal e Individual"
-                  className={`tactile-press relative z-10 px-2.5 min-h-[32px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
-                    currentView === 'analysis'
-                      ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
-                      : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  <Icon name="calendar_view_week" className="text-sm shrink-0" />
-                  <span>Semanal</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllMenus();
-                  onViewChange('team');
-                }}
-                aria-label="Equipe"
-                title="Gestão de Equipe e Cadastros"
-                className={`px-2.5 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
-                  currentView === 'team'
-                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
-                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
-              >
-                <Icon name="groups" className="text-sm shrink-0" />
-                <span>Equipe</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllMenus();
-                  onViewChange('requests');
-                }}
-                aria-label="Solicitações"
-                title="Visualizar Solicitações"
-                className={`relative px-2.5 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
-                  currentView === 'requests'
-                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
-                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
-              >
-                <Icon name="assignment" className="text-sm shrink-0" />
-                <span className="hidden xl:inline">Solicitações</span>
-                <span className="inline xl:hidden">Pedidos</span>
-                {pendingRequestsCount > 0 && (
-                  <span
-                    className="inline-flex rounded-full min-w-[18px] h-[18px] px-1 ml-0.5 shrink-0 bg-zinc-700 dark:bg-zinc-200 items-center justify-center text-[11px] font-bold text-white dark:text-zinc-900 tabular-nums"
-                    aria-label={`${pendingRequestsCount} solicitações pendentes`}
+                  {(currentView === 'grid' || currentView === 'analysis') && (
+                    <span
+                      aria-hidden="true"
+                      data-sliding-pill="header-view"
+                      data-stretching={viewPillStretching ? 'true' : 'false'}
+                      style={{
+                        '--pill-x': currentView === 'analysis' ? '100%' : '0%',
+                        transform: viewPillStretching
+                          ? undefined
+                          : `translateX(${currentView === 'analysis' ? '100%' : '0%'})`,
+                      } as React.CSSProperties}
+                      className="sliding-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white dark:bg-zinc-800 shadow-2xs"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handlePrimaryViewSwitch('grid')}
+                    aria-label="Grade"
+                    title="Visualizar Grade Mensal"
+                    className={`tactile-press relative z-10 px-2.5 min-h-[28px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                      currentView === 'grid'
+                        ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
+                        : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
                   >
-                    {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
-                  </span>
-                )}
-              </button>
-            </nav>
+                    <Icon name="grid_view" className="text-sm shrink-0" />
+                    <span>Grade</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handlePrimaryViewSwitch('analysis')}
+                    aria-label="Análise"
+                    title="Visualizar Escala Semanal e Individual"
+                    className={`tactile-press relative z-10 px-2.5 min-h-[28px] rounded-md text-[13px] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                      currentView === 'analysis'
+                        ? 'text-[#17202A] dark:text-zinc-100 font-semibold'
+                        : 'text-[#5B6774] hover:text-[#17202A] dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <Icon name="calendar_view_week" className="text-sm shrink-0" />
+                    <span>Semanal</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    onViewChange('team');
+                  }}
+                  aria-label="Equipe"
+                  title="Gestão de Equipe e Cadastros"
+                  className={`px-2.5 min-h-[30px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
+                    currentView === 'team'
+                      ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
+                      : 'bg-white dark:bg-zinc-900 border-transparent text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Icon name="groups" className="text-sm shrink-0" />
+                  <span>Equipe</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    onViewChange('requests');
+                  }}
+                  aria-label="Solicitações"
+                  title="Visualizar Solicitações"
+                  className={`relative px-2.5 min-h-[30px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1 border whitespace-nowrap shrink-0 ${
+                    currentView === 'requests'
+                      ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
+                      : 'bg-white dark:bg-zinc-900 border-transparent text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Icon name="assignment" className="text-sm shrink-0" />
+                  <span>Solicitações</span>
+                  {pendingRequestsCount > 0 && (
+                    <span
+                      className="inline-flex rounded-full min-w-[18px] h-[18px] px-1 ml-0.5 shrink-0 bg-zinc-800 dark:bg-zinc-200 items-center justify-center text-[11px] font-bold text-white dark:text-zinc-900 tabular-nums"
+                      aria-label={`${pendingRequestsCount} solicitações pendentes`}
+                    >
+                      {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
+                    </span>
+                  )}
+                </button>
+              </nav>
+            </>
           )}
+
+          {/* No modo colaborador (Viewer), o seletor de mês fica direto no Nível 1 */}
+          {isReadOnly && renderMonthSelector()}
         </div>
 
-        {/* ============================================================== */}
-        {/* ZONA 2 (CENTRO) — ESTADO: posso confiar?                       */}
-        {/* Selo Oficial/Rascunho · Atualizado às HH:MM · Alertas · Diverg */}
-        {/* ============================================================== */}
-        <div className="hidden md:flex items-center justify-center gap-1.5 shrink-0" aria-label="Estado da escala">
-          {/* Selo Oficial / Rascunho */}
-          {isCloudPending ? (
-            <div
-              data-testid="header-official-skeleton"
-              aria-hidden="true"
-              className="flex items-center gap-1.5 px-2.5 min-h-[34px] w-[92px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 animate-pulse shrink-0"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={isReadOnly ? undefined : onToggleValidation}
-              data-just-officialized={justOfficialized ? 'true' : undefined}
-              aria-label={`Status da Escala: ${isValidated ? 'Oficializada' : 'Modo Rascunho'}`}
-              className={`tactile-press flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border font-semibold text-xs tabular-nums shrink-0 ${
-                isValidated
-                  ? `bg-[#F7F8FA] dark:bg-zinc-800 text-[#17202A] dark:text-zinc-100 border-[#E2E6EC] dark:border-zinc-700 ${justOfficialized ? 'animate-badge-pop official-sheen ring-2 ring-emerald-500/40' : ''}`
-                  : 'bg-white dark:bg-zinc-900 text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:text-zinc-300 border-[#E2E6EC] dark:border-zinc-700'
-              } ${isReadOnly ? 'cursor-default' : ''}`}
-              title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar')}
-            >
-              <Icon
-                name={isValidated ? 'verified' : 'edit_document'}
-                className={`text-sm shrink-0 ${isValidated ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#5B6774] dark:text-zinc-400'}`}
-              />
-              <span>{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Rascunho'}</span>
-            </button>
-          )}
-
-          {/* Indicador de Status Honesto e Permanente ("Atualizado às HH:MM") */}
-          {(() => {
-            const timeMatch = syncStatus.lastSync?.match(/(\d{2}:\d{2})/);
-            const timeHHMM = timeMatch ? timeMatch[1] : null;
-            const isLoadError =
-              Boolean(initialCloudLoadError) ||
-              (syncStatus.state === 'error' && syncStatus.operation === 'loading');
-            const isLoadingFromCloud =
-              !isLoadError &&
-              (isInitialCloudLoading || (syncStatus.state === 'syncing' && syncStatus.operation === 'loading'));
-            const isSavingNow =
-              !isInitialCloudLoading &&
-              !isLoadError &&
-              (isSaving || (syncStatus.state === 'syncing' && syncStatus.operation !== 'loading'));
-            const isSaveError =
-              !isInitialCloudLoading &&
-              !isLoadError &&
-              syncStatus.state === 'error' &&
-              syncStatus.operation !== 'loading';
-            const hasPending =
-              !isReadOnly &&
-              !isInitialCloudLoading &&
-              !isLoadError &&
-              pendingSaveChangesCount > 0;
-
-            const statusLabel = isLoadError
-              ? 'Falha ao carregar — tentar de novo'
-              : isLoadingFromCloud
-              ? 'Carregando da nuvem'
-              : isSavingNow
-              ? 'Salvando...'
-              : hasPending
-              ? `Alterações pendentes: ${pendingSaveChangesCount}`
-              : isSaveError
-              ? 'Falha ao salvar'
-              : timeHHMM
-              ? `Atualizado às ${timeHHMM}`
-              : 'Atualizado';
-
-            const statusTooltip = isLoadError
-              ? `${initialCloudLoadError || 'Erro ao buscar dados da nuvem'} • Clique para tentar novamente`
-              : isLoadingFromCloud
-              ? 'Buscando dados atualizados da planilha na nuvem...'
-              : isSavingNow
-              ? 'Gravando alterações na planilha...'
-              : hasPending
-              ? `${pendingSaveChangesCount} alteração(ões) pendente(s) de revisão • Clique para revisar por colaborador`
-              : isSaveError
-              ? 'Não foi possível enviar para a planilha'
-              : syncStatus.lastSync
-              ? `Última sincronização concluída em ${syncStatus.lastSync}${!isReadOnly && onOpenSaveHistory ? ' • Clique para ver histórico' : ''}`
-              : 'Sincronizado com a nuvem';
-
-            const handleStatusClick = isLoadError && onRetryCloudLoad
-              ? onRetryCloudLoad
-              : !isReadOnly && !isInitialCloudLoading && onOpenSaveHistory
-              ? onOpenSaveHistory
-              : undefined;
-
-            return (
-              <button
-                type="button"
-                data-testid="header-save-status"
-                aria-live="polite"
-                onClick={handleStatusClick}
-                className={`flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border shrink-0 text-xs font-medium tabular-nums transition-colors ${
-                  isLoadError || isSaveError
-                    ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
-                    : isLoadingFromCloud
-                    ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 font-medium'
-                    : 'bg-[#F7F8FA] dark:bg-zinc-800/80 border-[#E2E6EC] dark:border-zinc-700/70 text-[#5B6774] dark:text-zinc-300'
-                } ${handleStatusClick ? 'hover:bg-zinc-200/70 dark:hover:bg-zinc-700/80 cursor-pointer' : 'cursor-default'}`}
-                title={statusTooltip}
-              >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${
-                  isLoadError || isSaveError ? 'bg-red-600' :
-                  isLoadingFromCloud ? 'bg-sky-500 animate-pulse' :
-                  isSavingNow ? 'bg-zinc-500 animate-pulse' :
-                  hasPending ? 'bg-zinc-500' :
-                  'bg-emerald-600'
-                }`} />
-                <span className="whitespace-nowrap">
-                  {statusLabel}
-                </span>
-              </button>
-            );
-          })()}
-
-          {/* Alertas (n): botão dedicado — vermelho APENAS quando há violação (>0); neutro quando 0 */}
-          {!isReadOnly && onOpenInconsistencyModal && (
-            <button
-              type="button"
-              onClick={onOpenInconsistencyModal}
-              aria-label={
-                inconsistencyCount > 0
-                  ? `${inconsistencyCount} alerta${inconsistencyCount === 1 ? '' : 's'} de inconsistência CLT`
-                  : '0 alertas de inconsistência CLT'
-              }
-              className={`flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0 ${
-                inconsistencyCount > 0
-                  ? 'bg-red-600 hover:bg-red-700 border-red-700 text-white'
-                  : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
-              }`}
-              title={
-                inconsistencyCount > 0
-                  ? `Central de Alertas: ${inconsistencyCount} inconformidade${inconsistencyCount === 1 ? '' : 's'} detectada${inconsistencyCount === 1 ? '' : 's'} na escala`
-                  : 'Central de Alertas: nenhuma violação detectada'
-              }
-            >
-              <Icon
-                name={inconsistencyCount > 0 ? 'warning' : 'check_circle'}
-                className={`text-sm shrink-0 ${inconsistencyCount > 0 ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`}
-              />
-              <span>Alertas ({inconsistencyCount})</span>
-            </button>
-          )}
-
-          {/* Divergências (n): só aparece se > 0 — laranja EXCLUSIVO para divergência pós-oficialização */}
-          {!isReadOnly && isValidated && onOpenDiffModal && diffCount > 0 && (
-            <button
-              type="button"
-              onClick={onOpenDiffModal}
-              aria-label={`${diffCount} divergência${diffCount === 1 ? '' : 's'} pós-oficialização`}
-              className="flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors whitespace-nowrap shrink-0"
-              title={`Alterações após oficializar: ${diffCount} mudança${diffCount === 1 ? '' : 's'} em relação à escala publicada`}
-            >
-              <Icon name="difference" className="text-sm shrink-0" />
-              <span>Divergências ({diffCount})</span>
-            </button>
-          )}
-        </div>
-
-        {/* ============================================================== */}
-        {/* ZONA 3 (DIREITA) — AÇÕES: o que faço agora                     */}
-        {/* Hoje · WhatsApp · Preparar escala ▾ · Operações ▾ · Buscar · RH*/}
-        {/* ============================================================== */}
+        {/* Direita: Selo unificado (Oficial · HH:MM) + Busca rápida (Ctrl+K) + Menu RH */}
         {isReadOnly ? (
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Menu de Filtros (Colaborador) */}
+            {renderUnifiedStatusPill()}
             {renderFilterDropdown()}
 
-            {/* Botão Acesso Gerencial (Admin) */}
             <button
               type="button"
               onClick={onSwitchRole}
               aria-label="Entrar com acesso gerencial de Administrador"
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-bold transition-all shadow-xs"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold transition-all"
               title="Entrar com a senha de Administrador/Gerente da loja"
             >
               <Icon name="admin_panel_settings" className="text-sm text-zinc-600 dark:text-zinc-300 shrink-0" />
@@ -811,12 +788,11 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="inline sm:hidden">Admin</span>
             </button>
 
-            {/* Sair da Conta */}
             <button
               type="button"
               onClick={onLogout}
               aria-label="Sair da conta"
-              className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all shadow-xs"
+              className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all"
               title="Sair do modo de visualização"
             >
               <Icon name="logout" className="text-sm shrink-0" />
@@ -824,8 +800,154 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* 1. Hoje (salto rápido para o dia atual) */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Selo unificado de publicação e nuvem: Oficial · 14:28 */}
+            {renderUnifiedStatusPill()}
+
+            {/* Campo de busca rápida (Ctrl+K) */}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label="Busca e comando rápido (Ctrl+K)"
+                title="Buscar colaborador, tela ou ação frequente (Atalho: Ctrl+K)"
+                className="hidden md:inline-flex items-center justify-between gap-3 px-2.5 min-w-[164px] min-h-[32px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-[#F7F8FA] dark:bg-zinc-900 hover:bg-[#EFF3F8] dark:hover:bg-zinc-800 text-[#5B6774] dark:text-zinc-400 text-xs font-medium transition-colors shrink-0"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Icon name="search" className="text-sm shrink-0" />
+                  <span>Buscar...</span>
+                </span>
+                <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 text-[10px] font-mono font-semibold text-[#17202A] dark:text-zinc-200">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
+
+            {/* Menu RH (Conta e Sessão) */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showProfileMenu;
+                  closeAllMenus();
+                  setShowProfileMenu(next);
+                }}
+                className="flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-all border border-zinc-200 dark:border-zinc-700 shrink-0"
+                title="Conta e Sessão"
+              >
+                <div className="w-6 h-6 rounded-md bg-zinc-900 dark:bg-zinc-200 text-white dark:text-zinc-900 flex items-center justify-center font-black text-[11px] uppercase shrink-0">
+                  RH
+                </div>
+                <Icon name="expand_more" className="text-xs text-zinc-400 shrink-0" />
+              </button>
+
+              {showProfileMenu && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute top-full right-0 mt-2 w-52 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-1.5 animate-in fade-in slide-in-from-top-1 duration-200"
+                >
+                  <div className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800 mb-1">
+                    <span className="block text-xs font-black uppercase text-zinc-800 dark:text-zinc-200">Gestão Loja</span>
+                    <span className="block text-[11px] font-bold text-zinc-400">{storeLabel}</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onShowHelp();
+                      setShowProfileMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                  >
+                    <Icon name="badge" className="text-base text-zinc-500" />
+                    <span>Guia de Funções (Correlatas)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onSwitchRole();
+                      setShowProfileMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
+                  >
+                    <Icon name="swap_horiz" className="text-base text-zinc-400" />
+                    <span>Modo Visualizador</span>
+                  </button>
+
+                  <div className="h-px bg-zinc-100 dark:bg-zinc-800 my-1" />
+
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onLogout();
+                      setShowProfileMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-black uppercase text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-all text-left"
+                  >
+                    <Icon name="logout" className="text-base text-rose-500" />
+                    <span>Sair da Conta</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Mobile Alerts & Menu Trigger (< lg) */}
+            <div className="flex items-center gap-1.5 lg:hidden">
+              {isValidated && onOpenDiffModal && diffCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenDiffModal}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-orange-500 text-white font-bold text-[11px]"
+                  title="Divergências pós-oficialização"
+                >
+                  <Icon name="difference" className="text-xs" />
+                  <span>{diffCount}</span>
+                </button>
+              )}
+
+              {onOpenInconsistencyModal && inconsistencyCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenInconsistencyModal}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-600 text-white font-bold text-[11px]"
+                  title="Alertas CLT"
+                >
+                  <Icon name="warning" className="text-xs" />
+                  <span>{inconsistencyCount}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowMobileMenu(!showMobileMenu)}
+                className="p-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-all active:scale-95"
+                title="Menu da Loja"
+              >
+                <Icon name={showMobileMenu ? 'close' : 'menu'} className="text-lg" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ============================================================== */}
+      {/* NÍVEL 2 — PERÍODO, SAÚDE E AÇÕES DA ESCALA (Desktop Admin)     */}
+      {/* Esquerda: DEZEMBRO 2026 · Hoje · Alertas (n) · Divergências (n)*/}
+      {/* Direita: Preparar escala ▾ · Operações ▾ · WhatsApp            */}
+      {/* ============================================================== */}
+      {!isReadOnly && (
+        <div
+          data-testid="header-level-2"
+          className="flex items-center justify-between min-h-[44px] py-1 px-2 sm:px-4 lg:px-6 gap-2 border-t border-zinc-100 dark:border-zinc-800/80 bg-[#FAFBFD] dark:bg-zinc-950/90 relative z-40"
+        >
+          {/* Esquerda: Período + Hoje + Saúde (Alertas e Divergências) */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {renderMonthSelector()}
+
             {onGoToToday && (
               <button
                 type="button"
@@ -835,30 +957,63 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Ir para hoje"
                 title="Ir para o mês e dia de hoje"
-                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Icon name="today" className="text-sm text-[#5B6774] dark:text-zinc-400 shrink-0" />
                 <span>Hoje</span>
               </button>
             )}
 
-            {/* 2. WhatsApp (único lugar para compartilhar a escala do dia) */}
-            <button
-              type="button"
-              onClick={() => {
-                closeAllMenus();
-                onShareWhatsApp();
-              }}
-              aria-label="Compartilhar escala no WhatsApp"
-              title="Preparar funções correlatas e compartilhar escala do dia no WhatsApp"
-              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0"
-            >
-              <Icon name="campaign" className="text-sm text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>WhatsApp</span>
-            </button>
+            <div className="hidden sm:block w-px h-5 bg-[#E2E6EC] dark:bg-zinc-800" />
 
-            {/* 3. PREPARAR ESCALA ▾ (ações reversíveis de planejamento) */}
-            <div className="relative hidden lg:block shrink-0">
+            {/* Alertas (n) — vermelho exclusivo quando > 0 */}
+            {onOpenInconsistencyModal && (
+              <button
+                type="button"
+                onClick={onOpenInconsistencyModal}
+                aria-label={
+                  inconsistencyCount > 0
+                    ? `${inconsistencyCount} alerta${inconsistencyCount === 1 ? '' : 's'} de inconsistência CLT`
+                    : '0 alertas de inconsistência CLT'
+                }
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                  inconsistencyCount > 0
+                    ? 'bg-red-600 hover:bg-red-700 border-red-700 text-white'
+                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] dark:text-zinc-300 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800'
+                }`}
+                title={
+                  inconsistencyCount > 0
+                    ? `Central de Alertas: ${inconsistencyCount} inconformidade${inconsistencyCount === 1 ? '' : 's'} detectada${inconsistencyCount === 1 ? '' : 's'} na escala`
+                    : 'Central de Alertas: nenhuma violação detectada'
+                }
+              >
+                <Icon
+                  name={inconsistencyCount > 0 ? 'warning' : 'check_circle'}
+                  className={`text-sm shrink-0 ${inconsistencyCount > 0 ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`}
+                />
+                <span>Alertas ({inconsistencyCount})</span>
+              </button>
+            )}
+
+            {/* Divergências (n) — laranja exclusivo quando > 0 */}
+            {isValidated && onOpenDiffModal && diffCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenDiffModal}
+                aria-label={`${diffCount} divergência${diffCount === 1 ? '' : 's'} pós-oficialização`}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors whitespace-nowrap shrink-0"
+                title={`Alterações após oficializar: ${diffCount} mudança${diffCount === 1 ? '' : 's'} em relação à escala publicada`}
+              >
+                <Icon name="difference" className="text-sm shrink-0" />
+                <span>Divergências ({diffCount})</span>
+              </button>
+            )}
+          </div>
+
+          {/* Direita: Ações operacionais (Preparar escala · Operações · WhatsApp) */}
+          <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+            {/* Preparar escala ▾ */}
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -868,10 +1023,10 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
                 aria-label="Menu Preparar Escala"
                 aria-expanded={showPrepareMenu}
-                className={`flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                   showPrepareMenu
-                    ? 'bg-[#E2E6EC] dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[#17202A] dark:text-zinc-100 font-semibold'
-                    : 'bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 border-[#E2E6EC] dark:border-zinc-800'
+                    ? 'bg-[#E2E6EC] dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[#17202A] dark:text-zinc-100'
+                    : 'bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 border-[#E2E6EC] dark:border-zinc-800'
                 }`}
                 title="Preparar escala: gerar, sortear domingos, folgas 5x2, dias protegidos e pré-definições"
               >
@@ -980,8 +1135,8 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            {/* 4. OPERAÇÕES ▾ (rotinas, configurações, exportar/CSV, sincronizar férias e visibilidade) */}
-            <div className="relative hidden lg:block shrink-0">
+            {/* Operações ▾ */}
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -992,12 +1147,12 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label="Menu Operações & Loja"
                 aria-expanded={showRoutinesMenu}
                 title="Menu Operações (Exportar/CSV, Jornada, Feriados, Dados, Sincronizar férias e Visibilidade)"
-                className={`px-2.5 min-h-[34px] rounded-lg text-[13px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
+                className={`px-2.5 min-h-[32px] rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
                   ['cleaning','sections','jornada','feriados','data'].includes(currentView)
-                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900 font-semibold'
+                    ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-900'
                     : showRoutinesMenu
                     ? 'bg-[#E2E6EC] dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[#17202A] dark:text-zinc-100'
-                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#17202A] dark:text-zinc-200 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
+                    : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#17202A] dark:text-zinc-200 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800'
                 }`}
               >
                 <Icon name={showRoutinesMenu ? 'close' : 'apps'} className="text-sm text-[#5B6774] dark:text-zinc-400 shrink-0" />
@@ -1151,132 +1306,23 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            {/* 5. Buscar (Ctrl+K) */}
-            {onOpenCommandPalette && (
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                aria-label="Busca e comando rápido (Ctrl+K)"
-                title="Buscar colaborador, tela ou ação frequente (Atalho: Ctrl+K)"
-                className="hidden md:inline-flex items-center gap-1.5 px-2 min-h-[34px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 text-[#5B6774] dark:text-zinc-300 text-xs font-medium transition-colors shrink-0"
-              >
-                <Icon name="search" className="text-sm shrink-0" />
-                <kbd className="px-1.5 py-0.5 rounded bg-[#F1F4F8] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 text-[11px] font-mono font-semibold text-[#17202A] dark:text-zinc-200">
-                  Ctrl+K
-                </kbd>
-              </button>
-            )}
-
-            {/* 6. RH ▾ (Conta e Sessão) */}
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showProfileMenu;
-                  closeAllMenus();
-                  setShowProfileMenu(next);
-                }}
-                className="flex items-center gap-1 p-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-all border border-zinc-200 dark:border-zinc-700 shrink-0"
-                title="Conta e Sessão"
-              >
-                <div className="w-6 h-6 rounded-lg bg-zinc-800 dark:bg-zinc-200 text-white dark:text-zinc-900 flex items-center justify-center font-black text-[11px] uppercase shadow-sm shrink-0">
-                  RH
-                </div>
-                <Icon name="expand_more" className="text-xs text-zinc-400 shrink-0" />
-              </button>
-
-              {showProfileMenu && (
-                <div 
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute top-full right-0 mt-2 w-52 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl z-50 p-1.5 animate-in fade-in slide-in-from-top-1 duration-200"
-                >
-                  <div className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800 mb-1">
-                    <span className="block text-xs font-black uppercase text-zinc-800 dark:text-zinc-200">Gestão Loja</span>
-                    <span className="block text-[11px] font-bold text-zinc-400">{isReadOnly ? 'Visualizador' : 'Administrador'}</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      onShowHelp();
-                      setShowProfileMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
-                  >
-                    <Icon name="badge" className="text-base text-orange-500" />
-                    <span>Guia de Funções (Correlatas)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      onSwitchRole();
-                      setShowProfileMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all text-left"
-                  >
-                    <Icon name="swap_horiz" className="text-base text-zinc-400" />
-                    <span>{isReadOnly ? 'Entrar como Admin' : 'Modo Visualizador'}</span>
-                  </button>
-
-                  <div className="h-px bg-zinc-100 dark:bg-zinc-800 my-1" />
-
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      onLogout();
-                      setShowProfileMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 p-2 rounded-xl text-xs font-black uppercase text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-all text-left"
-                  >
-                    <Icon name="logout" className="text-base text-rose-500" />
-                    <span>Sair da Conta</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* 8. Mobile Alerts Trigger (< lg) */}
-            <div className="flex items-center gap-1.5 lg:hidden">
-              {isValidated && onOpenDiffModal && diffCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onOpenDiffModal}
-                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-amber-500 text-white font-black text-[11px] shadow-sm"
-                  title="Divergências pós-oficialização"
-                >
-                  <Icon name="difference" className="text-xs" />
-                  <span>{diffCount}</span>
-                </button>
-              )}
-
-              {onOpenInconsistencyModal && inconsistencyCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onOpenInconsistencyModal}
-                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-500 text-white font-black text-[11px] shadow-sm animate-pulse"
-                  title="Alertas CLT"
-                >
-                  <Icon name="warning" className="text-xs" />
-                  <span>{inconsistencyCount}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowMobileMenu(!showMobileMenu)}
-                className="p-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-all active:scale-95"
-                title="Menu da Loja"
-              >
-                <Icon name={showMobileMenu ? 'close' : 'menu'} className="text-lg" />
-              </button>
-            </div>
+            {/* WhatsApp */}
+            <button
+              type="button"
+              onClick={() => {
+                closeAllMenus();
+                onShareWhatsApp();
+              }}
+              aria-label="Compartilhar escala no WhatsApp"
+              title="Preparar funções correlatas e compartilhar escala do dia no WhatsApp"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border border-[#E2E6EC] dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800 text-[#17202A] dark:text-zinc-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Icon name="campaign" className="text-sm text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>WhatsApp</span>
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Mobile Navigation Drawer Overlay - Apenas Gestão */}
       {!isReadOnly && showMobileMenu && (
