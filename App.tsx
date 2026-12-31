@@ -140,7 +140,7 @@ const App: React.FC = () => {
     if (!historyToast) return;
     const timer = setTimeout(() => {
       setHistoryToast(null);
-    }, 7000);
+    }, 3000);
     return () => clearTimeout(timer);
   }, [historyToast]);
 
@@ -2102,7 +2102,7 @@ const App: React.FC = () => {
           <aside 
             role="status"
             aria-live="polite"
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] flex items-center gap-3 px-4 py-3 rounded-2xl bg-zinc-900/95 dark:bg-zinc-800/95 text-white shadow-2xl border border-zinc-700/60 backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200 text-xs sm:text-sm font-medium"
+            className="animate-toast-up fixed bottom-6 left-1/2 z-[130] flex items-center gap-3 px-4 py-3 rounded-2xl bg-zinc-900/95 dark:bg-zinc-800/95 text-white shadow-2xl border border-zinc-700/60 backdrop-blur-md text-xs sm:text-sm font-medium"
           >
             <div className="flex items-center gap-2">
               <Icon 

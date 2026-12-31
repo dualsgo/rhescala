@@ -164,10 +164,22 @@ export const Header: React.FC<HeaderProps> = ({
   // Regra do Pico-Fim + Ação Secundária: brilho e pop celebratório ao Oficializar a Escala
   const prevValidatedRef = useRef(isValidated);
   const prevCloudPendingRef = useRef(isInitialCloudLoading || Boolean(initialCloudLoadError));
+  const prevInconsistencyCountRef = useRef(inconsistencyCount);
   const [justOfficialized, setJustOfficialized] = useState(false);
   const [viewPillStretching, setViewPillStretching] = useState(false);
+  const [alertPulsing, setAlertPulsing] = useState(false);
 
   const isCloudPending = isInitialCloudLoading || Boolean(initialCloudLoadError);
+
+  useEffect(() => {
+    if (inconsistencyCount > 0 && inconsistencyCount !== prevInconsistencyCountRef.current) {
+      setAlertPulsing(true);
+      const t = window.setTimeout(() => setAlertPulsing(false), 260);
+      prevInconsistencyCountRef.current = inconsistencyCount;
+      return () => window.clearTimeout(t);
+    }
+    prevInconsistencyCountRef.current = inconsistencyCount;
+  }, [inconsistencyCount]);
 
   useEffect(() => {
     if (!isCloudPending && !prevCloudPendingRef.current && !prevValidatedRef.current && isValidated) {
@@ -574,10 +586,16 @@ export const Header: React.FC<HeaderProps> = ({
             } ${justOfficialized ? 'animate-badge-pop official-sheen bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : ''}`}
             title={isReadOnly ? 'Status da Escala' : (isValidated ? 'Escala oficializada • Clique para reabrir como rascunho' : 'Escala em rascunho • Clique para oficializar e publicar')}
           >
-            <Icon
-              name={isValidated ? 'verified' : 'edit_document'}
-              className={`text-sm shrink-0 ${isValidated ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#5B6774] dark:text-zinc-400'}`}
-            />
+            {justOfficialized ? (
+              <svg className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4.5 10.5L8.2 14.2L15.5 6.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="animate-check-draw" />
+              </svg>
+            ) : (
+              <Icon
+                name={isValidated ? 'verified' : 'edit_document'}
+                className={`text-sm shrink-0 ${isValidated ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#5B6774] dark:text-zinc-400'}`}
+              />
+            )}
             <span>{justOfficialized ? 'Oficializada!' : isValidated ? 'Oficial' : 'Rascunho'}</span>
           </button>
         )}
@@ -976,7 +994,9 @@ export const Header: React.FC<HeaderProps> = ({
                     ? `${inconsistencyCount} alerta${inconsistencyCount === 1 ? '' : 's'} de inconsistência CLT`
                     : '0 alertas de inconsistência CLT'
                 }
-                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg border text-xs font-semibold tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                  alertPulsing ? 'animate-alert-pulse-once' : ''
+                } ${
                   inconsistencyCount > 0
                     ? 'bg-red-600 hover:bg-red-700 border-red-700 text-white'
                     : 'bg-white dark:bg-zinc-900 border-[#E2E6EC] dark:border-zinc-800 text-[#5B6774] dark:text-zinc-300 hover:bg-[#F1F4F8] dark:hover:bg-zinc-800'
@@ -1001,7 +1021,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={onOpenDiffModal}
                 aria-label={`${diffCount} divergência${diffCount === 1 ? '' : 's'} pós-oficialização`}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors whitespace-nowrap shrink-0"
+                className="animate-fade-in hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg bg-orange-500 hover:bg-orange-600 border border-orange-600 text-white font-semibold text-xs tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0"
                 title={`Alterações após oficializar: ${diffCount} mudança${diffCount === 1 ? '' : 's'} em relação à escala publicada`}
               >
                 <Icon name="difference" className="text-sm shrink-0" />

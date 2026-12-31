@@ -85,14 +85,14 @@
             --radius-lg: 16px;
             --shadow-elevated: 0 8px 24px -4px rgba(23, 32, 42, 0.12), 0 2px 6px -1px rgba(23, 32, 42, 0.06);
 
-            /* Transições curtas e funcionais (120–180ms) */
+            /* Transições curtas e funcionais (120–250ms, ease-out entrada / ease-in saída) */
             --dur-instant: 80ms;
-            --dur-fast: 130ms;
+            --dur-fast: 120ms;
             --dur-ui: 160ms;
             --dur-enter: 180ms;
             --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
-            --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
-            --ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+            --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+            --ease-exit: cubic-bezier(0.4, 0, 1, 1);
         }
         .dark {
             --color-background: #0B0E14;
@@ -210,40 +210,65 @@
             animation: fadeIn var(--dur-ui) var(--ease-out-quint) both;
         }
         .animate-fade-out {
-            animation: fadeOut var(--dur-fast) var(--ease-out-quint) forwards;
+            animation: fadeOut var(--dur-fast) var(--ease-exit) forwards;
         }
         .animate-scale-in,
         .animate-slide-up {
-            animation: scaleIn var(--dur-enter) var(--ease-out-quint) both;
+            animation: scaleIn 160ms var(--ease-out-quint) both;
         }
         .animate-modal-out {
-            animation: modalOut var(--dur-fast) var(--ease-out-quint) forwards;
+            animation: modalOut var(--dur-fast) var(--ease-exit) forwards;
         }
         .animate-backdrop-out {
-            animation: backdropOut var(--dur-fast) ease-out forwards;
+            animation: backdropOut var(--dur-fast) var(--ease-exit) forwards;
         }
         .animate-popover-origin {
             transform-origin: var(--popover-origin, top right);
-            animation: popoverIn 190ms var(--ease-spring) both;
+            animation: popoverIn 140ms var(--ease-out-quint) both;
         }
         .animate-badge-pop {
-            animation: badgePop 340ms var(--ease-spring) both;
+            animation: badgePop 240ms var(--ease-out-quint) both;
+        }
+        .animate-alert-pulse-once {
+            animation: alertPulseOnce 240ms var(--ease-out-quint) 1 both;
+        }
+        .animate-month-next {
+            animation: monthSlideNext 180ms var(--ease-out-quint) both;
+        }
+        .animate-month-prev {
+            animation: monthSlidePrev 180ms var(--ease-out-quint) both;
+        }
+        .animate-cell-edited {
+            animation: cellEditedPulse 300ms ease-out 1 both;
+        }
+        .animate-drawer-in {
+            animation: drawerIn 160ms var(--ease-out-quint) both;
+        }
+        .animate-toast-up {
+            animation: toastSlideUp 180ms var(--ease-out-quint) both;
+        }
+        .animate-check-draw {
+            stroke-dasharray: 24;
+            stroke-dashoffset: 24;
+            animation: checkDraw 200ms ease-out forwards;
+        }
+        .animate-skeleton-pulse {
+            animation: skeletonPulse 1.2s ease-in-out infinite;
         }
         .animate-shake-deny {
             animation: shakeDeny 220ms var(--ease-out-quint) both;
         }
         .tactile-press {
-            transition: background-color 140ms ease,
-                        border-color 140ms ease,
-                        color 140ms ease,
-                        opacity 140ms ease;
+            transition: background-color 120ms ease-out,
+                        border-color 120ms ease-out,
+                        color 120ms ease-out,
+                        opacity 120ms ease-out;
         }
         .tactile-press:active:not(:disabled) {
             filter: brightness(0.95);
         }
         .sliding-pill {
-            transition: transform var(--dur-ui) var(--ease-spring),
-                        width var(--dur-ui) var(--ease-ios);
+            transition: transform var(--dur-ui) var(--ease-out-quint);
             will-change: transform;
         }
         .sliding-pill[data-stretching="true"] {
@@ -310,21 +335,53 @@
             to { opacity: 0; }
         }
         @keyframes scaleIn {
-            from { opacity: 0; transform: scale3d(0.95, 0.95, 1) translate3d(0, 8px, 0); }
-            to { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+            from { opacity: 0; transform: scale3d(0.98, 0.98, 1); }
+            to { opacity: 1; transform: scale3d(1, 1, 1); }
         }
         @keyframes modalOut {
-            from { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
-            to { opacity: 0; transform: scale3d(0.96, 0.96, 1) translate3d(0, 6px, 0); }
+            from { opacity: 1; transform: scale3d(1, 1, 1); }
+            to { opacity: 0; transform: scale3d(0.98, 0.98, 1); }
         }
         @keyframes popoverIn {
-            from { opacity: 0; transform: scale3d(0.92, 0.92, 1) translate3d(0, -4px, 0); }
-            to { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+            from { opacity: 0; transform: scale3d(0.98, 0.98, 1); }
+            to { opacity: 1; transform: scale3d(1, 1, 1); }
         }
         @keyframes badgePop {
-            0% { transform: scale3d(0.88, 0.88, 1); }
-            60% { transform: scale3d(1.06, 0.97, 1); }
+            0% { opacity: 0.7; transform: scale3d(0.96, 0.96, 1); }
+            100% { opacity: 1; transform: scale3d(1, 1, 1); }
+        }
+        @keyframes alertPulseOnce {
+            0% { transform: scale3d(1, 1, 1); }
+            45% { transform: scale3d(1.15, 1.15, 1); }
             100% { transform: scale3d(1, 1, 1); }
+        }
+        @keyframes monthSlideNext {
+            from { opacity: 0; transform: translate3d(8px, 0, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes monthSlidePrev {
+            from { opacity: 0; transform: translate3d(-8px, 0, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes cellEditedPulse {
+            0% { filter: brightness(1.16); box-shadow: inset 0 0 0 2px currentColor; }
+            100% { filter: brightness(1); box-shadow: inset 0 0 0 0 transparent; }
+        }
+        @keyframes drawerIn {
+            from { opacity: 0; transform: translate3d(10px, 0, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes toastSlideUp {
+            from { opacity: 0; transform: translate3d(-50%, 12px, 0); }
+            to { opacity: 1; transform: translate3d(-50%, 0, 0); }
+        }
+        @keyframes checkDraw {
+            from { stroke-dashoffset: 24; }
+            to { stroke-dashoffset: 0; }
+        }
+        @keyframes skeletonPulse {
+            0%, 100% { opacity: 0.5; }
+            50% { opacity: 1; }
         }
         @keyframes shakeDeny {
             0%, 100% { transform: translate3d(0, 0, 0); }

@@ -249,6 +249,26 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     });
   }, []);
   const [hoveredColDate, setHoveredColDate] = useState<string | null>(null);
+  const [recentlyEditedCellKey, setRecentlyEditedCellKey] = useState<string | null>(null);
+  const prevMonthSerialRef = useRef(currentMY.year * 12 + currentMY.month);
+  const [monthSlideDir, setMonthSlideDir] = useState<'next' | 'prev' | null>(null);
+
+  useEffect(() => {
+    const nextSerial = currentMY.year * 12 + currentMY.month;
+    if (nextSerial !== prevMonthSerialRef.current) {
+      setMonthSlideDir(nextSerial > prevMonthSerialRef.current ? 'next' : 'prev');
+      prevMonthSerialRef.current = nextSerial;
+      const t = window.setTimeout(() => setMonthSlideDir(null), 200);
+      return () => window.clearTimeout(t);
+    }
+  }, [currentMY.year, currentMY.month]);
+
+  const markCellEdited = useCallback((key: string) => {
+    setRecentlyEditedCellKey(key);
+    window.setTimeout(() => {
+      setRecentlyEditedCellKey(prev => (prev === key ? null : prev));
+    }, 320);
+  }, []);
   const [hoveredCell, setHoveredCell] = useState<{
     empName: string;
     dateLabel: string;
@@ -1498,10 +1518,16 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                         }`}
                         title="Salvar alterações agora (Ctrl+S)"
                       >
-                        <Icon
-                          name={isJustSaved ? 'check_circle' : isSaving ? 'sync' : 'save'}
-                          className={`text-sm shrink-0 ${isSaving ? 'animate-spin' : ''}`}
-                        />
+                        {isJustSaved ? (
+                          <svg className="w-3.5 h-3.5 text-white shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                            <path d="M4.5 10.5L8.2 14.2L15.5 6.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="animate-check-draw" />
+                          </svg>
+                        ) : (
+                          <Icon
+                            name={isSaving ? 'sync' : 'save'}
+                            className={`text-sm shrink-0 ${isSaving ? 'animate-spin' : ''}`}
+                          />
+                        )}
                         <span>{isJustSaved ? 'Salvo!' : isSaving ? 'Salvando...' : 'Salvar'}</span>
                       </button>
                     )}
@@ -1995,7 +2021,10 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
           }}
         >
           <table
-            className="w-full border-separate border-spacing-0"
+            key={monthKey}
+            className={`w-full border-separate border-spacing-0 ${
+              monthSlideDir === 'next' ? 'animate-month-next' : monthSlideDir === 'prev' ? 'animate-month-prev' : ''
+            }`}
             onMouseLeave={() => {
               setHoveredColDate(null);
               setHoveredCell(null);
@@ -3127,6 +3156,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                                 onOpenEmployeeCard(emp, 'atestado', fullDate);
                                                 return;
                                               }
+                                              markCellEdited(cellIdentityKey);
                                               if (d.isAdjacentMonth && onUpdateShiftInMonth) {
                                                 onUpdateShiftInMonth(emp.id, cellMonthKey, dayIdx, val as ShiftType);
                                               } else if (!d.isAdjacentMonth) {
@@ -3240,7 +3270,9 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                                           }}
                                           aria-label={`${emp.name}: Dia ${d.num}, ${d.weekday}. Turno: ${shift === 'N/A' ? 'Fora de vigência' : shift}${emp.decisionReasons?.[monthKey]?.[d.num - 1] ? ' • Motivo: ' + DECISION_REASON_LABELS[resolveDecisionReason(shift, emp.decisionReasons[monthKey][d.num - 1])] : ''}`}
                                           title={buttonTitle}
-                                          className={`w-full h-full flex items-center justify-center font-bold relative transition-colors ${softEdgeFill} ${
+                                          className={`w-full h-full flex items-center justify-center font-bold relative transition-colors duration-120 ${softEdgeFill} ${
+                                            recentlyEditedCellKey === cellIdentityKey ? 'animate-cell-edited' : ''
+                                          } ${
                                             dayRequest ? (
                                               dayRequest.status === 'granted' ? 'ring-1 ring-inset ring-emerald-500/80' :
                                               dayRequest.status === 'refused' ? 'ring-1 ring-inset ring-red-500/80' :
@@ -3453,7 +3485,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                           ? `Cobertura abaixo do piso em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}: ${count} escalado(s)${minFloor > 0 ? ` (piso: ${minFloor})` : ''}`
                           : `${count} colaborador(es) trabalhando em ${String(d.num).padStart(2, '0')}/${String(d.month + 1).padStart(2, '0')}`
                       }
-                      className={`py-2 px-0.5 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 ${
+                      className={`py-2 px-0.5 text-center font-bold text-xs tabular-nums border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150 ${
                         weekStartDateSet.has(d.dateStr) ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : 'border-r border-r-zinc-200/70 dark:border-r-zinc-800/70'
                       } ${
                         isBelowFloor
@@ -3620,7 +3652,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         <aside
           data-testid="grid-side-drawer"
           aria-label="Painel lateral de filtros e opções da grade"
-          className="hidden lg:flex flex-col w-72 shrink-0 bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden"
+          className="animate-drawer-in hidden lg:flex flex-col w-72 shrink-0 bg-white dark:bg-zinc-950 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xl overflow-hidden"
         >
           <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
             <div className="flex items-center gap-1.5">
