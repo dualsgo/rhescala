@@ -3,7 +3,6 @@ import { Employee, MonthYear, ShiftType, JornadaSettings } from '../types';
 import { Icon } from './Icon';
 import { getShortName, isEmployeeActiveOnDay, getDefaultHourForDay, DEFAULT_JORNADA_SETTINGS } from '../constants';
 import { getShiftClassification, isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
-import type { HolidayCredit } from '../hooks/useHolidayCredits';
 
 interface MobileDayScheduleViewProps {
   employees: Employee[];
@@ -23,10 +22,8 @@ interface MobileDayScheduleViewProps {
   onUpdateEmployeeDailyHour: (empId: string, dayIdx: number, hour: string) => void;
   onUpdateTacticalPosition: (empId: string, dayIdx: number, position: string) => void;
   onOpenEmployeeCard: (employee: Employee, tab?: 'mes' | 'atual' | 'pedidos' | 'atestado', initialDate?: string) => void;
-  onOpenDayDetail: (dayIdx: number) => void;
   onToggleHideEmployee?: (empId: string) => void;
   diffs?: any[];
-  holidayCredits?: Record<string, HolidayCredit[]>;
 }
 
 export const MobileDayScheduleView: React.FC<MobileDayScheduleViewProps> = ({
@@ -47,10 +44,8 @@ export const MobileDayScheduleView: React.FC<MobileDayScheduleViewProps> = ({
   onUpdateEmployeeDailyHour,
   onUpdateTacticalPosition,
   onOpenEmployeeCard,
-  onOpenDayDetail,
   onToggleHideEmployee,
   diffs = [],
-  holidayCredits = {},
 }) => {
   const [showFolgas, setShowFolgas] = useState(false);
   const [quickEditEmp, setQuickEditEmp] = useState<Employee | null>(null);
@@ -266,19 +261,9 @@ export const MobileDayScheduleView: React.FC<MobileDayScheduleViewProps> = ({
                 </label>
                 <div className="grid grid-cols-4 gap-2">
                   {(() => {
-                    const empPendingCredits = (holidayCredits[quickEditEmp.id] || []).filter(c => c.status === 'pending');
-                    const firstPendingCredit = empPendingCredits[0];
                     const quickShiftButtons = [
                       { code: 'T', value: 'T', label: 'Trabalho', color: 'bg-emerald-600 text-white' },
                       { code: 'F', value: 'F', label: 'Folga (DSR)', color: 'bg-rose-500 text-white' },
-                      ...(firstPendingCredit
-                        ? [{
-                            code: 'FF',
-                            value: `FF ${firstPendingCredit.id || firstPendingCredit.holidayDate}`,
-                            label: 'Folga Feriado',
-                            color: 'bg-amber-500 text-white',
-                          }]
-                        : []),
                       { code: 'FE', value: 'FE', label: 'Férias', color: 'bg-emerald-700 text-white' },
                       { code: 'DO', value: 'DO', label: 'Aniversário', color: 'bg-fuchsia-600 text-white' },
                       { code: 'AT', value: 'AT', label: 'Atestado', color: 'bg-rose-400 text-white' },

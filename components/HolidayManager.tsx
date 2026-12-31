@@ -13,7 +13,6 @@ interface HolidayManagerProps {
   onEdit?: (id: string, h: Omit<Holiday, 'id'>) => void;
   trackingStartDate?: string;
   onUpdateTrackingStartDate?: (date: string) => void;
-  onViewWorkedHolidays?: () => void;
   onClose: () => void;
 }
 
@@ -21,7 +20,7 @@ const MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
                  'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 
 export const HolidayManager: React.FC<HolidayManagerProps> = ({
-  year, customHolidays, deletedNationalHolidays, isReadOnly, onAdd, onRemove, onEdit, trackingStartDate, onUpdateTrackingStartDate, onViewWorkedHolidays, onClose,
+  year, customHolidays, deletedNationalHolidays, isReadOnly, onAdd, onRemove, onEdit, trackingStartDate, onUpdateTrackingStartDate, onClose,
 }) => {
   const [newDate, setNewDate] = useState('');
   const [newName, setNewName] = useState('');
@@ -98,20 +97,6 @@ export const HolidayManager: React.FC<HolidayManagerProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {onViewWorkedHolidays && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onViewWorkedHolidays();
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 text-[11px] font-black uppercase tracking-wider transition-all"
-                title="Acessar Tabela de Folgas e Créditos de Feriados Trabalhados"
-              >
-                <Icon name="table_chart" className="text-sm" />
-                <span className="hidden sm:inline">Tabela de Folgas</span>
-              </button>
-            )}
             <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-full transition-all text-slate-400">
               <Icon name="close" />
             </button>

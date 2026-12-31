@@ -9,7 +9,6 @@ import {
   SchedulePublishPeriodType,
 } from '../types';
 import { isWorkingShift, resolveEffectiveShift } from '../hooks/useScheduleEngine';
-import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { Icon } from './Icon';
 import {
   buildHolidaySet,
@@ -40,8 +39,6 @@ interface AnalysisPanelProps {
   onUpdateShiftInMonth?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateHour?: (empId: string, dayIdx: number, newHour: string) => void;
   jornadaSettings?: JornadaSettings;
-  holidayCredits?: Record<string, HolidayCredit[]>;
-  onOpenWorkedHolidays?: () => void;
   publishConfig?: SchedulePublishConfig;
   onPublishConfigChange?: (config: SchedulePublishConfig) => void;
 }
@@ -125,8 +122,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
   onUpdateShiftInMonth,
   onUpdateHour,
   jornadaSettings = DEFAULT_JORNADA_SETTINGS,
-  holidayCredits = {},
-  onOpenWorkedHolidays,
   publishConfig,
   onPublishConfigChange,
 }) => {
@@ -960,14 +955,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                             {roleConfig.code}
                           </span>
                           <span className="text-zinc-400 truncate">{s.emp.shiftName || 'Turno Padrão'}</span>
-                          {(holidayCredits[s.emp.id] || []).some(c => c.status === 'pending') && (
-                            <span
-                              className="px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-200 dark:border-fuchsia-800"
-                              title="Possui folga(s) de feriado pendente(s)"
-                            >
-                              {(holidayCredits[s.emp.id] || []).filter(c => c.status === 'pending').length} FF Pend.
-                            </span>
-                          )}
                         </div>
                       </div>
 
@@ -1057,60 +1044,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                       {/* P4: Controle duplicado de Modo Edição removido daqui (permanece apenas na barra superior da tela) */}
                     </div>
 
-                    {/* Pending Holiday Credits Connection Bar */}
-                    {calendarMode === 'edit' &&
-                      onUpdateShift &&
-                      (() => {
-                        const empCredits = holidayCredits[selectedSummary.emp.id] || [];
-                        const pending = empCredits.filter(c => c.status === 'pending');
-                        const scheduled = empCredits.filter(c => c.status === 'scheduled' || c.status === 'granted');
-                        return (
-                          <div
-                            data-export-hide="true"
-                            className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs no-print print:hidden ${
-                              pending.length > 0
-                                ? 'bg-fuchsia-50/80 dark:bg-fuchsia-950/30 border-fuchsia-200 dark:border-fuchsia-800/70 text-fuchsia-900 dark:text-fuchsia-200'
-                                : 'bg-zinc-50 dark:bg-zinc-800/50 border-zinc-200/80 dark:border-zinc-700/70 text-zinc-600 dark:text-zinc-300'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <Icon
-                                name={pending.length > 0 ? 'event_available' : 'info'}
-                                className={`text-sm shrink-0 ${
-                                  pending.length > 0 ? 'text-fuchsia-600 dark:text-fuchsia-400' : 'text-zinc-400'
-                                }`}
-                              />
-                              {pending.length > 0 ? (
-                                <span className="font-bold">
-                                  <strong className="font-black uppercase">
-                                    {pending.length} folga(s) de feriado disponível(is) para agendar:
-                                  </strong>{' '}
-                                  {pending.map(c => `${formatHolidayDDMM(c.holidayDate)} (${c.holidayName})`).join(' • ')}
-                                </span>
-                              ) : (
-                                <span className="font-semibold text-zinc-500 dark:text-zinc-400">
-                                  Nenhuma folga de feriado pendente no momento
-                                  {scheduled.length > 0
-                                    ? ` (${scheduled.length} já agendada(s)/concedida(s))`
-                                    : ' — a opção FF só é liberada quando o colaborador trabalha em feriado.'}
-                                </span>
-                              )}
-                            </div>
-                            {onOpenWorkedHolidays && (
-                              <button
-                                type="button"
-                                onClick={onOpenWorkedHolidays}
-                                className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-fuchsia-300 dark:border-fuchsia-700 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-100 dark:hover:bg-fuchsia-900/40 font-black text-[10px] uppercase tracking-wider flex items-center gap-1 transition-colors shrink-0"
-                                title="Abrir menu de Controle de Créditos e Folgas de Feriados Pendentes"
-                              >
-                                <Icon name="list_alt" className="text-xs" />
-                                <span>Folgas de Feriado Pendentes</span>
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })()}
-
                     {/* Operational Summary Containers */}
                     <div className="grid grid-cols-3 print:grid-cols-3 gap-2.5 sm:gap-3 w-full">
                       <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl px-3 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
@@ -1152,7 +1085,6 @@ export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({
                     onShiftMutation={onUpdateShift ? handleShiftMutation : undefined}
                     onUpdateHour={onUpdateHour}
                     jornadaSettings={jornadaSettings}
-                    employeeHolidayCredits={holidayCredits[selectedSummary.emp.id] || []}
                     periodType={effectivePeriodType}
                     periodStartDay={periodStartDay}
                     periodEndDay={periodEndDay}
@@ -1233,7 +1165,6 @@ interface IndividualWeeklyCalendarViewProps {
   onShiftMutation?: (empId: string, targetMonthKey: string, dayIdx: number, newShift: ShiftType) => void;
   onUpdateHour?: (empId: string, dayIdx: number, newHour: string) => void;
   jornadaSettings?: JornadaSettings;
-  employeeHolidayCredits?: HolidayCredit[];
   periodType: SchedulePublishPeriodType;
   periodStartDay: number;
   periodEndDay: number;
@@ -1242,22 +1173,6 @@ interface IndividualWeeklyCalendarViewProps {
   selectedWeekIdx: number;
   onFallbackToFullMonth: () => void;
 }
-
-const formatHolidayDDMM = (dateOrRef: string): string => {
-  const clean = dateOrRef.replace('-extra', '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    const [, m, d] = clean.split('-');
-    return `${d}/${m}`;
-  }
-  if (/^\d{2}\/\d{2}$/.test(clean)) {
-    return clean;
-  }
-  if (/^\d{2}-\d{2}$/.test(clean)) {
-    const [m, d] = clean.split('-');
-    return `${d}/${m}`;
-  }
-  return clean;
-};
 
 const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> = ({
   employee,
@@ -1270,7 +1185,6 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
   onShiftMutation,
   onUpdateHour,
   jornadaSettings = DEFAULT_JORNADA_SETTINGS,
-  employeeHolidayCredits = [],
   periodType,
   periodStartDay,
   periodEndDay,
@@ -1290,38 +1204,6 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
     if (date.getDay() === 0) return jornadaSettings.shiftHours.sunday;
     return jornadaSettings.shiftHours.weekday;
   };
-
-  const { holidayCompMap, eligiblePendingCredits } = useMemo(() => {
-    const map: Record<string, { dateLabel: string; holidayName?: string }> = {};
-    const pendingList: { id: string; holidayDate: string; holidayName: string }[] = [];
-    const seenIds = new Set<string>();
-
-    if (employee.isYoungApprentice || employee.status === 'inactive') {
-      return { holidayCompMap: map, eligiblePendingCredits: pendingList };
-    }
-
-    for (const credit of employeeHolidayCredits) {
-      if (credit.offDate) {
-        map[credit.offDate] = {
-          dateLabel: formatHolidayDDMM(credit.holidayDate),
-          holidayName: credit.holidayName,
-        };
-      }
-      if (credit.status === 'pending') {
-        const cid = credit.id || credit.holidayDate;
-        if (!seenIds.has(cid)) {
-          seenIds.add(cid);
-          pendingList.push({
-            id: cid,
-            holidayDate: credit.holidayDate,
-            holidayName: credit.holidayName,
-          });
-        }
-      }
-    }
-
-    return { holidayCompMap: map, eligiblePendingCredits: pendingList };
-  }, [employee.isYoungApprentice, employee.status, employeeHolidayCredits]);
 
   // Marcadores A/C: 1ª/2ª folga, contador x/5, folga obrigatória e
   // domingo 1x1 — mesma fonte da grade.
@@ -1406,15 +1288,12 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
 
     const isWorking = isWorkingShift(shift);
     const isFF = typeof shift === 'string' && shift.startsWith('FF');
-    const ffInfo = isFF ? holidayCompMap[dateStr] : undefined;
     const cellStyle = getShiftCellStyle(shift);
     const availHours = getAvailHours(year, month, dayIdx, isHoliday);
     const isSameMonth = targetMonthKey === monthKey;
 
     const mainBadgeLabel = isFF
-      ? ffInfo?.dateLabel
-        ? `Ref. ${ffInfo.dateLabel}`
-        : 'Folga Fer.'
+      ? 'Folga Fer.'
       : shift === 'N/A'
         ? '///'
         : shift;
@@ -1426,9 +1305,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
         : shift === 'F'
         ? 'Folga'
         : isFF
-          ? ffInfo?.holidayName
-            ? `Feriado • ${ffInfo.holidayName}`
-            : 'Folga Feriado'
+          ? 'Folga Feriado'
           : shift === 'LF'
             ? 'Loja Fechada'
             : shift === 'FE'
@@ -1530,7 +1407,7 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
               </select>
             ) : (
               <span className="text-[9.5px] font-medium text-zinc-400 dark:text-zinc-500 truncate block">
-                {isFF && ffInfo?.dateLabel ? `Ref. ${ffInfo.dateLabel}` : isWorking && hours ? hours : '—'}
+                {isFF ? 'Folga Feriado' : isWorking && hours ? hours : '—'}
               </span>
             )}
           </div>
@@ -1552,27 +1429,11 @@ const IndividualWeeklyCalendarView: React.FC<IndividualWeeklyCalendarViewProps> 
               </option>
             ))}
 
-            {isFF && !eligiblePendingCredits.some(c => `FF ${c.id}` === shift) && (
+            {isFF && (
               <option value={shift}>
-                {ffInfo?.dateLabel
-                  ? `Ref. ${ffInfo.dateLabel} — Folga Feriado${ffInfo.holidayName ? ` (${ffInfo.holidayName})` : ''}`
-                  : 'FF — Sem crédito de feriado válido'}
+                FF — Folga Feriado (histórico)
               </option>
             )}
-
-            {eligiblePendingCredits.length > 0 ? (
-              <optgroup label="Folgas de Feriado Pendentes (Direito Adquirido)">
-                {eligiblePendingCredits.map(c => (
-                  <option key={c.id} value={`FF ${c.id}`}>
-                    Ref. {formatHolidayDDMM(c.holidayDate)} — Folga Feriado ({c.holidayName})
-                  </option>
-                ))}
-              </optgroup>
-            ) : !isFF ? (
-              <option value="" disabled>
-                ── Sem folga de feriado pendente para este colaborador ──
-              </option>
-            ) : null}
           </select>
         )}
       </div>

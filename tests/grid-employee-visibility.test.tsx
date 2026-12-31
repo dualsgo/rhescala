@@ -235,7 +235,6 @@ describe('Discreet Employee Visibility directly on the Grid', () => {
           onUpdateEmployeeDailyHour={vi.fn()}
           onUpdateTacticalPosition={vi.fn()}
           onOpenEmployeeCard={vi.fn()}
-          onOpenDayDetail={vi.fn()}
           onToggleHideEmployee={onToggleHide}
         />
       );

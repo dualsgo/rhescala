@@ -19,10 +19,8 @@ import {
 import { Header } from './components/Header';
 
 import { ShiftGrid } from './components/ShiftGrid';
-import { DaySummaryCard } from './components/DaySummaryCard';
 import { Icon } from './components/Icon';
 import { Login } from './components/Login';
-import { useHolidayCredits } from './hooks/useHolidayCredits';
 import { PLACEHOLDER_EMPLOYEE, PLACEHOLDER_EMPLOYEE_ID, buildHolidaySet, DEFAULT_JORNADA_SETTINGS, getDefaultProtectedDays, isEmployeeHiddenInMonth, APPRENTICE_WORK_PERIOD } from './constants';
 import { Employee, MonthYear, Holiday, JornadaSettings, OfficialScheduleSnapshot, TacticalDisplayMode, ProtectedDaysConfig, ProtectedDaysMap, AuditLogEntry, MonthGuidelines, AllocationReport, SchedulePublishConfig } from './types';
 import { EmployeeScheduleCard } from './components/EmployeeScheduleCard';
@@ -71,9 +69,7 @@ const TeamView = lazy(() => import('./components/TeamView').then(m => ({ default
 const AnalysisPanel = lazy(() => import('./components/AnalysisPanel').then(m => ({ default: m.AnalysisPanel })));
 const HolidayManager = lazy(() => import('./components/HolidayManager').then(m => ({ default: m.HolidayManager })));
 const DataManager = lazy(() => import('./components/DataManager').then(m => ({ default: m.DataManager })));
-const WorkedHolidaysList = lazy(() => import('./components/WorkedHolidaysList').then(m => ({ default: m.WorkedHolidaysList })));
 const CleaningSchedule = lazy(() => import('./components/CleaningSchedule').then(m => ({ default: m.CleaningSchedule })));
-const PatrolSchedule = lazy(() => import('./components/PatrolSchedule').then(m => ({ default: m.PatrolSchedule })));
 const SectionManager = lazy(() => import('./components/SectionManager').then(m => ({ default: m.SectionManager })));
 const PrintableSchedule = lazy(() => import('./components/PrintableSchedule').then(m => ({ default: m.PrintableSchedule })));
 const HelpCenter = lazy(() => import('./components/HelpCenter').then(m => ({ default: m.HelpCenter })));
@@ -192,8 +188,8 @@ const App: React.FC = () => {
   const [showProtectedModal, setShowProtectedModal] = useState(false);
   
   const syncStatus = useSyncStatus();
-  const [showDayDetail, setShowDayDetail] = useState(false);
   const [showPresetModal, setShowPresetModal] = useState(false);
+  const [visibilityModalSignal, setVisibilityModalSignal] = useState(0);
   const [presetInitialEmpId, setPresetInitialEmpId] = useState<string | null>(null);
   const [editingTeamEmpId, setEditingTeamEmpId] = useState<string | null>(null);
   const [showDiffModal, setShowDiffModal] = useState(false);
@@ -797,28 +793,6 @@ const App: React.FC = () => {
   // We'll handle this in the useEffect that syncs all data, or add a specific one.
   // Actually, DataManager should handle it, but for real-time we can add it here.
 
-  const holidayCredits = useHolidayCredits(
-    employees, 
-    customHolidays, 
-    currentMY.year, 
-    trackingStartDate, 
-    deletedNationalHolidays, 
-    validatedMonths
-  );
-
-  const pendingCreditsByEmp = useMemo(() => {
-    const map: Record<string, Array<{ id: string; holidayDate: string; holidayName: string }>> = {};
-    Object.entries(holidayCredits).forEach(([empId, list]) => {
-      const pending = list.filter(c => c.status === 'pending').map(c => ({
-        id: c.id,
-        holidayDate: c.holidayDate,
-        holidayName: c.holidayName,
-      }));
-      if (pending.length > 0) map[empId] = pending;
-    });
-    return map;
-  }, [holidayCredits]);
-
   const pendingRequestsCount = useMemo(() => {
     let count = 0;
     employees.forEach(emp => {
@@ -955,7 +929,7 @@ const App: React.FC = () => {
     try {
       const resolvedGuidelines = resolveMonthGuidelines(currentMY.month, migratedJornadaSettings, monthGuidelines[monthKey]);
       const candidates = [...employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID), newEmp];
-      const { data } = applyMonthUpdateWithReport(candidates, currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', newEmp.id, pendingCreditsByEmp, resolvedGuidelines);
+      const { data } = applyMonthUpdateWithReport(candidates, currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', newEmp.id, undefined, resolvedGuidelines);
       const generated = data[newEmp.id];
       if (generated) {
         newEmp.shifts = { [monthKey]: generated.shifts };
@@ -974,7 +948,7 @@ const App: React.FC = () => {
     }
 
     setEmployees(prev => [...prev.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID), newEmp]);
-  }, [setEmployees, employees, currentMY, monthKey, customHolidays, deletedNationalHolidays, migratedJornadaSettings, monthGuidelines, protectedDaysMap, pendingCreditsByEmp]);
+  }, [setEmployees, employees, currentMY, monthKey, customHolidays, deletedNationalHolidays, migratedJornadaSettings, monthGuidelines, protectedDaysMap]);
 
   const { onAddHoliday, onRemoveHoliday, onEditHoliday } = useHolidayHandlers({
     setCustomHolidays,
@@ -1112,7 +1086,7 @@ const App: React.FC = () => {
       });
     } else if (applyMode === 'folgas_only') {
       const resolvedGuidelines = resolveMonthGuidelines(currentMY.month, migratedJornadaSettings, monthGuidelines[monthKey]);
-      const updatedShifts = applyFolgasOnly(employees, currentMY.year, currentMY.month, empId, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], pendingCreditsByEmp, resolvedGuidelines);
+      const updatedShifts = applyFolgasOnly(employees, currentMY.year, currentMY.month, empId, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], undefined, resolvedGuidelines);
       setEmployees(prev => prev.map(emp => {
         if (updatedShifts[emp.id]) {
           return { ...emp, shifts: { ...emp.shifts, [monthKey]: updatedShifts[emp.id] } };
@@ -1132,7 +1106,7 @@ const App: React.FC = () => {
 
     } else if (applyMode === 'full') {
       const resolvedGuidelines = resolveMonthGuidelines(currentMY.month, migratedJornadaSettings, monthGuidelines[monthKey]);
-      const { data: updatedData, report } = applyMonthUpdateWithReport(employees, currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', empId, pendingCreditsByEmp, resolvedGuidelines);
+      const { data: updatedData, report } = applyMonthUpdateWithReport(employees, currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[monthKey], 'suggested_retro', empId, undefined, resolvedGuidelines);
       if (!empId) setLastAllocationReport(report);
       setEmployees(prev => prev.map(emp => {
         if (empId && emp.id !== empId) return emp;
@@ -1164,11 +1138,11 @@ const App: React.FC = () => {
         message: 'Redefinição geral completa aplicada com sucesso respeitando regras sazonais!\n\n💡 Dica: Se aplicou por engano, você pode clicar em "Desfazer" na barra superior ou pressionar Ctrl+Z para reverter.'
       });
     }
-  }, [employees, currentMY, monthKey, customHolidays, deletedNationalHolidays, activeJornadaSettings, migratedJornadaSettings, monthGuidelines, protectedDaysMap, pendingCreditsByEmp, setEmployees, showDialog, handleUndo]);
+  }, [employees, currentMY, monthKey, customHolidays, deletedNationalHolidays, activeJornadaSettings, migratedJornadaSettings, monthGuidelines, protectedDaysMap, setEmployees, showDialog, handleUndo]);
 
   const handleApplyFolgas = (targetMY = currentMY, targetKey = monthKey) => {
     const resolvedGuidelines = resolveMonthGuidelines(targetMY.month, migratedJornadaSettings, monthGuidelines[targetKey]);
-    const { data: updatedData, report } = applyMonthUpdateWithReport(employees, targetMY.year, targetMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[targetKey], 'suggested_retro', undefined, pendingCreditsByEmp, resolvedGuidelines);
+    const { data: updatedData, report } = applyMonthUpdateWithReport(employees, targetMY.year, targetMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap[targetKey], 'suggested_retro', undefined, undefined, resolvedGuidelines);
     setLastAllocationReport(report);
     setEmployees(prev => prev.map(emp => {
       if (updatedData[emp.id]) {
@@ -1209,7 +1183,7 @@ const App: React.FC = () => {
         protectedDaysMap[targetKey],
         'suggested_retro',
         undefined,
-        pendingCreditsByEmp,
+        undefined,
         resolvedGuidelines
       );
       setLastAllocationReport(report);
@@ -1284,7 +1258,6 @@ const App: React.FC = () => {
         deletedNationalHolidays,
         settings: migratedJornadaSettings,
         protectedDays: protectedDaysMap[monthKey],
-        pendingCreditsByEmp,
         guidelines: monthGuidelines[monthKey],
         officialSnapshot: officialSnapshots[monthKey],
         reoptimizeFromDayIdx: migratedJornadaSettings.rulesConfig?.useSmartRestAllocatorV2 ? cutoffIdx : undefined,
@@ -1299,7 +1272,7 @@ const App: React.FC = () => {
       onAction: () => handleUndo(),
       type: 'info',
     });
-  }, [currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap, monthKey, pendingCreditsByEmp, monthGuidelines, officialSnapshots, setEmployees, handleUndo]);
+  }, [currentMY.year, currentMY.month, customHolidays, deletedNationalHolidays, migratedJornadaSettings, protectedDaysMap, monthKey, monthGuidelines, officialSnapshots, setEmployees, handleUndo]);
 
   const handleToggleEmployeeVisibilityInMonth = useCallback((empId: string) => {
     const targetEmp = employees.find(e => e.id === empId);
@@ -1558,6 +1531,16 @@ const App: React.FC = () => {
               isInitialCloudLoading={isInitialCloudLoading}
               initialCloudLoadError={initialCloudLoadError}
               onRetryCloudLoad={handleRetryInitialCloudLoad}
+              onGoToToday={handleGoToToday}
+              onOpenRefreshModal={isReadOnly ? undefined : () => {
+                setRefreshContextBanner(null);
+                setIsRefreshModalOpen(true);
+              }}
+              onOpenVisibilityModal={isReadOnly ? undefined : () => {
+                setCurrentView('grid');
+                setVisibilityModalSignal(s => s + 1);
+              }}
+              hiddenEmployeesCount={employees.filter(e => e.id !== PLACEHOLDER_EMPLOYEE_ID && isEmployeeHiddenInMonth(e, monthKey)).length}
             />
 
        <main
@@ -1613,7 +1596,6 @@ const App: React.FC = () => {
                     selectedDayIdx={selectedDayIdx}
                     today={new Date()}
                     customHolidays={customHolidays}
-                    holidayCredits={holidayCredits}
                     filter={filter}
                     onFilterChange={setFilter}
                     contractFilter={contractFilter}
@@ -1640,10 +1622,6 @@ const App: React.FC = () => {
                     onUpdateEmployeeDailyHour={onUpdateEmployeeDailyHour}
                     onUpdateTacticalPosition={onUpdateTacticalPosition}
                     onShareWhatsApp={handleShareWhatsApp}
-                    onOpenDayDetail={(idx) => {
-                      setSelectedDayIdx(idx);
-                      setShowDayDetail(true);
-                    }}
                     onResetMonth={handleCreateMonth}
                     onApplyFolgas={handleApplyFolgas}
                     onSortearDomingo={handleSortearDomingo}
@@ -1680,6 +1658,18 @@ const App: React.FC = () => {
                       setRefreshContextBanner(null);
                       setIsRefreshModalOpen(true);
                     }}
+                    openVisibilityModalSignal={visibilityModalSignal}
+                    canUndo={canUndo}
+                    canRedo={canRedo}
+                    onUndo={handleUndo}
+                    onRedo={handleRedo}
+                    lastUndoDescription={lastUndoDescription}
+                    lastRedoDescription={lastRedoDescription}
+                    onManualSave={handleManualSave}
+                    isSaving={isSaving}
+                    isJustSaved={isJustSaved}
+                    isCloudPending={isInitialCloudLoading || Boolean(initialCloudLoadError)}
+                    onClearFilters={handleClearFilters}
                   />
                 );
 
@@ -1693,7 +1683,6 @@ const App: React.FC = () => {
                           customHolidays={customHolidays}
                           deletedNationalHolidays={deletedNationalHolidays}
                           jornadaSettings={jornadaSettings}
-                          holidayCredits={holidayCredits}
                           selectedEmployeeId={viewerSelectedEmpId}
                           onSelectEmployee={(empId) => setViewerSelectedEmpId(empId)}
                           onOpenEmployeeCard={handleOpenEmployeeCard}
@@ -1713,70 +1702,6 @@ const App: React.FC = () => {
                 }
 
                 return renderShiftGrid();
-              }
-              case 'daily': {
-                return (
-                  <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-zinc-50 dark:bg-zinc-950 flex flex-col items-center">
-                    <div className="max-w-4xl w-full space-y-4">
-                      <div className="flex items-center justify-between bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-3 rounded-2xl shadow-sm">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedDayIdx(prev => Math.max(0, prev - 1))}
-                            disabled={selectedDayIdx === 0}
-                            className="min-h-[38px] min-w-[38px] p-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center"
-                            title="Dia anterior"
-                            aria-label="Dia anterior"
-                          >
-                            <Icon name="chevron_left" className="text-base" />
-                          </button>
-                          <div className="px-3 py-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-xl text-center">
-                            <span className="text-xs font-black uppercase text-zinc-800 dark:text-zinc-100 tabular-nums">
-                              Dia {String(selectedDayIdx + 1).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedDayIdx(prev => Math.min(new Date(currentMY.year, currentMY.month + 1, 0).getDate() - 1, prev + 1))}
-                            disabled={selectedDayIdx >= new Date(currentMY.year, currentMY.month + 1, 0).getDate() - 1}
-                            className="min-h-[38px] min-w-[38px] p-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center"
-                            title="Próximo dia"
-                            aria-label="Próximo dia"
-                          >
-                            <Icon name="chevron_right" className="text-base" />
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleShareWhatsApp(selectedDayIdx)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm active:scale-95"
-                            title="Compartilhar escala do dia via WhatsApp"
-                          >
-                            <Icon name="campaign" className="text-sm" />
-                            <span>WhatsApp do Dia</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCurrentView('grid')}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-700 dark:text-zinc-300 transition-all"
-                          >
-                            <Icon name="grid_view" className="text-sm text-orange-500" />
-                            <span>Voltar à Grade</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <DaySummaryCard
-                        selectedDayIdx={selectedDayIdx}
-                        employees={employees}
-                        currentMY={currentMY}
-                        customHolidays={customHolidays}
-                        jornadaSettings={jornadaSettings}
-                      />
-                    </div>
-                  </div>
-                );
               }
               case 'analysis':
                if (isReadOnly) {
@@ -1801,8 +1726,6 @@ const App: React.FC = () => {
                    currentMY={currentMY} 
                    customHolidays={customHolidays} 
                    jornadaSettings={jornadaSettings}
-                   holidayCredits={holidayCredits}
-                   onOpenWorkedHolidays={() => setCurrentView('worked-holidays')}
                    onClose={() => setCurrentView('grid')} 
                    onUpdateShift={(empId, dayIdx, shift) => handleUpdateShifts([{ empId, dayIdx, newShift: shift }])}
                    onUpdateShiftInMonth={handleUpdateShiftInMonth}
@@ -1875,24 +1798,9 @@ const App: React.FC = () => {
                      onEdit={onEditHoliday}
                      trackingStartDate={trackingStartDate}
                      onUpdateTrackingStartDate={setTrackingStartDate}
-                     onViewWorkedHolidays={() => setCurrentView('worked-holidays')}
                      onClose={() => setCurrentView('grid')} 
                    />
                  </div>
-               );
-             case 'worked-holidays':
-               return (
-                 <WorkedHolidaysList
-                   employees={employees}
-                   currentMY={currentMY}
-                   customHolidays={customHolidays}
-                   holidayCredits={holidayCredits}
-                   deletedNationalHolidays={deletedNationalHolidays}
-                   validatedMonths={validatedMonths}
-                   trackingStartDate={trackingStartDate}
-                   onUpdateTrackingStartDate={setTrackingStartDate}
-                   onClose={() => setCurrentView('grid')}
-                 />
                );
              case 'cleaning':
                return (
@@ -1901,16 +1809,6 @@ const App: React.FC = () => {
                    currentMY={currentMY}
                    customHolidays={customHolidays}
                    deletedNationalHolidays={deletedNationalHolidays}
-                   onClose={() => setCurrentView('grid')}
-                 />
-               );
-             case 'patrol':
-               return (
-                 <PatrolSchedule
-                   employees={employees}
-                   currentMY={currentMY}
-                   customHolidays={customHolidays}
-                   jornadaSettings={jornadaSettings}
                    onClose={() => setCurrentView('grid')}
                  />
                );
@@ -2034,7 +1932,6 @@ const App: React.FC = () => {
            employee={employees.find(e => e.id === selectedEmployeeForCard.id) || selectedEmployeeForCard}
            currentMY={currentMY}
            customHolidays={customHolidays}
-           holidayCredits={holidayCredits[selectedEmployeeForCard.id] || []}
            onUpdateEmployee={onUpdateEmployee}
            isAdmin={auth.role === 'admin'}
            isValidated={isValidated}
@@ -2056,68 +1953,6 @@ const App: React.FC = () => {
            }}
            onClose={() => setSelectedEmployeeForCard(null)}
          />
-       )}
-
-       {/* Day Detail Modal */}
-       {showDayDetail && (
-         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-zinc-900/40 dark:bg-zinc-950/60 backdrop-blur-sm animate-fade-in">
-           <div className="bg-white dark:bg-zinc-900 rounded-[2.5rem] w-full max-w-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col max-h-[90vh] overflow-hidden">
-             <div className="px-8 py-6 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between sticky top-0 bg-white dark:bg-zinc-900 z-10 no-print">
-               <div className="flex items-center gap-4">
-                 <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center">
-                   <Icon name="event_available" className="text-xl" />
-                 </div>
-                 <div>
-                   <h4 className="text-lg font-black text-zinc-800 dark:text-zinc-100 uppercase tracking-tight">Escala do Dia</h4>
-                   <div className="flex items-center gap-2">
-                     <button 
-                       onClick={() => setSelectedDayIdx(prev => Math.max(0, prev - 1))}
-                       className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-400"
-                     >
-                       <Icon name="chevron_left" />
-                     </button>
-                     <p className="text-[11px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-widest">{selectedDayIdx + 1}/{currentMY.month + 1}/{currentMY.year}</p>
-                     <button 
-                       onClick={() => setSelectedDayIdx(prev => Math.min(new Date(currentMY.year, currentMY.month + 1, 0).getDate() - 1, prev + 1))}
-                       className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-400"
-                     >
-                       <Icon name="chevron_right" />
-                     </button>
-                   </div>
-                 </div>
-               </div>
-               <div className="flex items-center gap-2">
-                 <button 
-                   onClick={() => handleExportDayImage('day-detail-screenshot', selectedDayIdx)}
-                   className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-md active:scale-95"
-                   title="Baixar Imagem"
-                 >
-                   <Icon name="download" className="text-sm" /> Baixar Imagem
-                 </button>
-                 <button 
-                   onClick={() => handleShareWhatsApp(selectedDayIdx)}
-                   className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-md active:scale-95"
-                 >
-                   <Icon name="content_copy" className="text-sm" /> Copiar Texto
-                 </button>
-                 <button onClick={() => setShowDayDetail(false)} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-full transition-colors text-zinc-400">
-                   <Icon name="close" />
-                 </button>
-               </div>
-             </div>
-             <div className="flex-1 overflow-y-auto p-8 custom-scrollbar bg-white dark:bg-zinc-900">
-               <div id="day-detail-screenshot" className="bg-white dark:bg-zinc-900">
-                 <DaySummaryCard 
-                   selectedDayIdx={selectedDayIdx} 
-                   employees={employees} 
-                   currentMY={currentMY} 
-                   customHolidays={customHolidays} 
-                   jornadaSettings={jornadaSettings}
-                 />
-               </div>
-             </div>
-           </div>
-         </div>
        )}
 
        {/* Modulador da Escala Diária (WhatsApp) */}

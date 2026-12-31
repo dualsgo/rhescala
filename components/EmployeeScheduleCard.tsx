@@ -2,7 +2,6 @@
 import React from 'react';
 import { Employee, MonthYear, Holiday, ShiftType, AuditLogEntry } from '../types';
 import { Icon } from './Icon';
-import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { isWorkingShift, resolveEffectiveShift } from '../src/engine/shifts/shift-predicates';
 import { getMondayWeekSlotsForMonth, formatDayMonth } from '../src/engine/config/monday-weeks';
 import { getEmployeeCycleMetrics } from '../src/engine/audit/schedule-intelligence';
@@ -23,7 +22,6 @@ interface EmployeeScheduleCardProps {
   employee: Employee;
   currentMY: MonthYear;
   customHolidays: Holiday[];
-  holidayCredits: HolidayCredit[];
   onUpdateEmployee?: (empId: string, data: Partial<Employee>) => void;
   isAdmin?: boolean;
   isValidated?: boolean;
@@ -41,7 +39,6 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
   employee,
   currentMY,
   customHolidays,
-  holidayCredits,
   onUpdateEmployee,
   isAdmin,
   isValidated,
@@ -105,9 +102,6 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
   const hours = (employee.dailyHours || {})[monthKey] || [];
 
   const months = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
-  const pendingCredits = holidayCredits.filter(c => c.status === 'pending');
-  const scheduledCredits = holidayCredits.filter(c => c.status === 'scheduled');
 
   const myAuditLogs = React.useMemo(() => {
     if (!auditLogs || auditLogs.length === 0) return [];
@@ -400,53 +394,6 @@ export const EmployeeScheduleCard: React.FC<EmployeeScheduleCardProps> = ({
             {/* Details Section */}
             <div className="space-y-6">
               
-              {/* Holiday Credits */}
-              <div className="space-y-4">
-                <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
-                  <Icon name="history" className="text-emerald-500" /> Feriados e Folgas Especiais
-                </h4>
-                
-                <div className="space-y-2">
-                  {pendingCredits.length > 0 ? (
-                    pendingCredits.map((c, i) => (
-                      <div key={i} className="flex items-center justify-between p-3 bg-amber-50 dark:bg-amber-900/20 rounded-2xl border border-amber-100 dark:border-amber-800/50">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-lg flex items-center justify-center">
-                            <Icon name="event_available" className="text-lg" />
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-black text-slate-800 dark:text-zinc-100 uppercase">{c.holidayName}</p>
-                            <p className="text-[11px] font-bold text-amber-600 uppercase tracking-tighter">Pendente de Agendamento</p>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[11px] font-black text-slate-400 uppercase">{c.holidayDate.split('-').reverse().slice(0, 2).join('/')}</span>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="p-4 bg-slate-50 dark:bg-zinc-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-zinc-800 text-center">
-                      <p className="text-[11px] font-bold text-slate-400 uppercase">Nenhum feriado pendente</p>
-                    </div>
-                  )}
-
-                  {scheduledCredits.map((c, i) => (
-                    <div key={i} className="flex items-center justify-between p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border border-emerald-100 dark:border-emerald-800/50">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 rounded-lg flex items-center justify-center">
-                          <Icon name="check_circle" className="text-lg" />
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-black text-slate-800 dark:text-zinc-100 uppercase">{c.holidayName}</p>
-                          <p className="text-[11px] font-bold text-emerald-600 uppercase tracking-tighter">Agendado para {c.offDate?.split('-').reverse().slice(0, 2).join('/')}</p>
-                        </div>
-                      </div>
-                      <Icon name="done_all" className="text-emerald-500" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-
               {/* Quick Info */}
               <div className="p-5 bg-slate-950 dark:bg-zinc-900 rounded-3xl text-white shadow-lg space-y-3">
                 <div className="flex items-center gap-3">

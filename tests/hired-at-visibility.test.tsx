@@ -65,7 +65,6 @@ describe('Visibilidade por Data de Início do Contrato (hiredAt)', () => {
               onOpenEmployeeCard={vi.fn()}
               selectedDayIdx={selectedDayIdx}
               onSelectDay={vi.fn()}
-              onOpenDayDetail={vi.fn()}
             />
           </DialogProvider>
         );

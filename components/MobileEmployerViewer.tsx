@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Employee, MonthYear, Holiday, JornadaSettings, ShiftType, TacticalDisplayMode, normalizeEmployeeRole } from '../types';
 import { ROLE_VISUAL_MAP, getShiftCellStyle, EmployeeRole } from '../src/utils/design-system';
 import { Icon } from './Icon';
-import { HolidayCredit } from '../hooks/useHolidayCredits';
 import { 
   isWorkingShift, 
   getShiftClassification, 
@@ -21,7 +20,6 @@ interface MobileEmployerViewerProps {
   customHolidays: Holiday[];
   deletedNationalHolidays?: string[];
   jornadaSettings: JornadaSettings;
-  holidayCredits?: Record<string, HolidayCredit[]> | HolidayCredit[];
   selectedEmployeeId?: string;
   onSelectEmployee: (empId: string) => void;
   onOpenEmployeeCard: (emp: Employee, tab?: 'mes' | 'atual' | 'pedidos' | 'atestado', initialDate?: string) => void;
@@ -42,7 +40,6 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
   customHolidays,
   deletedNationalHolidays = [],
   jornadaSettings,
-  holidayCredits,
   selectedEmployeeId,
   onSelectEmployee,
   onOpenEmployeeCard,
@@ -141,20 +138,6 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
 
     return { workDays, offDays, sundaysWorked, holidaysWorked };
   }, [currentEmp, monthKey, daysInMonth, currentMY, holidaySet]);
-
-  // Créditos de feriado pendentes
-  const empCreditsList = useMemo(() => {
-    if (!currentEmp || !holidayCredits) return [];
-    if (Array.isArray(holidayCredits)) {
-      return (holidayCredits as unknown as Array<{ employeeId?: string; status: string }>).filter(c => c.employeeId === currentEmp.id);
-    }
-    const record = holidayCredits as Record<string, HolidayCredit[]>;
-    return record[currentEmp.id] || [];
-  }, [currentEmp, holidayCredits]);
-
-  const pendingCreditsCount = useMemo(() => {
-    return empCreditsList.filter(c => c.status === 'pending').length;
-  }, [empCreditsList]);
 
   // Detalhes do dia selecionado para o colaborador
   const todayDetails = useMemo(() => {
@@ -696,13 +679,6 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
             <Icon name="chevron_right" className="text-base" />
           </button>
         </div>
-
-        {pendingCreditsCount > 0 && (
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800 text-[11px] font-bold tabular-nums shrink-0">
-            <Icon name="stars" className="text-xs text-amber-500" />
-            <span>Saldo Folgas: {pendingCreditsCount}d</span>
-          </div>
-        )}
       </div>
 
       {/* 2. TAB 1: MEU DIA (HERO CARD + FAIXA SEMANAL) */}
@@ -1128,13 +1104,6 @@ export const MobileEmployerViewer: React.FC<MobileEmployerViewerProps> = ({
                 <Icon name="chevron_right" className="text-xl" />
               </button>
             </div>
-
-            {pendingCreditsCount > 0 && (
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 text-xs font-bold shrink-0">
-                <Icon name="stars" className="text-sm text-amber-500" />
-                <span>{pendingCreditsCount}d Folga</span>
-              </div>
-            )}
           </div>
 
           {/* MINI-GRID COMPACTO (7 COLUNAS: SEG..DOM, mês vizinho esmaecido) */}

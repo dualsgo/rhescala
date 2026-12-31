@@ -27,7 +27,6 @@ import { Icon } from '../../components/Icon';
 import { Login } from './LoginDrive';
 import { DataManager } from './DataManagerDrive';
 
-import { useHolidayCredits } from '../../hooks/useHolidayCredits';
 import { useHolidayHandlers } from '../../hooks/useHolidayHandlers';
 import { useScheduleCommands } from '../../hooks/useScheduleCommands';
 import { migrateLegacyEmployeeData } from '../../src/services/scheduleMigrationService';
@@ -167,15 +166,6 @@ export const AppDriveLite: React.FC = () => {
     const { employees: migrated, hasChanged } = migrateLegacyEmployeeData(employees);
     if (hasChanged) setEmployees(migrated);
   }, [employees, setEmployees]);
-
-  const holidayCredits = useHolidayCredits(
-    employees,
-    customHolidays,
-    currentMY.year,
-    trackingStartDate,
-    deletedNationalHolidays,
-    validatedMonths
-  );
 
   const { onAddHoliday, onRemoveHoliday, onEditHoliday } = useHolidayHandlers({
     setCustomHolidays,
@@ -721,7 +711,6 @@ export const AppDriveLite: React.FC = () => {
               selectedDayIdx={selectedDayIdx}
               today={new Date()}
               customHolidays={customHolidays}
-              holidayCredits={holidayCredits}
               filter={filter}
               onFilterChange={setFilter}
               contractFilter={contractFilter}
@@ -756,7 +745,6 @@ export const AppDriveLite: React.FC = () => {
               onUpdateEmployeeDailyHour={onUpdateEmployeeDailyHour}
               onUpdateTacticalPosition={onUpdateTacticalPosition}
               onShareWhatsApp={handleCopyDayWhatsApp}
-              onOpenDayDetail={handleCopyDayWhatsApp}
               onResetMonth={handleCreateMonth}
               onApplyFolgas={() => handleApplyGranularPresets({ scope: 'all', applyMode: 'folgas_only' })}
               onSortearDomingo={handleSortearDomingo}

@@ -71,7 +71,6 @@ describe('MobileEmployerViewer — Fase 7.4', () => {
       customHolidays: [],
       deletedNationalHolidays: [],
       jornadaSettings: defaultJornadaSettings,
-      holidayCredits: [],
       selectedEmployeeId: 'emp-1',
       onSelectEmployee: vi.fn(),
       onOpenEmployeeCard: vi.fn(),

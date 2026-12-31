@@ -271,16 +271,6 @@ export const CreateMonthModal: React.FC<CreateMonthModalProps> = ({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-zinc-800 text-xs font-bold cursor-pointer">
-                <span>Alocar créditos de feriado pendentes (FF) neste mês</span>
-                <input
-                  type="checkbox"
-                  checked={guidelines.allocatePendingHolidayCredits}
-                  onChange={(e) => setGuidelines(prev => ({ ...prev, allocatePendingHolidayCredits: e.target.checked }))}
-                  className="w-4 h-4 accent-orange-500"
-                />
-              </label>
-
               {conflictWarnings.length > 0 && (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1">
                   <p className="font-black uppercase text-[11px]">Conflitos detectados antes de gerar:</p>

@@ -242,7 +242,6 @@ describe('Princípios Visuais, Física de Movimento e Microinterações UX', () 
               employee={emp}
               currentMY={{ month: 11, year: 2026 }}
               customHolidays={[]}
-              holidayCredits={[]}
               onClose={vi.fn()}
               isAdmin={false}
               onLockSession={onLockSession}

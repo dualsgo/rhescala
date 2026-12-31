@@ -136,6 +136,9 @@ describe('Relatório Técnico de UI/UX (P0 a P4) — Confiança, Leitura Rápida
     expect(opDropdown.className).toContain('calc(100vw-24px)');
     expect(opDropdown.innerHTML).toContain('sm:grid-cols-2');
     expect(opDropdown.innerHTML).not.toContain('grid-cols-3');
+    expect(opDropdown.textContent).not.toContain('Resumo diário e almoços');
+    expect(opDropdown.textContent).not.toContain('Ronda da loja');
+    expect(opDropdown.textContent).not.toContain('Créditos de feriado');
 
     // 6) Menu Preparar contém apenas ações reversíveis (sem Oficializar misturado dentro dele)
     const prepBtn = container.querySelector('button[aria-label="Menu Preparar Escala"]') as HTMLElement;
@@ -360,7 +363,7 @@ describe('Relatório Técnico de UI/UX (P0 a P4) — Confiança, Leitura Rápida
     expect(editIconBtn.className).toContain('opacity-0');
     expect(editIconBtn.className).toContain('min-w-[32px]');
 
-    // Alterna para Tradicional -> botão de densidade aparece e persiste no localStorage
+    // Alterna para Tradicional -> abre Filtros e alterna densidade para Compacta (persiste no localStorage)
     const tradBtn = Array.from(container.querySelectorAll('button')).find(b =>
       b.textContent?.includes('Tradicional')
     )!;
@@ -368,14 +371,19 @@ describe('Relatório Técnico de UI/UX (P0 a P4) — Confiança, Leitura Rápida
       tradBtn.click();
     });
 
-    const densityBtn = container.querySelector('button[aria-label^="Densidade da grade:"]') as HTMLElement;
-    expect(densityBtn).toBeTruthy();
-    expect(densityBtn.textContent).toContain('Confortável');
+    const filtersBtn = container.querySelector('button[aria-label^="Filtros da Grade"]') as HTMLElement;
+    expect(filtersBtn).toBeTruthy();
     act(() => {
-      densityBtn.click();
+      filtersBtn.click();
+    });
+    const compactBtn = Array.from(container.querySelectorAll('button')).find(b =>
+      b.textContent?.trim() === 'Compacta'
+    ) as HTMLElement;
+    expect(compactBtn).toBeTruthy();
+    act(() => {
+      compactBtn.click();
     });
     expect(window.localStorage.getItem('rhescala_grid_density_compact')).toBe('1');
-    expect(densityBtn.textContent).toContain('Compacta');
 
     // Hover numa célula destaca a coluna inteira (data-col-hovered="true")
     const firstDayTh = container.querySelectorAll('thead th')[1] as HTMLElement;

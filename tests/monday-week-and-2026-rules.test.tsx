@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import React, { act } from 'react';
-import { createRoot, Root } from 'react-dom/client';
+import { describe, it, expect } from 'vitest';
 import { createTestEmployee } from './fixtures';
 import {
   getMondayWeeksForMonth,
@@ -19,10 +17,7 @@ import { getTargetHours } from '../src/engine/clt/clt-rules';
 import { getShiftClassification } from '../src/engine/shifts/shift-predicates';
 import { buildSundayAssignments } from '../src/engine/clt/sunday-rotation';
 import { applyMonthUpdate, generateCleanMonthScheduleWithReport } from '../src/engine/orchestration/month-generator';
-import { useHolidayCredits, HolidayCredit } from '../hooks/useHolidayCredits';
-import { Employee, Holiday } from '../types';
-
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import { Employee } from '../types';
 
 describe('Semana Seg–Dom com dias do mês vizinho', () => {
   it('dezembro/2026: dia 1º terça, segunda 30/11 visível e última semana fecha em 03/01/2027', () => {
@@ -115,44 +110,6 @@ describe('Corte de crédito FF em 16/12/2026', () => {
     expect(holidayWorkGeneratesCredit('2026-12-15')).toBe(true);
     expect(holidayWorkGeneratesCredit('2026-12-16')).toBe(false);
     expect(holidayWorkGeneratesCredit('2027-01-01')).toBe(false);
-  });
-
-  describe('useHolidayCredits', () => {
-    let container: HTMLDivElement;
-    let root: Root;
-    beforeEach(() => {
-      container = document.createElement('div');
-      document.body.appendChild(container);
-      root = createRoot(container);
-    });
-    afterEach(() => {
-      act(() => root.unmount());
-      container.remove();
-    });
-
-    it('crédito antigo permanece e é compensável depois do corte; feriado pós-corte não cria crédito', async () => {
-      const holidays: Holiday[] = [
-        { id: 'h1', date: '2026-12-08', name: 'Feriado Antes', type: 'municipal', recurring: false },
-        { id: 'h2', date: '2026-12-25', name: 'Natal', type: 'national', recurring: false },
-      ];
-      const shifts = Array(31).fill('T');
-      shifts[19] = 'FF 2026-12-08'; // compensa crédito antigo em 20/12 (depois do corte)
-      const emp = createTestEmployee({
-        id: 'emp-ff', workPeriod: '10h às 18h20', shiftName: 'Abertura',
-        shifts: { '2026-12': shifts },
-      }) as Employee;
-
-      let latest: Record<string, HolidayCredit[]> = {};
-      function Harness() {
-        const res = useHolidayCredits([emp], holidays, 2026, undefined, [], { '2026-12': true });
-        React.useEffect(() => { latest = res; }, [res]);
-        return null;
-      }
-      await act(async () => { root.render(<Harness />); });
-      expect(latest['emp-ff']).toHaveLength(1);
-      expect(latest['emp-ff'][0].holidayDate).toBe('2026-12-08');
-      expect(latest['emp-ff'][0].offDate).toBe('2026-12-20');
-    });
   });
 });
 

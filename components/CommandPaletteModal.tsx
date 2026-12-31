@@ -129,8 +129,6 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       { id: 'nav-requests', view: 'requests', label: 'Ir para Solicitações', subtitle: 'Pedidos de folga, trocas e histórico', icon: 'assignment' },
       { id: 'nav-jornada', view: 'jornada', label: 'Ir para Parâmetros de Jornada', subtitle: 'Horários padrão, almoços e regras de domingo', icon: 'schedule' },
       { id: 'nav-feriados', view: 'feriados', label: 'Ir para Feriados da Loja', subtitle: 'Nacionais, estaduais, municipais e loja fechada', icon: 'event_busy' },
-      { id: 'nav-ff', view: 'worked-holidays', label: 'Ir para Créditos de Feriado (FF)', subtitle: 'Controle de folgas compensatórias', icon: 'list_alt' },
-      { id: 'nav-daily', view: 'daily', label: 'Ir para Resumo Diário e Almoços', subtitle: 'Presentes por turno e escala do dia', icon: 'today' },
       { id: 'nav-data', view: 'data', label: 'Ir para Dados, Backup e Senhas', subtitle: 'Exportação JSON, vendas e manutenção', icon: 'storage' },
     ];
 
