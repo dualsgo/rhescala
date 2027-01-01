@@ -12,6 +12,7 @@ import {
 declare const google: any;
 
 const STORAGE_KEY_API_URL = 'escala_gas_api_url';
+const STORAGE_KEY_GAS_TOKEN = 'rhescala_gas_auth_token';
 const EMPLOYEES_STORAGE_KEY = 'riHappyEmployeesData';
 const MONTH_KEYED_STORAGE_KEYS = new Set<string>([
     'riHappyValidatedMonths',
@@ -60,11 +61,73 @@ export function setConfiguredApiUrl(url: string): void {
     localStorage.setItem(STORAGE_KEY_API_URL, trimmed);
 }
 
+export function getStoredGasToken(): string {
+    try {
+        if (typeof window === 'undefined' || !window.sessionStorage) return '';
+        return window.sessionStorage.getItem(STORAGE_KEY_GAS_TOKEN) || '';
+    } catch {
+        return '';
+    }
+}
+
+export function setStoredGasToken(token: string): void {
+    try {
+        if (typeof window === 'undefined' || !window.sessionStorage) return;
+        if (token) {
+            window.sessionStorage.setItem(STORAGE_KEY_GAS_TOKEN, token);
+        } else {
+            window.sessionStorage.removeItem(STORAGE_KEY_GAS_TOKEN);
+        }
+    } catch {
+        // Ignora ambientes com sessionStorage restrito
+    }
+}
+
+export function clearStoredGasToken(): void {
+    setStoredGasToken('');
+}
+
+function appendAuthTokenQuery(endpointUrl: string): { finalUrl: string; hadToken: boolean } {
+    const token = getStoredGasToken();
+    if (!token) return { finalUrl: endpointUrl, hadToken: false };
+    const sep = endpointUrl.includes('?') ? '&' : '?';
+    return {
+        finalUrl: `${endpointUrl}${sep}authToken=${encodeURIComponent(token)}`,
+        hadToken: true,
+    };
+}
+
+export class GasAuthRequiredError extends Error {
+    readonly code = 'AUTH_REQUIRED';
+    constructor(message = 'Sessão expirada ou não autenticada. Faça login novamente.') {
+        super(message);
+        this.name = 'GasAuthRequiredError';
+    }
+}
+
+export function isGasAuthRequiredError(err: unknown): err is GasAuthRequiredError {
+    return (
+        err instanceof GasAuthRequiredError ||
+        (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'AUTH_REQUIRED')
+    );
+}
+
+function handlePotentialAuthRequired(payload: any, hadToken: boolean): void {
+    if (payload && typeof payload === 'object' && payload.code === 'AUTH_REQUIRED') {
+        clearStoredGasToken();
+        if (hadToken && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('rhescala-auth-expired'));
+        }
+        throw new GasAuthRequiredError(payload.error || 'Sessão expirada ou não autenticada. Faça login novamente.');
+    }
+}
+
 /**
  * Remove a configuração (para trocar de loja/planilha).
  */
 export function clearConfiguredApiUrl(): void {
     resetRelationalBaseline();
+    clearStoredGasToken();
     localStorage.removeItem(STORAGE_KEY_API_URL);
 }
 
@@ -124,18 +187,20 @@ export const apiStore = {
         }
 
         try {
-            const response = await fetchWithTimeout(`${url}?key=${encodeURIComponent(key)}`, {
+            const { finalUrl, hadToken } = appendAuthTokenQuery(`${url}?key=${encodeURIComponent(key)}`);
+            const response = await fetchWithTimeout(finalUrl, {
                 method: 'GET',
                 redirect: 'follow',
             });
             if (!response.ok) throw new Error(`Erro na API: ${response.statusText}`);
             const data = await response.json();
+            handlePotentialAuthRequired(data, hadToken);
             if (
                 data &&
                 typeof data === 'object' &&
                 !Array.isArray(data) &&
                 (data.__gasError === true ||
-                    (typeof data.error === 'string' && Object.keys(data).every((k) => k === 'error' || k === '__gasError')))
+                    (typeof data.error === 'string' && Object.keys(data).every((k) => k === 'error' || k === '__gasError' || k === 'code' || k === 'success')))
             ) {
                 throw new Error(data.error || 'Erro interno ao ler dados da Planilha Google.');
             }
@@ -171,7 +236,10 @@ export const apiStore = {
                     return;
                 }
 
-                const v3Resp = await fetchWithTimeout(`${url}?action=upsert_employees${shrinkSuffix}`, {
+                const { finalUrl: v3Url, hadToken: v3HadToken } = appendAuthTokenQuery(
+                    `${url}?action=upsert_employees${shrinkSuffix}`
+                );
+                const v3Resp = await fetchWithTimeout(v3Url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                     body: JSON.stringify(delta),
@@ -184,6 +252,7 @@ export const apiStore = {
                 if (v3Text) {
                     try {
                         const parsed = JSON.parse(v3Text);
+                        handlePotentialAuthRequired(parsed, v3HadToken);
                         if (
                             parsed &&
                             typeof parsed.error === 'string' &&
@@ -206,7 +275,10 @@ export const apiStore = {
                 }
             }
 
-            const response = await fetchWithTimeout(`${url}?key=${encodeURIComponent(key)}${shrinkSuffix}`, {
+            const { finalUrl: setUrl, hadToken: setHadToken } = appendAuthTokenQuery(
+                `${url}?key=${encodeURIComponent(key)}${shrinkSuffix}`
+            );
+            const response = await fetchWithTimeout(setUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(normalizedValue),
@@ -219,6 +291,7 @@ export const apiStore = {
             if (text) {
                 try {
                     const parsed = JSON.parse(text);
+                    handlePotentialAuthRequired(parsed, setHadToken);
                     if (parsed && (parsed.success === false || typeof parsed.error === 'string')) {
                         throw new Error(parsed.error || 'Falha retornada pelo servidor ao salvar dados.');
                     }
@@ -243,7 +316,7 @@ export const apiStore = {
         const url = getConfiguredApiUrl();
         if (!url) return { success: false, error: 'URL da Planilha não configurada.' };
 
-        let data: { success: boolean, role?: 'admin' | 'viewer', error?: string } | null;
+        let data: { success: boolean, role?: 'admin' | 'viewer', token?: string, error?: string } | null;
         try {
             // Login via POST (padrão seguro, evita expor senha na URL e nos logs)
             const response = await fetch(`${url}?action=login`, {
@@ -270,7 +343,17 @@ export const apiStore = {
                 return { success: false, error: 'Falha na autenticação. Verifique a conexão.' };
             }
         }
-        return data;
+        if (data.success && typeof data.token === 'string' && data.token) {
+            setStoredGasToken(data.token);
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('rhescala-auth-token-updated'));
+            }
+        }
+        return {
+            success: Boolean(data.success),
+            ...(data.role ? { role: data.role } : {}),
+            ...(data.error ? { error: data.error } : {}),
+        };
     },
 
     async loginFallbackGet(url: string, password: string): Promise<{ success: boolean, role?: 'admin' | 'viewer', error?: string }> {
@@ -279,7 +362,18 @@ export const apiStore = {
             redirect: 'follow',
         });
         if (!response.ok) throw new Error('Erro na conexão com o servidor.');
-        return await response.json();
+        const data = await response.json();
+        if (data && data.success && typeof data.token === 'string' && data.token) {
+            setStoredGasToken(data.token);
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('rhescala-auth-token-updated'));
+            }
+        }
+        return {
+            success: Boolean(data?.success),
+            ...(data?.role ? { role: data.role } : {}),
+            ...(data?.error ? { error: data.error } : {}),
+        };
     },
 
     async updatePassword(role: 'admin' | 'viewer', newPassword: string, currentAdminPassword?: string): Promise<{ success: boolean, error?: string }> {
@@ -287,6 +381,7 @@ export const apiStore = {
         if (!url) return { success: false, error: 'URL da Planilha não configurada.' };
 
         try {
+            const hadActiveToken = Boolean(getStoredGasToken());
             const response = await fetchWithTimeout(`${url}?action=update_password`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -294,7 +389,14 @@ export const apiStore = {
                 redirect: 'follow',
             });
             if (!response.ok) throw new Error('Erro ao atualizar senha.');
-            return await response.json();
+            const parsed = await response.json();
+            if (hadActiveToken && parsed && parsed.success && typeof parsed.token === 'string' && parsed.token) {
+                setStoredGasToken(parsed.token);
+            }
+            return {
+                success: Boolean(parsed?.success),
+                ...(parsed?.error ? { error: parsed.error } : {}),
+            };
         } catch (e) {
             console.error('Erro ao atualizar senha:', e);
             return { success: false, error: 'Falha ao atualizar senha.' };
@@ -323,12 +425,15 @@ export const apiStore = {
         if (!url) return { success: false, error: 'URL da Planilha não configurada.' };
 
         try {
-            const response = await fetch(`${url}?action=cleanup`, {
+            const { finalUrl, hadToken } = appendAuthTokenQuery(`${url}?action=cleanup`);
+            const response = await fetch(finalUrl, {
                 method: 'POST',
                 redirect: 'follow',
             });
             if (!response.ok) throw new Error('Erro ao processar limpeza.');
-            return await response.json();
+            const parsed = await response.json();
+            handlePotentialAuthRequired(parsed, hadToken);
+            return parsed;
         } catch (e) {
             console.error('Erro na limpeza:', e);
             return { success: false, error: 'Falha ao realizar limpeza.' };
@@ -346,12 +451,16 @@ export const apiStore = {
             return { success: false, versions: [], error: 'URL da Planilha não configurada.' };
         }
         try {
+            const { finalUrl, hadToken } = appendAuthTokenQuery(
+                `${url}?action=history&key=${encodeURIComponent(key)}`
+            );
             const response = await fetchWithTimeout(
-                `${url}?action=history&key=${encodeURIComponent(key)}`,
+                finalUrl,
                 { method: 'GET', redirect: 'follow' }
             );
             if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
             const parsed = await response.json();
+            handlePotentialAuthRequired(parsed, hadToken);
             if (parsed && parsed.status === 'ok' && !Array.isArray(parsed.versions)) {
                 // Backend Código.gs legado (anterior à action=history) respondeu o ping padrão
                 return { success: true, versions: [], legacyBackend: true };
@@ -378,7 +487,8 @@ export const apiStore = {
             ? normalizeEmployeesForCloud(currentEmployees)
             : undefined;
         try {
-            const response = await fetchWithTimeout(`${url}?action=migrate_relational`, {
+            const { finalUrl, hadToken } = appendAuthTokenQuery(`${url}?action=migrate_relational`);
+            const response = await fetchWithTimeout(finalUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify({
@@ -388,6 +498,7 @@ export const apiStore = {
             });
             if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
             const parsed = await response.json();
+            handlePotentialAuthRequired(parsed, hadToken);
             if (parsed && typeof parsed.error === 'string' && parsed.error.includes('Key not provided')) {
                 return {
                     success: false,

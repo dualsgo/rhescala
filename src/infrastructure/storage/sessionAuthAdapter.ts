@@ -48,6 +48,7 @@ export function setAuthSession(session: AuthSession): void {
       window.sessionStorage.setItem(STORAGE_KEYS.authSession, JSON.stringify(session));
     } else {
       window.sessionStorage.removeItem(STORAGE_KEYS.authSession);
+      window.sessionStorage.removeItem('rhescala_gas_auth_token');
     }
   } catch {
     // Proteção contra QuotaExceededError ou Storage desabilitado
@@ -61,6 +62,7 @@ export function clearAuthSession(): void {
   try {
     if (typeof window === 'undefined' || !window.sessionStorage) return;
     window.sessionStorage.removeItem(STORAGE_KEYS.authSession);
+    window.sessionStorage.removeItem('rhescala_gas_auth_token');
   } catch {
     // Proteção contra Storage desabilitado
   }

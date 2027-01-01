@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { SyncOperation, SyncState, SyncStatus, SyncHistoryItem } from '../types';
-import { apiStore } from '../src/gas-api';
+import { apiStore, isGasAuthRequiredError } from '../src/gas-api';
 import { formatDateTimeBr } from '../src/services/saveChangeTracker';
 import { STORAGE_KEYS } from '../src/infrastructure/storage/storageKeys';
+import { getAuthSession } from '../src/infrastructure/storage/sessionAuthAdapter';
 import {
     computeContentHash,
     consumePendingAllowShrinkFlag,
@@ -532,6 +533,14 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
                 lastCloudValue.current = null;
             }
         } catch (err) {
+            if (isGasAuthRequiredError(err)) {
+                // Planilha protegida por token antes do login (ou sessão expirada): aguarda novo login sem poluir tela com erro fatal
+                if (getAuthSession().isAuthenticated && typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('rhescala-auth-expired'));
+                }
+                updateGlobalSync('idle', key, 'Aguardando Autenticação', true, 'idle');
+                return;
+            }
             console.error('Download error:', err);
             const errMsg = err instanceof Error ? err.message : String(err);
             markKeyCloudReadFailed(key, errMsg);
@@ -547,14 +556,22 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
         }
     };
 
-    // 1. Polling Inteligente (60s) e Carga Inicial com pausa em background
+    // 1. Polling Inteligente (60s), Carga Inicial e Recarga Imediata pós-login com token
     useEffect(() => {
         downloadFromCloud();
+        const handleTokenUpdated = () => {
+            setInitialLoadError(null);
+            void downloadFromCloud(true);
+        };
+        window.addEventListener('rhescala-auth-token-updated', handleTokenUpdated);
         const interval = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             downloadFromCloud();
         }, 60000);
-        return () => clearInterval(interval);
+        return () => {
+            window.removeEventListener('rhescala-auth-token-updated', handleTokenUpdated);
+            clearInterval(interval);
+        };
     }, [key]);
 
     // 2. Upload Automático (Debounced em 2.5s - Silencioso em segundo plano)

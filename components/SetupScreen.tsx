@@ -56,8 +56,14 @@ export function SetupScreen({ onComplete }: SetupScreenProps) {
 
             // 3. Salvar URL e Configurar as senhas na planilha
             setConfiguredApiUrl(trimmed);
-            await apiStore.updatePassword('admin', adminPass);
-            await apiStore.updatePassword('viewer', viewerPass);
+            const adminRes = await apiStore.updatePassword('admin', adminPass);
+            if (!adminRes.success) {
+                throw new Error(adminRes.error || 'Falha ao definir senha de administrador.');
+            }
+            const viewerRes = await apiStore.updatePassword('viewer', viewerPass, adminPass);
+            if (!viewerRes.success) {
+                throw new Error(viewerRes.error || 'Falha ao definir senha da equipe.');
+            }
 
             onComplete();
         } catch (e) {

@@ -260,6 +260,14 @@ const App: React.FC = () => {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      updateAuth({ isAuthenticated: false, role: 'viewer' });
+    };
+    window.addEventListener('rhescala-auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('rhescala-auth-expired', handleAuthExpired);
+  }, [updateAuth]);
   const [authenticatedEmployeeId, setAuthenticatedEmployeeId] = useState<string | null>(null);
   const {
     filter,

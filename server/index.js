@@ -1,10 +1,16 @@
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
+const { applySecurityHeaders, createRateLimiter, setBoundedMemoryEntry } = require('./security');
 require('dotenv').config();
 
 const app = express();
+app.disable('x-powered-by');
+app.use(applySecurityHeaders);
 const PORT = process.env.PORT || 3001;
+
+const readLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 180 });
+const writeLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 60 });
 
 // Middlewares
 const allowedOrigins = process.env.ALLOWED_ORIGIN
@@ -53,7 +59,7 @@ const DataModel = mongoose.model('ScaleData', DataSchema);
 let memoryDB = {};
 
 // 🔍 GET: Buscar dados
-app.get('/', requireApiKey, async (req, res) => {
+app.get('/', readLimiter, requireApiKey, async (req, res) => {
     const key = req.query.key;
     if (!validateKeyParam(key)) return res.status(400).send('Parâmetro key inválido ou ausente');
 
@@ -71,7 +77,7 @@ app.get('/', requireApiKey, async (req, res) => {
 });
 
 // 💾 POST: Salvar dados
-app.post('/', requireApiKey, async (req, res) => {
+app.post('/', writeLimiter, requireApiKey, async (req, res) => {
     const key = req.query.key;
     if (!validateKeyParam(key)) return res.status(400).send('Parâmetro key inválido ou ausente');
 
@@ -91,8 +97,8 @@ app.post('/', requireApiKey, async (req, res) => {
             );
         }
         
-        // Mantém em memória também como cache ultra-rápido
-        memoryDB[key] = bodyData;
+        // Mantém em memória com limite de chaves contra exaustão de RAM (DoS)
+        setBoundedMemoryEntry(memoryDB, key, bodyData, 50);
         
         res.status(200).send('OK - Salvo');
     } catch (err) {
@@ -102,8 +108,12 @@ app.post('/', requireApiKey, async (req, res) => {
 });
 
 // Health check para o Render
-app.get('/health', (req, res) => res.send('RH Escala API Online 🚀'));
+app.get('/health', readLimiter, (req, res) => res.send('RH Escala API Online 🚀'));
 
-app.listen(PORT, () => {
-    console.log(`🌍 Servidor rodando na porta ${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`🌍 Servidor rodando na porta ${PORT}`);
+    });
+}
+
+module.exports = { app, applySecurityHeaders, createRateLimiter, setBoundedMemoryEntry };

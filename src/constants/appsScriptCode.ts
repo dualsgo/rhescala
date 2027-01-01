@@ -48,6 +48,15 @@ var CELL_CHUNK_SIZE = 45000;
 
 function doGet(e) {
   try {
+    if (!checkApiRateLimit('get', 180)) {
+      return buildCorsResponse(JSON.stringify({
+        __gasError: true,
+        success: false,
+        code: 'RATE_LIMITED',
+        error: 'Limite de requisições por minuto excedido. Aguarde alguns segundos.'
+      }));
+    }
+
     logDebug('GET', sanitizeLog(JSON.stringify(e.parameter)));
     var action = e.parameter.action;
     var key = e.parameter.key;
@@ -57,8 +66,27 @@ function doGet(e) {
       return handleLoginRequest(e.parameter.password);
     }
 
+    // Verificar se a planilha já está configurada (público para SetupScreen)
+    if (action === 'check_setup') {
+      var adminSet = !!getConfig('admin_password');
+      var viewerSet = !!getConfig('viewer_password');
+      return buildCorsResponse(JSON.stringify({ 
+        initialized: adminSet && viewerSet,
+        storageVersion: '3.1'
+      }));
+    }
+
     // Varredura de Histórico Completo para Resgate de Colaboradores (Colaboradores_v3 + Database + Vault_Snapshots)
     if (action === 'history') {
+      var histAuth = authorizeGasRequest(e, null, false);
+      if (!histAuth.allowed) {
+        return buildCorsResponse(JSON.stringify({
+          __gasError: true,
+          success: false,
+          code: histAuth.code,
+          error: histAuth.error
+        }));
+      }
       var targetKey = key || 'riHappyEmployeesData';
       var versions = getKeyHistory(targetKey);
       return buildCorsResponse(JSON.stringify({
@@ -67,8 +95,17 @@ function doGet(e) {
       }));
     }
 
-    // Requisição de dados normal (API) — NUNCA engole falha como null falso!
+    // Requisição de dados normal (API) — exige token válido quando senhas estão configuradas (proteção LGPD)
     if (key) {
+      var readAuth = authorizeGasRequest(e, null, false);
+      if (!readAuth.allowed) {
+        return buildCorsResponse(JSON.stringify({
+          __gasError: true,
+          success: false,
+          code: readAuth.code,
+          error: readAuth.error
+        }));
+      }
       if (key === 'riHappyEmployeesData') {
         var relEmployees = getRelationalEmployees();
         return buildCorsResponse(JSON.stringify(relEmployees));
@@ -78,22 +115,12 @@ function doGet(e) {
       return buildCorsResponse(JSON.stringify(response));
     }
 
-    // Verificar se a planilha já está configurada
-    if (action === 'check_setup') {
-      var adminSet = !!getConfig('admin_password');
-      var viewerSet = !!getConfig('viewer_password');
-      return buildCorsResponse(JSON.stringify({ 
-        initialized: adminSet && viewerSet,
-        storageVersion: '3.0'
-      }));
-    }
-
     // Ping de teste de conexão
     return buildCorsResponse(JSON.stringify({
       status: 'ok',
-      version: '3.0',
+      version: '3.1',
       storageMode: 'relational_v3',
-      message: 'Escala API Relacional v3.0 ativa!'
+      message: 'Escala API Relacional v3.1 ativa!'
     }));
   } catch (err) {
     logDebug('GET_ERROR', err.toString());
@@ -103,6 +130,14 @@ function doGet(e) {
 
 function doPost(e) {
   try {
+    if (!checkApiRateLimit('post', 60)) {
+      return buildCorsResponse(JSON.stringify({
+        success: false,
+        code: 'RATE_LIMITED',
+        error: 'Limite de gravações por minuto excedido. Aguarde alguns segundos.'
+      }));
+    }
+
     var action = e.parameter.action;
     var key = e.parameter.key;
     var allowShrink = e.parameter.allowShrink === 'true';
@@ -116,22 +151,7 @@ function doPost(e) {
       return handleLoginRequest(password);
     }
 
-    // Upsert Incremental Relacional v3 (atualiza APENAS as linhas alteradas nas abas Colaboradores e Escalas_Mensais!)
-    if (action === 'upsert_employees') {
-      var deltaPayload = JSON.parse(e.postData.contents);
-      var upsertRes = upsertRelationalEmployees(deltaPayload, allowShrink);
-      return buildCorsResponse(JSON.stringify(upsertRes));
-    }
-
-    // Migração / Estruturação explícita sob demanda (1 clique no painel Dados & Backup)
-    if (action === 'migrate_relational') {
-      var migBody = {};
-      try { migBody = JSON.parse(e.postData ? e.postData.contents : '{}'); } catch (errMig) {}
-      var migRes = runExplicitRelationalMigration(migBody.seedEmployees);
-      return buildCorsResponse(JSON.stringify(migRes));
-    }
-
-    // Atualização de Senha (exige senha atual de admin quando já configurado)
+    // Atualização de Senha (exige senha atual de admin quando já configurado + rotaciona segredo de tokens)
     if (action === 'update_password') {
       var body = JSON.parse(e.postData.contents);
       var role = body.role; // 'admin' ou 'viewer'
@@ -152,19 +172,55 @@ function doPost(e) {
       
       if (role === 'admin' || role === 'viewer') {
         setConfig(role + '_password', hashPasswordWithSalt(newPassword));
-        return buildCorsResponse(JSON.stringify({ success: true }));
+        rotateTokenSecret();
+        return buildCorsResponse(JSON.stringify({
+          success: true,
+          token: issueSessionToken('admin')
+        }));
       }
       return buildCorsResponse(JSON.stringify({ success: false, error: 'Role inválido' }));
     }
 
-    // Limpeza de histórico (Vacuum protegido por LockService)
+    // Upsert Incremental Relacional v3 (exige sessão autenticada)
+    if (action === 'upsert_employees') {
+      var deltaPayload = JSON.parse(e.postData.contents);
+      var upsertAuth = authorizeGasRequest(e, deltaPayload, false);
+      if (!upsertAuth.allowed) {
+        return buildCorsResponse(JSON.stringify({ success: false, code: upsertAuth.code, error: upsertAuth.error }));
+      }
+      var upsertRes = upsertRelationalEmployees(deltaPayload, allowShrink);
+      return buildCorsResponse(JSON.stringify(upsertRes));
+    }
+
+    // Migração / Estruturação explícita sob demanda (restrita a admin)
+    if (action === 'migrate_relational') {
+      var migBody = {};
+      try { migBody = JSON.parse(e.postData ? e.postData.contents : '{}'); } catch (errMig) {}
+      var migAuth = authorizeGasRequest(e, migBody, true);
+      if (!migAuth.allowed) {
+        return buildCorsResponse(JSON.stringify({ success: false, code: migAuth.code, error: migAuth.error }));
+      }
+      var migRes = runExplicitRelationalMigration(migBody.seedEmployees);
+      return buildCorsResponse(JSON.stringify(migRes));
+    }
+
+    // Limpeza de histórico (Vacuum protegido por LockService — restrita a admin)
     if (action === 'cleanup') {
+      var cleanAuth = authorizeGasRequest(e, null, true);
+      if (!cleanAuth.allowed) {
+        return buildCorsResponse(JSON.stringify({ success: false, code: cleanAuth.code, error: cleanAuth.error }));
+      }
       var count = cleanupDatabase();
       return buildCorsResponse(JSON.stringify({ success: true, removedRows: count }));
     }
 
     if (!key) {
       return buildCorsResponse(JSON.stringify({ error: 'Key not provided' }));
+    }
+
+    var writeAuth = authorizeGasRequest(e, null, false);
+    if (!writeAuth.allowed) {
+      return buildCorsResponse(JSON.stringify({ success: false, code: writeAuth.code, error: writeAuth.error }));
     }
 
     var valueStr = e.postData.contents;
@@ -1116,9 +1172,12 @@ function getOrCreateSheet(sheetName) {
 function sanitizeLog(text) {
   if (!text) return '';
   return text.toString()
-    .replace(/"password"s*:s*"[^"]*"/gi, '"password":"***"')
-    .replace(/password=[^&]*/gi, 'password=***')
-    .replace(/"newPassword"s*:s*"[^"]*"/gi, '"newPassword":"***"');
+    .replace(/"password"[ ]*:[ ]*"[^"]*"/gi, '"password":"***"')
+    .replace(/password=[^&"]*/gi, 'password=***')
+    .replace(/"newPassword"[ ]*:[ ]*"[^"]*"/gi, '"newPassword":"***"')
+    .replace(/"currentAdminPassword"[ ]*:[ ]*"[^"]*"/gi, '"currentAdminPassword":"***"')
+    .replace(/"authToken"[ ]*:[ ]*"[^"]*"/gi, '"authToken":"***"')
+    .replace(/authToken=[^&"]*/gi, 'authToken=***');
 }
 
 function logDebug(type, details, payload) {
@@ -1247,6 +1306,92 @@ function verifyStoredPassword(input, stored) {
   return { valid: constantTimeEquals(input, stored), needsMigration: true };
 }
 
+var SESSION_TOKEN_TTL_SEC = 43200; // 12 horas
+
+function checkApiRateLimit(bucket, maxPerMinute) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var minuteSlot = Math.floor(new Date().getTime() / 60000);
+    var key = 'rl_' + bucket + '_' + minuteSlot;
+    var current = parseInt(cache.get(key) || '0', 10) + 1;
+    if (current > maxPerMinute) {
+      return false;
+    }
+    cache.put(key, String(current), 65);
+    return true;
+  } catch (e) {
+    return true;
+  }
+}
+
+function getOrCreateTokenSecret() {
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get('api_token_secret_cache');
+  if (cached) return cached;
+  var secret = getConfig('api_token_secret');
+  if (!secret) {
+    secret = Utilities.getUuid() + '_' + new Date().getTime();
+    setConfig('api_token_secret', secret);
+  }
+  cache.put('api_token_secret_cache', secret, 21600);
+  return secret;
+}
+
+function rotateTokenSecret() {
+  var nextSecret = Utilities.getUuid() + '_' + Math.floor(Math.random() * 1000000000) + '_' + new Date().getTime();
+  setConfig('api_token_secret', nextSecret);
+  try {
+    var cache = CacheService.getScriptCache();
+    cache.put('api_token_secret_cache', nextSecret, 21600);
+  } catch (e) {}
+  return nextSecret;
+}
+
+function issueSessionToken(role) {
+  var exp = Math.floor(new Date().getTime() / 1000) + SESSION_TOKEN_TTL_SEC;
+  var payload = role + '.' + exp;
+  var sig = sha256Hex(getOrCreateTokenSecret() + ':' + payload);
+  return payload + '.' + sig;
+}
+
+function verifySessionToken(token) {
+  if (typeof token !== 'string' || !token) return { valid: false };
+  var parts = token.split('.');
+  if (parts.length !== 3) return { valid: false };
+  var role = parts[0];
+  if (role !== 'admin' && role !== 'viewer') return { valid: false };
+  var exp = parseInt(parts[1], 10);
+  var nowSec = Math.floor(new Date().getTime() / 1000);
+  if (isNaN(exp) || exp < nowSec) return { valid: false };
+  var expectedSig = sha256Hex(getOrCreateTokenSecret() + ':' + role + '.' + parts[1]);
+  if (!constantTimeEquals(parts[2], expectedSig)) return { valid: false };
+  return { valid: true, role: role };
+}
+
+function authorizeGasRequest(e, parsedBody, requireAdmin) {
+  var adminConfigured = !!getConfig('admin_password');
+  if (!adminConfigured) {
+    return { allowed: true, role: 'admin' };
+  }
+  var token = (e && e.parameter && e.parameter.authToken) || (parsedBody && parsedBody.authToken) || '';
+  var check = verifySessionToken(token);
+  if (!check.valid) {
+    return {
+      allowed: false,
+      code: 'AUTH_REQUIRED',
+      error: 'Sessão expirada ou não autenticada. Faça login novamente.'
+    };
+  }
+  if (requireAdmin && check.role !== 'admin') {
+    return {
+      allowed: false,
+      code: 'FORBIDDEN',
+      error: 'Operação restrita ao perfil administrador.'
+    };
+  }
+  return { allowed: true, role: check.role };
+}
+
 function handleLoginRequest(password) {
   var cache = CacheService.getScriptCache();
   var attemptsKey = 'login_failed_attempts';
@@ -1268,7 +1413,11 @@ function handleLoginRequest(password) {
     if (adminCheck.needsMigration) {
       setConfig('admin_password', hashPasswordWithSalt(password));
     }
-    return buildCorsResponse(JSON.stringify({ success: true, role: 'admin' }));
+    return buildCorsResponse(JSON.stringify({
+      success: true,
+      role: 'admin',
+      token: issueSessionToken('admin')
+    }));
   }
 
   var viewerCheck = verifyStoredPassword(password, viewerPass);
@@ -1277,7 +1426,11 @@ function handleLoginRequest(password) {
     if (viewerCheck.needsMigration) {
       setConfig('viewer_password', hashPasswordWithSalt(password));
     }
-    return buildCorsResponse(JSON.stringify({ success: true, role: 'viewer' }));
+    return buildCorsResponse(JSON.stringify({
+      success: true,
+      role: 'viewer',
+      token: issueSessionToken('viewer')
+    }));
   }
 
   var fails = parseInt(cache.get(attemptsKey) || '0', 10) + 1;
