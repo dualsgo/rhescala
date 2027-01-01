@@ -324,6 +324,20 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(page1.querySelectorAll('th[data-col-type="closed"]').length).toBe(1);
     expect(page1.querySelector('th[data-col-type="closed"]')?.textContent).toContain('LF');
 
+    // Verifica redistribuição de espaço na folha A4: coluna Colaborador enxuta (11% no mês completo, antes 18%)
+    // e todas as colunas de dias + alturas de linhas padronizadas via <colgroup> e alturas uniformes
+    const cols = Array.from(page1.querySelectorAll('table colgroup col')) as HTMLElement[];
+    expect(cols.length).toBe(32); // 1 coluna Colaborador + 31 dias
+    expect(cols[0].style.width).toBe('11%');
+    const dayColWidths = new Set(cols.slice(1).map(c => c.style.width));
+    expect(dayColWidths.size).toBe(1); // todas as 31 colunas de dias têm largura rigorosamente idêntica
+
+    const dataRows = Array.from(page1.querySelectorAll('tbody tr, tfoot tr')) as HTMLElement[];
+    expect(dataRows.length).toBeGreaterThanOrEqual(5);
+    const rowHeights = new Set(dataRows.map(r => r.style.height));
+    expect(rowHeights.size).toBe(1); // altura padronizada entre linhas da grade
+    expect(parseInt(dataRows[0].style.height, 10)).toBeGreaterThanOrEqual(24);
+
     // Verifica na Grade Interativa (ShiftGrid em modo tabela completa)
     window.localStorage.setItem('rhescala_grid_layout_mode', 'traditional');
     act(() => {

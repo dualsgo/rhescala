@@ -75,7 +75,7 @@ export async function exportPrintablePage1Image({
     position: 'fixed',
     left: '-10000px',
     top: '0',
-    width: '1600px',
+    width: '1280px',
     pointerEvents: 'none',
     zIndex: '-1',
   });
@@ -85,9 +85,9 @@ export async function exportPrintablePage1Image({
   Object.assign(captureTarget.style, {
     position: 'static',
     display: 'block',
-    width: '1600px',
+    width: '1280px',
     margin: '0',
-    padding: '32px 40px',
+    padding: '24px 32px',
     backgroundColor: '#ffffff',
     color: '#000000',
     boxSizing: 'border-box',
@@ -102,9 +102,10 @@ export async function exportPrintablePage1Image({
   Object.assign(clonedPage1.style, {
     display: 'flex',
     flexDirection: 'column',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    gap: '8px',
     width: '100%',
-    minHeight: '1020px',
+    minHeight: '0',
     height: 'auto',
     maxHeight: 'none',
     overflow: 'visible',
@@ -119,7 +120,7 @@ export async function exportPrintablePage1Image({
   try {
     await nextFrame();
     const rect = captureTarget.getBoundingClientRect();
-    const captureWidth = Math.ceil(rect.width) || captureTarget.offsetWidth || 1600;
+    const captureWidth = Math.ceil(rect.width) || captureTarget.offsetWidth || 1280;
     const captureHeight = Math.ceil(rect.height) || captureTarget.scrollHeight;
 
     const commonOptions = {

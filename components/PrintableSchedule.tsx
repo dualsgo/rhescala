@@ -163,6 +163,33 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
     });
   }, [days, activeEmployees, monthKey, jornadaSettings]);
 
+  // Geometria adaptativa da Página 1 (folha única A4 paisagem ~196mm ≈ 740px úteis):
+  // - Coluna Colaborador enxuta (11% no mês completo, 13% em quinzena) liberando 89%/87% para os dias;
+  // - Altura e tipografia padronizadas em todas as linhas (colaboradores + totais) para preencher
+  //   harmoniosamente a folha sem deixar grande vão branco nem estourar para uma 2ª página.
+  const page1Layout = useMemo(() => {
+    const nameColPct = days.length <= 16 ? 13 : 11;
+    const dayColPct = Number(((100 - nameColPct) / Math.max(1, days.length)).toFixed(4));
+    const totalDataRows = Math.max(1, activeEmployees.length) + 4; // N colaboradores + 4 linhas de resumo
+    const availableRowsBudgetPx = 564; // ~170mm de tabela menos ~66px do thead de 2 níveis
+    const rawRowHeight = Math.floor(availableRowsBudgetPx / totalDataRows);
+    const rowHeightPx = Math.max(15, Math.min(38, rawRowHeight));
+    const quinzenaBoost = days.length <= 16 ? 0.5 : 0;
+    const cellFontPx =
+      (rowHeightPx >= 32 ? 11.5 : rowHeightPx >= 26 ? 10.5 : rowHeightPx >= 21 ? 9.5 : 8.5) + quinzenaBoost;
+    const nameFontPx = rowHeightPx >= 32 ? 10 : rowHeightPx >= 24 ? 9.5 : 8.5;
+    const footerLabelFontPx = rowHeightPx >= 26 ? 8.5 : 7.5;
+
+    return {
+      nameColPct,
+      dayColPct,
+      rowHeightPx,
+      cellFontPx,
+      nameFontPx,
+      footerLabelFontPx,
+    };
+  }, [days.length, activeEmployees.length]);
+
   const mStartStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(periodStartDay).padStart(2, '0')}`;
   const mEndStr = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}-${String(periodEndDay).padStart(2, '0')}`;
 
@@ -366,13 +393,21 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
         </div>
 
         {/* Tabela Principal da Grade */}
-        <div className="flex-1 flex flex-col justify-start overflow-hidden">
-          <table className="w-full table-fixed border-collapse border-2 border-black" style={{ fontSize: days.length <= 16 ? '9.5px' : '8.5px' }}>
+        <div className="flex-1 flex flex-col justify-center overflow-hidden">
+          <table
+            className="w-full table-fixed border-collapse border-2 border-black"
+            style={{ fontSize: `${page1Layout.cellFontPx}px` }}
+          >
+            <colgroup>
+              <col style={{ width: `${page1Layout.nameColPct}%` }} />
+              {days.map(d => (
+                <col key={d.num} style={{ width: `${page1Layout.dayColPct}%` }} />
+              ))}
+            </colgroup>
             <thead>
-              <tr data-testid="week-group-header-row" className="bg-gray-100">
+              <tr data-testid="week-group-header-row" className="bg-gray-100" style={{ height: '24px' }}>
                 <td
-                  className="border border-black px-1.5 py-0.5 text-left align-middle uppercase font-black text-[7.5px] tracking-wider text-gray-800 bg-gray-100"
-                  style={{ width: '18%' }}
+                  className="border border-black px-1 py-0.5 text-left align-middle uppercase font-black text-[7.5px] tracking-tight whitespace-nowrap text-gray-800 bg-gray-100"
                 >
                   Semanas (Seg–Dom)
                 </td>
@@ -381,7 +416,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                     key={grp.key}
                     colSpan={grp.days.length}
                     data-week-group={grp.isoWeek}
-                    className={`border border-black px-0.5 py-0.5 text-center align-middle font-black text-[8px] tracking-tight leading-tight text-gray-900 ${
+                    className={`border border-black px-0.5 py-0.5 text-center align-middle font-black text-[9.5px] tracking-tight leading-tight text-gray-900 ${
                       grpIdx % 2 === 1 ? 'bg-gray-200' : 'bg-gray-100'
                     }`}
                   >
@@ -389,10 +424,9 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   </td>
                 ))}
               </tr>
-              <tr className="bg-gray-100">
+              <tr className="bg-gray-100" style={{ height: '42px' }}>
                 <th
-                  className="border border-black px-1.5 py-1 text-left align-middle uppercase font-black"
-                  style={{ width: '18%' }}
+                  className="border border-black px-1.5 py-1 text-left align-middle uppercase font-black text-[9.5px] tracking-tight"
                 >
                   Colaborador
                 </th>
@@ -412,13 +446,12 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                         d.isStoreClosed ? 'closed' : d.isHoliday ? 'holiday' : d.isSunday ? 'sunday' : 'regular'
                       }
                       className={`border border-black px-0 py-0.5 text-center align-middle ${thSpecialClass}`}
-                      style={{ width: `${82 / Math.max(1, days.length)}%` }}
                     >
-                      <div className="font-black text-[9px] leading-none tabular-nums">
+                      <div className="font-black text-[11px] leading-none tabular-nums">
                         {String(d.num).padStart(2, '0')}
                       </div>
                       <div
-                        className={`text-[7.5px] font-black leading-none mt-0.5 ${
+                        className={`text-[9px] font-black leading-none mt-0.5 ${
                           d.isStoreClosed
                             ? 'text-white'
                             : d.isHoliday
@@ -432,19 +465,19 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                       </div>
                       {d.isStoreClosed ? (
                         <div className="mt-0.5">
-                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-white text-slate-900">
+                          <span className="inline-block px-1 py-0 text-[6.5px] font-black uppercase leading-tight rounded-[2px] bg-white text-slate-900">
                             LF
                           </span>
                         </div>
                       ) : d.isHoliday ? (
                         <div className="mt-0.5">
-                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-amber-900 text-white">
+                          <span className="inline-block px-1 py-0 text-[6.5px] font-black uppercase leading-tight rounded-[2px] bg-amber-900 text-white">
                             {d.isSunday ? 'D•FER' : 'FER'}
                           </span>
                         </div>
                       ) : d.isSunday ? (
                         <div className="mt-0.5">
-                          <span className="inline-block px-1 py-0 text-[6px] font-black uppercase leading-tight rounded-[2px] bg-rose-900 text-white">
+                          <span className="inline-block px-1 py-0 text-[6.5px] font-black uppercase leading-tight rounded-[2px] bg-rose-900 text-white">
                             DOM
                           </span>
                         </div>
@@ -457,9 +490,16 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
             <tbody>
               {activeEmployees.map(emp => {
                 return (
-                  <tr key={emp.id} className="hover:bg-gray-50">
-                    <td className="border border-black px-1.5 py-0.5 font-black uppercase truncate align-middle">
-                      <span className="truncate block leading-tight">{getShortName(emp.name, activeEmployees)}</span>
+                  <tr
+                    key={emp.id}
+                    className="hover:bg-gray-50"
+                    style={{ height: `${page1Layout.rowHeightPx}px` }}
+                  >
+                    <td
+                      className="border border-black px-1.5 py-0 font-black uppercase truncate align-middle"
+                      style={{ fontSize: `${page1Layout.nameFontPx}px` }}
+                    >
+                      <span className="truncate block leading-none">{getShortName(emp.name, activeEmployees)}</span>
                     </td>
                     {days.map(d => {
                       const isOut = !isEmployeeActiveOnDay(emp, d.dateStr, monthKey, d.num - 1);
@@ -479,7 +519,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
 
                       if (isOut || shift === 'N/A') {
                         display = '///';
-                        cellClass = 'pdf-cell-na font-mono font-black tracking-tighter text-[8px]';
+                        cellClass = 'pdf-cell-na font-mono font-black tracking-tighter';
                       } else if (shift === 'LF') {
                         display = 'LF';
                         cellClass = 'pdf-col-closed-td font-black bg-slate-300 text-slate-900';
@@ -521,7 +561,8 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                       return (
                         <td
                           key={d.num}
-                          className={`border border-black p-0 text-center align-middle font-bold leading-tight ${colFrameClass} ${cellClass}`}
+                          className={`border border-black p-0 text-center align-middle font-black leading-none ${colFrameClass} ${cellClass}`}
+                          style={{ fontSize: `${page1Layout.cellFontPx}px` }}
                         >
                           {display}
                         </td>
@@ -532,14 +573,17 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
               })}
             </tbody>
             <tfoot className="border-t-2 border-black">
-              <tr className="bg-gray-50">
-                <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[7.5px] align-middle">
+              <tr className="bg-gray-50" style={{ height: `${page1Layout.rowHeightPx}px` }}>
+                <td
+                  className="border border-black px-1 py-0 font-black uppercase tracking-tight truncate align-middle"
+                  style={{ fontSize: `${page1Layout.footerLabelFontPx}px` }}
+                >
                   Turno Abertura
                 </td>
                 {dailyStats.map(stat => (
                   <td
                     key={stat.num}
-                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
+                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums leading-none ${
                       stat.isStoreClosed
                         ? 'pdf-col-closed-td'
                         : stat.isHoliday
@@ -548,19 +592,23 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                             ? 'pdf-col-sunday-td pdf-col-sunday-work'
                             : ''
                     }`}
+                    style={{ fontSize: `${page1Layout.cellFontPx}px` }}
                   >
                     {stat.abertura}
                   </td>
                 ))}
               </tr>
-              <tr className="bg-gray-50">
-                <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[7.5px] align-middle">
+              <tr className="bg-gray-50" style={{ height: `${page1Layout.rowHeightPx}px` }}>
+                <td
+                  className="border border-black px-1 py-0 font-black uppercase tracking-tight truncate align-middle"
+                  style={{ fontSize: `${page1Layout.footerLabelFontPx}px` }}
+                >
                   Turno Fechamento
                 </td>
                 {dailyStats.map(stat => (
                   <td
                     key={stat.num}
-                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
+                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums leading-none ${
                       stat.isStoreClosed
                         ? 'pdf-col-closed-td'
                         : stat.isHoliday
@@ -569,19 +617,23 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                             ? 'pdf-col-sunday-td pdf-col-sunday-work'
                             : ''
                     }`}
+                    style={{ fontSize: `${page1Layout.cellFontPx}px` }}
                   >
                     {stat.fechamento}
                   </td>
                 ))}
               </tr>
-              <tr className="bg-gray-100">
-                <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[7.5px] align-middle">
+              <tr className="bg-gray-100" style={{ height: `${page1Layout.rowHeightPx}px` }}>
+                <td
+                  className="border border-black px-1 py-0 font-black uppercase tracking-tight truncate align-middle"
+                  style={{ fontSize: `${page1Layout.footerLabelFontPx}px` }}
+                >
                   Folgas / Ausências
                 </td>
                 {dailyStats.map(stat => (
                   <td
                     key={stat.num}
-                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
+                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums leading-none ${
                       stat.isStoreClosed
                         ? 'pdf-col-closed-td'
                         : stat.isHoliday
@@ -590,19 +642,23 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                             ? 'pdf-col-sunday-td pdf-col-sunday-off'
                             : ''
                     }`}
+                    style={{ fontSize: `${page1Layout.cellFontPx}px` }}
                   >
                     {stat.folgas}
                   </td>
                 ))}
               </tr>
-              <tr className="bg-gray-200">
-                <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[8px] align-middle">
+              <tr className="bg-gray-200" style={{ height: `${page1Layout.rowHeightPx}px` }}>
+                <td
+                  className="border border-black px-1 py-0 font-black uppercase tracking-tight truncate align-middle"
+                  style={{ fontSize: `${page1Layout.footerLabelFontPx + 0.5}px` }}
+                >
                   Equipe Disponível
                 </td>
                 {dailyStats.map(stat => (
                   <td
                     key={stat.num}
-                    className={`border border-black p-0 text-center align-middle font-black tabular-nums text-[8.5px] ${
+                    className={`border border-black p-0 text-center align-middle font-black tabular-nums leading-none ${
                       stat.isStoreClosed
                         ? 'pdf-col-closed-td'
                         : stat.isHoliday
@@ -611,6 +667,7 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                             ? 'pdf-col-sunday-td pdf-col-sunday-off'
                             : ''
                     }`}
+                    style={{ fontSize: `${page1Layout.cellFontPx + 0.5}px` }}
                   >
                     {stat.disponivel}
                   </td>
