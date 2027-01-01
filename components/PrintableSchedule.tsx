@@ -125,7 +125,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
     return days.map(d => {
       const dayIdx = d.num - 1;
       let abertura = 0;
-      let intermediario = 0;
       let fechamento = 0;
       let folgas = 0;
       let disponivel = 0;
@@ -143,8 +142,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
           const classification = getShiftClassification(hourStr, d.isSunday, jornadaSettings);
           if (classification === 'Fechamento') {
             fechamento++;
-          } else if (classification === 'Intermediário') {
-            intermediario++;
           } else {
             abertura++;
           }
@@ -159,7 +156,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
         isHoliday: d.isHoliday,
         isStoreClosed: d.isStoreClosed,
         abertura,
-        intermediario,
         fechamento,
         folgas,
         disponivel,
@@ -559,27 +555,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
               </tr>
               <tr className="bg-gray-50">
                 <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[7.5px] align-middle">
-                  Turno Intermediário
-                </td>
-                {dailyStats.map(stat => (
-                  <td
-                    key={stat.num}
-                    className={`border border-black p-0 text-center align-middle font-bold tabular-nums text-[8px] ${
-                      stat.isStoreClosed
-                        ? 'pdf-col-closed-td'
-                        : stat.isHoliday
-                          ? 'pdf-col-holiday-td pdf-col-holiday-work'
-                          : stat.isSunday
-                            ? 'pdf-col-sunday-td pdf-col-sunday-work'
-                            : ''
-                    }`}
-                  >
-                    {stat.intermediario}
-                  </td>
-                ))}
-              </tr>
-              <tr className="bg-gray-50">
-                <td className="border border-black px-1.5 py-0.5 font-black uppercase text-[7.5px] align-middle">
                   Turno Fechamento
                 </td>
                 {dailyStats.map(stat => (
@@ -815,10 +790,6 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
                   <div className="flex justify-between border-b border-gray-300 pb-0.5">
                     <span>Semana • Abertura</span>
                     <span className="font-black">13h00–15h00 (13h30)</span>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-300 pb-0.5">
-                    <span>Semana • Intermed.</span>
-                    <span className="font-black">14h30–15h45 (15h00)</span>
                   </div>
                   <div className="flex justify-between border-b border-gray-300 pb-0.5">
                     <span>Semana • Fechamento</span>

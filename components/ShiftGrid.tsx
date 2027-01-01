@@ -588,13 +588,8 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
   }, [currentMY.year, currentMY.month, customHolidays]);
 
   const [selected5x2CycleIdx, setSelected5x2CycleIdx] = useState<number | null>(null);
-  const [fiveByTwoDisplayMode, setFiveByTwoDisplayMode] = useState<'isolate' | 'highlight'>(() => {
-    try {
-      const saved = localStorage.getItem('rhescala_5x2_display_mode');
-      if (saved === 'highlight' || saved === 'isolate') return saved;
-    } catch {}
-    return 'highlight';
-  });
+  const [fiveByTwoDisplayMode, setFiveByTwoDisplayMode] = useState<'isolate' | 'highlight'>('highlight');
+  const prevFilterFor5x2Ref = useRef(filter);
 
   const handleSetFiveByTwoDisplayMode = useCallback((mode: 'isolate' | 'highlight') => {
     setFiveByTwoDisplayMode(mode);
@@ -602,6 +597,13 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
       localStorage.setItem('rhescala_5x2_display_mode', mode);
     } catch {}
   }, []);
+
+  useEffect(() => {
+    if (prevFilterFor5x2Ref.current !== 'week' && filter === 'week') {
+      setFiveByTwoDisplayMode('highlight');
+    }
+    prevFilterFor5x2Ref.current = filter;
+  }, [filter]);
 
   useEffect(() => {
     if (fiveByTwoWindows.length === 0) {
@@ -626,6 +628,43 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
     if (filter !== 'week' || fiveByTwoWindows.length === 0) return null;
     return fiveByTwoWindows.find(w => w.cycleIndex === selected5x2CycleIdx) || fiveByTwoWindows[0];
   }, [filter, fiveByTwoWindows, selected5x2CycleIdx]);
+
+  const active5x2WindowIdxInList = useMemo(() => {
+    if (!active5x2Window) return -1;
+    return fiveByTwoWindows.findIndex(w => w.cycleIndex === active5x2Window.cycleIndex);
+  }, [active5x2Window, fiveByTwoWindows]);
+
+  const handleStep5x2Window = useCallback(
+    (delta: -1 | 1) => {
+      if (fiveByTwoWindows.length === 0) return;
+      const curIdx = active5x2WindowIdxInList >= 0 ? active5x2WindowIdxInList : 0;
+      const nextIdx = Math.min(fiveByTwoWindows.length - 1, Math.max(0, curIdx + delta));
+      setSelected5x2CycleIdx(fiveByTwoWindows[nextIdx].cycleIndex);
+    },
+    [fiveByTwoWindows, active5x2WindowIdxInList]
+  );
+
+  const handleClickWeekGroupHeader = useCallback(
+    (firstDateStr: string) => {
+      if (!firstDateStr || fiveByTwoWindows.length === 0) return;
+      const matchingWin = fiveByTwoWindows.find(
+        w => firstDateStr >= w.startDate && firstDateStr <= w.endDate
+      );
+      if (!matchingWin) return;
+
+      if (filter === 'week' && active5x2Window && active5x2Window.cycleIndex === matchingWin.cycleIndex) {
+        onFilterChange('all');
+        return;
+      }
+
+      setSelected5x2CycleIdx(matchingWin.cycleIndex);
+      if (filter !== 'week') {
+        handleSetFiveByTwoDisplayMode('highlight');
+        onFilterChange('week');
+      }
+    },
+    [fiveByTwoWindows, filter, active5x2Window, onFilterChange, handleSetFiveByTwoDisplayMode]
+  );
 
   const active5x2DateSet = useMemo(() => {
     return new Set<string>(active5x2Window ? active5x2Window.days.map(d => d.dateStr) : []);
@@ -1312,23 +1351,62 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 )}
               </div>
             )}
-            {!isReadOnly && activeEvalDays && (
-              <div className="flex items-center gap-1.5 text-[10px] font-black tabular-nums ml-1">
-                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  {fiveByTwoSummary.ok} OK (5x2)
-                </span>
-                {fiveByTwoSummary.deficit > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                    {fiveByTwoSummary.deficit} Falta
-                  </span>
+                {!isReadOnly && activeEvalDays && (
+                  <div className="flex items-center gap-1.5 text-[10px] font-black tabular-nums ml-1">
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                      {fiveByTwoSummary.ok} OK (5x2)
+                    </span>
+                    {fiveByTwoSummary.deficit > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                        {fiveByTwoSummary.deficit} Falta
+                      </span>
+                    )}
+                    {fiveByTwoSummary.surplus > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                        {fiveByTwoSummary.surplus} Extra
+                      </span>
+                    )}
+                  </div>
                 )}
-                {fiveByTwoSummary.surplus > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    {fiveByTwoSummary.surplus} Extra
-                  </span>
+                {filter === 'week' && (
+                  <div className="flex items-center gap-1 ml-1">
+                    <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-lg border border-zinc-200 dark:border-zinc-700">
+                      <button
+                        type="button"
+                        onClick={() => handleSetFiveByTwoDisplayMode('highlight')}
+                        aria-pressed={fiveByTwoDisplayMode === 'highlight'}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                          fiveByTwoDisplayMode === 'highlight'
+                            ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        Destacar na Grade
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetFiveByTwoDisplayMode('isolate')}
+                        aria-pressed={fiveByTwoDisplayMode === 'isolate'}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                          fiveByTwoDisplayMode === 'isolate'
+                            ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        Somente 7 Dias
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onFilterChange('all')}
+                      aria-label="Sair do Filtro 5x2"
+                      title="Sair do recorte 5x2 e voltar ao Mês Todo"
+                      className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      <Icon name="close" className="text-xs" />
+                    </button>
+                  </div>
                 )}
-              </div>
-            )}
           </div>
           <button
             type="button"
@@ -1352,6 +1430,48 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                   {isCurrentMonth && (safeSelectedDayIdx + 1) === todayDayNum ? 'Hoje' : 'Dia'}: {String(safeSelectedDayIdx + 1).padStart(2, '0')}/{String(currentMY.month + 1).padStart(2, '0')} {days[safeSelectedDayIdx]?.weekday ? `(${days[safeSelectedDayIdx].weekday})` : ''}
                 </span>
               </div>
+              {filter === 'week' && active5x2Window && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="px-2.5 py-1 rounded-xl bg-orange-500/10 border border-orange-500/30 text-xs font-black text-orange-700 dark:text-orange-300 tabular-nums">
+                    Recorte 5x2 • {active5x2Window.label}
+                  </span>
+                  <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-zinc-200 dark:border-zinc-700">
+                    <button
+                      type="button"
+                      onClick={() => handleSetFiveByTwoDisplayMode('highlight')}
+                      aria-pressed={fiveByTwoDisplayMode === 'highlight'}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        fiveByTwoDisplayMode === 'highlight'
+                          ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      Destacar na Grade
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetFiveByTwoDisplayMode('isolate')}
+                      aria-pressed={fiveByTwoDisplayMode === 'isolate'}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        fiveByTwoDisplayMode === 'isolate'
+                          ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      Somente 7 Dias
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onFilterChange('all')}
+                    aria-label="Sair do Filtro 5x2"
+                    title="Sair do recorte 5x2 e voltar ao Mês Todo"
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    <Icon name="close" className="text-base" />
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -1670,6 +1790,131 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 )}
               </div>
             )}
+
+            {/* Controles unificados do Recorte 5x2 na 2ª barra (ativados ao clicar no cabeçalho da semana) */}
+            {filter === 'week' && (
+              <div className="flex flex-wrap items-center gap-1.5 pl-1.5 ml-0.5 border-l border-[#E2E6EC] dark:border-zinc-800">
+                {fiveByTwoWindows.length === 0 ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-[#17202A] dark:text-zinc-200">
+                      Recorte 5x2 indisponível neste mês
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onFilterChange('all')}
+                      aria-label="Sair do Filtro 5x2"
+                      className="px-2.5 min-h-[30px] rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold transition-colors"
+                    >
+                      Voltar ao mês todo
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="inline-flex items-center gap-0.5 bg-orange-50 dark:bg-orange-950/35 px-1 py-0.5 rounded-lg border border-orange-300/80 dark:border-orange-800/70">
+                      <button
+                        type="button"
+                        onClick={() => handleStep5x2Window(-1)}
+                        disabled={active5x2WindowIdxInList <= 0}
+                        aria-label="Ciclo 5x2 anterior"
+                        title="Semana anterior (Seg–Dom)"
+                        className="w-6 h-6 rounded flex items-center justify-center text-orange-700 dark:text-orange-300 hover:bg-orange-200/60 dark:hover:bg-orange-900/50 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                      >
+                        <Icon name="chevron_left" className="text-sm" />
+                      </button>
+                      <span className="px-1.5 text-xs font-bold tabular-nums text-orange-800 dark:text-orange-200 whitespace-nowrap">
+                        5x2 • {active5x2Window?.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleStep5x2Window(1)}
+                        disabled={active5x2WindowIdxInList >= fiveByTwoWindows.length - 1}
+                        aria-label="Próximo ciclo 5x2"
+                        title="Próxima semana (Seg–Dom)"
+                        className="w-6 h-6 rounded flex items-center justify-center text-orange-700 dark:text-orange-300 hover:bg-orange-200/60 dark:hover:bg-orange-900/50 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                      >
+                        <Icon name="chevron_right" className="text-sm" />
+                      </button>
+                    </div>
+
+                    {active5x2Window?.hasPrevMonthDays && (
+                      <span
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
+                        title="Esta semana 5x2 começou no mês anterior — os dias do mês anterior estão incluídos na visualização"
+                      >
+                        + Mês Anterior
+                      </span>
+                    )}
+                    {active5x2Window?.hasNextMonthDays && (
+                      <span
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
+                        title="Esta semana 5x2 termina no próximo mês — os dias finais estão incluídos para fechar os 7 dias"
+                      >
+                        + Próximo Mês
+                      </span>
+                    )}
+
+                    {!isReadOnly && (
+                      <div className="flex items-center gap-1.5 text-xs font-semibold tabular-nums px-2 py-1 rounded-lg bg-[#F7F8FA] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700">
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          ● {fiveByTwoSummary.ok} OK (2F)
+                        </span>
+                        <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                        <span className="text-red-600 dark:text-red-400">
+                          ● {fiveByTwoSummary.deficit} Falta (&lt;2F)
+                        </span>
+                        {fiveByTwoSummary.surplus > 0 && (
+                          <>
+                            <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                            <span className="text-zinc-700 dark:text-zinc-300">
+                              ● {fiveByTwoSummary.surplus} Extra (3+F)
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center bg-[#F1F4F8] dark:bg-zinc-800 p-0.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-700">
+                      <button
+                        type="button"
+                        onClick={() => handleSetFiveByTwoDisplayMode('highlight')}
+                        aria-pressed={fiveByTwoDisplayMode === 'highlight'}
+                        className={`flex items-center gap-1 px-2 min-h-[28px] rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          fiveByTwoDisplayMode === 'highlight'
+                            ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                            : 'text-[#5B6774] dark:text-zinc-400 hover:text-[#17202A] dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        <Icon name="select_all" className="text-xs" />
+                        <span>Destacar na Grade</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetFiveByTwoDisplayMode('isolate')}
+                        aria-pressed={fiveByTwoDisplayMode === 'isolate'}
+                        className={`flex items-center gap-1 px-2 min-h-[28px] rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          fiveByTwoDisplayMode === 'isolate'
+                            ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                            : 'text-[#5B6774] dark:text-zinc-400 hover:text-[#17202A] dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        <Icon name="filter_alt" className="text-xs" />
+                        <span>Somente 7 Dias</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onFilterChange('all')}
+                      className="w-8 h-8 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#5B6774] hover:text-[#17202A] dark:hover:text-zinc-100 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                      title="Sair do recorte 5x2 e voltar ao Mês Todo"
+                      aria-label="Sair do Filtro 5x2"
+                    >
+                      <Icon name="close" className="text-base" />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1785,7 +2030,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
               >
                 Todos os Turnos
               </button>
-              {['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'].map(group => (
+              {['Abertura', 'Fechamento', 'Folgas/Outros'].map(group => (
                 <button 
                   type="button"
                   key={group}
@@ -1893,129 +2138,6 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
         )}
       </div>
 
-      {/* Barra Dedicada do FILTRO 5x2 (P1: usa acento laranja, nunca roxo que pertence a Férias FE) */}
-      {/* Faixa 5x2: só aparece quando o recorte está ativo; ciclos em seletor compacto; placar OK/Falta/Extra; × para sair */}
-      {filter === 'week' && (
-        <div className="flex flex-col gap-2 bg-white dark:bg-zinc-900 border border-[#E2E6EC] dark:border-zinc-800 px-3.5 py-2 rounded-xl">
-          {fiveByTwoWindows.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#17202A] dark:text-zinc-200">
-                <Icon name="info" className="text-base text-[#5B6774]" />
-                <span>A jornada 5x2 inicia em <strong>14/12/2026</strong> (Segunda-feira). Este mês é anterior à vigência do Recorte 5x2.</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onFilterChange('all')}
-                className="px-3 min-h-[32px] rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold transition-colors"
-              >
-                Voltar ao mês todo
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#17202A] dark:text-zinc-200">
-                  <Icon name="date_range" className="text-sm text-[#5B6774]" />
-                  <span>Recorte 5x2</span>
-                </div>
-
-                {/* Seletor compacto de ciclos */}
-                <select
-                  aria-label="Selecionar ciclo semanal 5x2"
-                  value={active5x2Window?.cycleIndex ?? 0}
-                  onChange={(e) => setSelected5x2CycleIdx(Number(e.target.value))}
-                  className="bg-[#F1F4F8] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700 rounded-lg px-2.5 min-h-[30px] text-xs font-semibold tabular-nums text-[#17202A] dark:text-zinc-100 outline-none cursor-pointer"
-                >
-                  {fiveByTwoWindows.map((win) => (
-                    <option key={win.cycleIndex} value={win.cycleIndex} className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100">
-                      {win.label} (7 dias)
-                    </option>
-                  ))}
-                </select>
-
-                {active5x2Window?.hasPrevMonthDays && (
-                  <span
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
-                    title="Esta semana 5x2 começou no mês anterior — os dias do mês anterior estão incluídos na visualização"
-                  >
-                    + Mês Anterior
-                  </span>
-                )}
-                {active5x2Window?.hasNextMonthDays && (
-                  <span
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
-                    title="Esta semana 5x2 termina no próximo mês — os dias finais estão incluídos para fechar os 7 dias"
-                  >
-                    + Próximo Mês
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {!isReadOnly && (
-                  <div className="flex items-center gap-1.5 text-xs font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-[#F7F8FA] dark:bg-zinc-800 border border-[#E2E6EC] dark:border-zinc-700">
-                    <span className="text-emerald-700 dark:text-emerald-400">
-                      ● {fiveByTwoSummary.ok} OK (2F)
-                    </span>
-                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
-                    <span className="text-red-600 dark:text-red-400">
-                      ● {fiveByTwoSummary.deficit} Falta (&lt;2F)
-                    </span>
-                    {fiveByTwoSummary.surplus > 0 && (
-                      <>
-                        <span className="text-zinc-300 dark:text-zinc-600">|</span>
-                        <span className="text-zinc-700 dark:text-zinc-300">
-                          ● {fiveByTwoSummary.surplus} Extra (3+F)
-                        </span>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex items-center bg-[#F1F4F8] dark:bg-zinc-800 p-0.5 rounded-lg border border-[#E2E6EC] dark:border-zinc-700">
-                  <button
-                    type="button"
-                    onClick={() => handleSetFiveByTwoDisplayMode('isolate')}
-                    aria-pressed={fiveByTwoDisplayMode === 'isolate'}
-                    className={`flex items-center gap-1 px-2.5 min-h-[28px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      fiveByTwoDisplayMode === 'isolate'
-                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                        : 'text-[#5B6774] dark:text-zinc-400 hover:text-[#17202A]'
-                    }`}
-                  >
-                    <Icon name="filter_alt" className="text-xs" />
-                    <span>Somente 7 Dias</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetFiveByTwoDisplayMode('highlight')}
-                    aria-pressed={fiveByTwoDisplayMode === 'highlight'}
-                    className={`flex items-center gap-1 px-2.5 min-h-[28px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      fiveByTwoDisplayMode === 'highlight'
-                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                        : 'text-[#5B6774] dark:text-zinc-400 hover:text-[#17202A]'
-                    }`}
-                  >
-                    <Icon name="select_all" className="text-xs" />
-                    <span>Destacar na Grade</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onFilterChange('all')}
-                  className="w-8 h-8 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#5B6774] hover:text-[#17202A] hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors"
-                  title="Sair do recorte 5x2 e voltar ao Mês Todo"
-                  aria-label="Sair do Filtro 5x2"
-                >
-                  <Icon name="close" className="text-base" />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Grid Container + Painel Lateral Recolhível */}
       <div className={`flex-1 min-h-0 flex gap-2 relative ${
         mobileViewMode === 'daily' ? 'hidden lg:flex' : 'flex'
@@ -2048,18 +2170,55 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 <td className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-100 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 w-[240px] min-w-[240px] max-w-[240px]">
                   Semanas (Seg–Dom)
                 </td>
-                {visibleWeekGroups.map((grp, grpIdx) => (
-                  <td
-                    key={grp.key}
-                    colSpan={grp.days.length}
-                    data-week-group={grp.isoWeek}
-                    className={`py-1 px-2 text-center text-[11px] font-bold tracking-tight text-zinc-700 dark:text-zinc-200 border-b border-zinc-200 dark:border-zinc-800 ${
-                      grpIdx > 0 ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : ''
-                    } ${grpIdx % 2 === 1 ? 'bg-zinc-200/45 dark:bg-zinc-800/60' : 'bg-zinc-100/80 dark:bg-zinc-900'}`}
-                  >
-                    {grp.label}
-                  </td>
-                ))}
+                {visibleWeekGroups.map((grp, grpIdx) => {
+                  const firstDayStr = grp.days[0]?.dateStr || '';
+                  const matchingWin = firstDayStr
+                    ? fiveByTwoWindows.find(w => firstDayStr >= w.startDate && firstDayStr <= w.endDate)
+                    : undefined;
+                  const isWeekActiveIn5x2 = Boolean(
+                    filter === 'week' &&
+                      active5x2Window &&
+                      matchingWin &&
+                      active5x2Window.cycleIndex === matchingWin.cycleIndex
+                  );
+
+                  return (
+                    <td
+                      key={grp.key}
+                      colSpan={grp.days.length}
+                      data-week-group={grp.isoWeek}
+                      data-week-active={isWeekActiveIn5x2 ? 'true' : undefined}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isWeekActiveIn5x2}
+                      onClick={() => handleClickWeekGroupHeader(firstDayStr)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleClickWeekGroupHeader(firstDayStr);
+                        }
+                      }}
+                      title={
+                        isWeekActiveIn5x2
+                          ? `${grp.label}${matchingWin ? ` (${matchingWin.label})` : ''} em destaque 5x2 — clique para voltar ao mês todo`
+                          : `Destacar ${grp.label}${matchingWin ? ` (${matchingWin.label})` : ''} no Recorte 5x2`
+                      }
+                      className={`py-1 px-2 text-center text-[11px] font-bold tracking-tight border-b border-zinc-200 dark:border-zinc-800 cursor-pointer select-none transition-colors ${
+                        grpIdx > 0 ? 'border-l-2 border-l-zinc-300 dark:border-l-zinc-700' : ''
+                      } ${
+                        isWeekActiveIn5x2
+                          ? 'bg-orange-500 text-white dark:bg-orange-500 dark:text-white shadow-2xs'
+                          : `${
+                              grpIdx % 2 === 1
+                                ? 'bg-zinc-200/45 dark:bg-zinc-800/60'
+                                : 'bg-zinc-100/80 dark:bg-zinc-900'
+                            } text-zinc-700 dark:text-zinc-200 hover:bg-orange-100/80 hover:text-orange-700 dark:hover:bg-orange-950/50 dark:hover:text-orange-300`
+                      }`}
+                    >
+                      {grp.label}
+                    </td>
+                  );
+                })}
               </tr>
               <tr className="bg-zinc-50 dark:bg-zinc-900">
                 <th className="sticky-scroll-shadow sticky left-0 z-50 bg-zinc-50 dark:bg-zinc-900 border-b border-r border-zinc-200 dark:border-zinc-800 py-1.5 px-3 text-left w-[240px] min-w-[240px] max-w-[240px]">
@@ -3758,7 +3917,7 @@ export const ShiftGrid: React.FC<ShiftGridProps> = ({
                 >
                   Todos os Turnos
                 </button>
-                {['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'].map(group => (
+                {['Abertura', 'Fechamento', 'Folgas/Outros'].map(group => (
                   <button
                     type="button"
                     key={group}

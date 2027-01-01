@@ -57,6 +57,11 @@ function buildPeriodSlug(config: SchedulePublishConfig, daysInMonth: number): st
  * Captura exclusivamente a Página 1 do PDF oficial (.print-page-1 em PrintableSchedule)
  * em layout A4 Paisagem de alta resolução (pixelRatio: 3 -> ~4800px horizontais)
  * e faz o download avulso em PNG ou JPG.
+ *
+ * IMPORTANTE: o container externo `stage` (0x0 com overflow:hidden) isola o layout
+ * sem aplicar `position:fixed` nem coordenadas negativas (`left:-10000px`) no nó
+ * `captureTarget` passado ao `html-to-image` — evitando que o `<foreignObject>` do SVG
+ * posicione a grade fora do `viewBox` (o que geraria imagem em branco).
  */
 export async function exportPrintablePage1Image({
   format,
@@ -65,24 +70,32 @@ export async function exportPrintablePage1Image({
 }: ExportPrintablePage1ImageOptions): Promise<void> {
   const { rootEl, page1El } = await waitForPrintablePage1Element();
 
-  const wrapper = document.createElement('div');
-  wrapper.className = 'printable-team-calendar bg-white text-black font-sans';
-  Object.assign(wrapper.style, {
+  const stage = document.createElement('div');
+  Object.assign(stage.style, {
     position: 'fixed',
     left: '-10000px',
     top: '0',
     width: '1600px',
-    padding: '32px 40px',
-    backgroundColor: '#ffffff',
-    color: '#000000',
-    boxSizing: 'border-box',
     pointerEvents: 'none',
     zIndex: '-1',
   });
 
+  const captureTarget = document.createElement('div');
+  captureTarget.className = 'printable-team-calendar bg-white text-black font-sans';
+  Object.assign(captureTarget.style, {
+    position: 'static',
+    display: 'block',
+    width: '1600px',
+    margin: '0',
+    padding: '32px 40px',
+    backgroundColor: '#ffffff',
+    color: '#000000',
+    boxSizing: 'border-box',
+  });
+
   const styleEl = rootEl.querySelector('style');
   if (styleEl) {
-    wrapper.appendChild(styleEl.cloneNode(true));
+    captureTarget.appendChild(styleEl.cloneNode(true));
   }
 
   const clonedPage1 = page1El.cloneNode(true) as HTMLElement;
@@ -99,27 +112,36 @@ export async function exportPrintablePage1Image({
     color: '#000000',
     boxSizing: 'border-box',
   });
-  wrapper.appendChild(clonedPage1);
+  captureTarget.appendChild(clonedPage1);
+  stage.appendChild(captureTarget);
 
-  document.body.appendChild(wrapper);
+  document.body.appendChild(stage);
   try {
     await nextFrame();
-    const rect = wrapper.getBoundingClientRect();
-    const captureWidth = Math.ceil(rect.width) || 1600;
-    const captureHeight = Math.ceil(rect.height);
+    const rect = captureTarget.getBoundingClientRect();
+    const captureWidth = Math.ceil(rect.width) || captureTarget.offsetWidth || 1600;
+    const captureHeight = Math.ceil(rect.height) || captureTarget.scrollHeight;
 
     const commonOptions = {
       backgroundColor: '#ffffff',
       pixelRatio: 3,
       width: captureWidth,
       ...(captureHeight > 0 ? { height: captureHeight } : {}),
-      cacheBust: true,
+      style: {
+        position: 'static',
+        left: '0',
+        top: '0',
+        margin: '0',
+        transform: 'none',
+        display: 'block',
+        width: `${captureWidth}px`,
+      },
     };
 
     const dataUrl =
       format === 'jpg'
-        ? await toJpeg(wrapper, { ...commonOptions, quality: 0.96 })
-        : await toPng(wrapper, commonOptions);
+        ? await toJpeg(captureTarget, { ...commonOptions, quality: 0.96 })
+        : await toPng(captureTarget, commonOptions);
 
     const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
     const monthKey = `${currentMY.year}-${String(currentMY.month + 1).padStart(2, '0')}`;
@@ -130,6 +152,6 @@ export async function exportPrintablePage1Image({
     link.href = dataUrl;
     link.click();
   } finally {
-    wrapper.remove();
+    stage.remove();
   }
 }

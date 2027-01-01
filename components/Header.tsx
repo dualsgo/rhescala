@@ -408,7 +408,7 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     Todos os Turnos
                   </button>
-                  {['Abertura', 'Intermediário', 'Fechamento', 'Folgas/Outros'].map(group => (
+                  {['Abertura', 'Fechamento', 'Folgas/Outros'].map(group => (
                     <button
                       type="button"
                       key={group}

@@ -153,7 +153,6 @@ export const MobileFilterDrawer: React.FC<MobileFilterDrawerProps> = ({
               {[
                 { id: null, label: 'Todos os Turnos', icon: 'all_inclusive' },
                 { id: 'Abertura', label: 'Abertura (A)', icon: 'wb_sunny' },
-                { id: 'Intermediário', label: 'Intermediário (I)', icon: 'wb_twilight' },
                 { id: 'Fechamento', label: 'Fechamento (F)', icon: 'nights_stay' },
                 { id: 'Folgas/Outros', label: 'Folgas no Dia', icon: 'beach_access' },
               ].map(t => (

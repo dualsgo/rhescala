@@ -202,6 +202,8 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(thTextsQ2.some(t => t.startsWith('16'))).toBe(true);
     expect(thTextsQ2.some(t => t.startsWith('31'))).toBe(true);
     expect(page1TableQ2.textContent).toContain('LF');
+    expect(container.textContent).not.toContain('Turno Intermediário');
+    expect(container.textContent).not.toContain('Semana • Intermed.');
   });
 
   it('3. AnalysisPanel (#individual-calendar-capture) abre direto em Mensal 5x2 padrão, sem Horas CLT, sem textos de transição 14/12, e exibe aviso didático só no modo Visualizar/PNG', () => {
@@ -409,12 +411,18 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
 
     let capturedPngHtml = '';
     let capturedPngPixelRatio = 0;
+    let capturedNodePosition = '';
+    let capturedNodeLeft = '';
+    let capturedOptionsStylePosition = '';
     let capturedJpgQuality = 0;
     let capturedJpgPixelRatio = 0;
 
     vi.spyOn(htmlToImage, 'toPng').mockImplementation(async (node: HTMLElement, options?: any) => {
       capturedPngHtml = node.innerHTML;
       capturedPngPixelRatio = options?.pixelRatio ?? 0;
+      capturedNodePosition = window.getComputedStyle(node).position;
+      capturedNodeLeft = node.style.left;
+      capturedOptionsStylePosition = options?.style?.position ?? '';
       return 'data:image/png;base64,FAKEPNG';
     });
 
@@ -446,9 +454,14 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     });
 
     expect(capturedPngPixelRatio).toBe(3);
+    // Garante que o nó capturado pelo SVG <foreignObject> NÃO herda position:fixed / left:-10000px (causa de imagem em branco)
+    expect(capturedNodePosition).toBe('static');
+    expect(capturedNodeLeft).not.toBe('-10000px');
+    expect(capturedOptionsStylePosition).toBe('static');
     expect(capturedPngHtml).toContain('Semanas (Seg–Dom)');
     expect(capturedPngHtml).toContain('Semana 49');
     expect(capturedPngHtml).toContain('print-page-1');
+    expect(capturedPngHtml).not.toContain('Turno Intermediário');
     expect(capturedPngHtml).not.toContain('print-page-2');
     expect(downloads[0]?.download).toBe('escala-grade-mes-completo-2026-12.png');
 
