@@ -91,6 +91,30 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
   const sundays = days.filter(d => d.isSunday);
   const totalPages = sundays.length > 0 ? 3 : 2;
 
+  // Agrupamento semanal Seg–Dom (ISO) idêntico ao cabeçalho superior da Grade
+  const weekGroups = useMemo(() => {
+    const getISOWeek = (y: number, m: number, d: number) => {
+      const dt = new Date(Date.UTC(y, m, d));
+      const dayNum = dt.getUTCDay() || 7;
+      dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+      return Math.ceil((((dt.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+    };
+
+    const groups: Array<{ key: string; isoWeek: number; label: string; days: typeof days }> = [];
+    for (const d of days) {
+      const isoWeek = getISOWeek(currentMY.year, currentMY.month, d.num);
+      const key = `${currentMY.year}-W${isoWeek}`;
+      const last = groups[groups.length - 1];
+      if (last && last.isoWeek === isoWeek) {
+        last.days.push(d);
+      } else {
+        groups.push({ key: `${key}-${groups.length}`, isoWeek, label: `Semana ${isoWeek}`, days: [d] });
+      }
+    }
+    return groups;
+  }, [days, currentMY.year, currentMY.month]);
+
   const monthNames = [
     'JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO',
     'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'
@@ -197,14 +221,16 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
   const generationTimestamp = new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
   return (
-    <div id="printable-team-calendar" className="hidden print:block w-full bg-white text-black font-sans">
+    <div id="printable-team-calendar" className="printable-team-calendar hidden print:block w-full bg-white text-black font-sans">
       <style>{`
-        #printable-team-calendar {
+        #printable-team-calendar,
+        .printable-team-calendar {
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
         }
         /* Célula de Fim de Contrato / Sem Vínculo (///) — Alto contraste em Cor e em P&B */
-        #printable-team-calendar .pdf-cell-na {
+        #printable-team-calendar .pdf-cell-na,
+        .printable-team-calendar .pdf-cell-na {
           background-color: #cbd5e1 !important;
           background-image: repeating-linear-gradient(
             -45deg,
@@ -216,51 +242,61 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
           color: #0f172a !important;
         }
         /* Destaques de Colunas Especiais: pensados para Captura Colorida + Impressão P&B */
-        #printable-team-calendar .pdf-col-closed-th {
+        #printable-team-calendar .pdf-col-closed-th,
+        .printable-team-calendar .pdf-col-closed-th {
           background-color: #1e293b !important;
           color: #ffffff !important;
           border-left: 1.8px solid #000000 !important;
           border-right: 1.8px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-closed-td {
+        #printable-team-calendar .pdf-col-closed-td,
+        .printable-team-calendar .pdf-col-closed-td {
           background-color: #cbd5e1 !important;
           color: #0f172a !important;
           border-left: 1.8px solid #000000 !important;
           border-right: 1.8px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-holiday-th {
+        #printable-team-calendar .pdf-col-holiday-th,
+        .printable-team-calendar .pdf-col-holiday-th {
           background-color: #fde68a !important;
           color: #451a03 !important;
           box-shadow: inset 0 3px 0 0 #b45309 !important;
           border-left: 1.6px solid #000000 !important;
           border-right: 1.6px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-holiday-td {
+        #printable-team-calendar .pdf-col-holiday-td,
+        .printable-team-calendar .pdf-col-holiday-td {
           border-left: 1.6px solid #000000 !important;
           border-right: 1.6px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-holiday-work {
+        #printable-team-calendar .pdf-col-holiday-work,
+        .printable-team-calendar .pdf-col-holiday-work {
           background-color: #fef3c7 !important;
         }
-        #printable-team-calendar .pdf-col-holiday-off {
+        #printable-team-calendar .pdf-col-holiday-off,
+        .printable-team-calendar .pdf-col-holiday-off {
           background-color: #fde68a !important;
           color: #451a03 !important;
         }
-        #printable-team-calendar .pdf-col-sunday-th {
+        #printable-team-calendar .pdf-col-sunday-th,
+        .printable-team-calendar .pdf-col-sunday-th {
           background-color: #fecdd3 !important;
           color: #881337 !important;
           box-shadow: inset 0 3px 0 0 #be123c !important;
           border-left: 1.6px solid #000000 !important;
           border-right: 1.6px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-sunday-td {
+        #printable-team-calendar .pdf-col-sunday-td,
+        .printable-team-calendar .pdf-col-sunday-td {
           border-left: 1.6px solid #000000 !important;
           border-right: 1.6px solid #000000 !important;
         }
-        #printable-team-calendar .pdf-col-sunday-work {
+        #printable-team-calendar .pdf-col-sunday-work,
+        .printable-team-calendar .pdf-col-sunday-work {
           background-color: #ffe4e6 !important;
         }
-        #printable-team-calendar .pdf-col-sunday-off {
+        #printable-team-calendar .pdf-col-sunday-off,
+        .printable-team-calendar .pdf-col-sunday-off {
           background-color: #fecdd3 !important;
           color: #881337 !important;
         }
@@ -337,6 +373,26 @@ export const PrintableSchedule: React.FC<PrintableScheduleProps> = ({
         <div className="flex-1 flex flex-col justify-start overflow-hidden">
           <table className="w-full table-fixed border-collapse border-2 border-black" style={{ fontSize: days.length <= 16 ? '9.5px' : '8.5px' }}>
             <thead>
+              <tr data-testid="week-group-header-row" className="bg-gray-100">
+                <td
+                  className="border border-black px-1.5 py-0.5 text-left align-middle uppercase font-black text-[7.5px] tracking-wider text-gray-800 bg-gray-100"
+                  style={{ width: '18%' }}
+                >
+                  Semanas (Seg–Dom)
+                </td>
+                {weekGroups.map((grp, grpIdx) => (
+                  <td
+                    key={grp.key}
+                    colSpan={grp.days.length}
+                    data-week-group={grp.isoWeek}
+                    className={`border border-black px-0.5 py-0.5 text-center align-middle font-black text-[8px] tracking-tight leading-tight text-gray-900 ${
+                      grpIdx % 2 === 1 ? 'bg-gray-200' : 'bg-gray-100'
+                    }`}
+                  >
+                    {grp.label}
+                  </td>
+                ))}
+              </tr>
               <tr className="bg-gray-100">
                 <th
                   className="border border-black px-1.5 py-1 text-left align-middle uppercase font-black"

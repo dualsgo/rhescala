@@ -1048,6 +1048,7 @@ const App: React.FC = () => {
     handleShareApoioWhatsApp,
     handleExportScheduleCsv,
     handleExportDayImage,
+    handleExportPrintablePage1Image,
   } = useScheduleExport({
     employees,
     currentMY,
@@ -2066,9 +2067,13 @@ const App: React.FC = () => {
             setShowPrintPeriodModal(false);
             setTimeout(() => window.print(), 80);
           }}
+          onDownloadImage={async (cfg, format) => {
+            setPublishConfig(cfg);
+            await handleExportPrintablePage1Image(cfg, format);
+          }}
         />
 
-        {currentView !== 'analysis' && (
+        {(currentView !== 'analysis' || showPrintPeriodModal) && (
           <Suspense fallback={null}>
             <PrintableSchedule 
               employees={employees} 

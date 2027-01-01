@@ -1,8 +1,9 @@
 import { useCallback } from 'react';
 import { toPng } from 'html-to-image';
-import { Employee, MonthYear, Holiday, JornadaSettings, TacticalDisplayMode } from '../types';
+import { Employee, MonthYear, Holiday, JornadaSettings, TacticalDisplayMode, SchedulePublishConfig } from '../types';
 import { copyToClipboard } from '../src/utils/clipboard';
 import { downloadScheduleCsv } from '../src/utils/exportScheduleCsv';
+import { exportPrintablePage1Image, PrintableImageFormat } from '../src/utils/exportPrintableImage';
 import { generateOperationalNotice } from '../src/services/operationalNoticeService';
 
 export interface UseScheduleExportParams {
@@ -25,6 +26,7 @@ export interface UseScheduleExportReturn {
   handleShareApoioWhatsApp: (dayIdx: number) => Promise<void>;
   handleExportScheduleCsv: () => void;
   handleExportDayImage: (elementId?: string, dayIdx?: number) => Promise<void>;
+  handleExportPrintablePage1Image: (config: SchedulePublishConfig, format: PrintableImageFormat) => Promise<void>;
 }
 
 /**
@@ -125,9 +127,31 @@ export function useScheduleExport(params: UseScheduleExportParams): UseScheduleE
     }
   }, [currentMY, showDialog]);
 
+  const handleExportPrintablePage1Image = useCallback(
+    async (config: SchedulePublishConfig, format: PrintableImageFormat) => {
+      try {
+        await exportPrintablePage1Image({
+          format,
+          currentMY,
+          config,
+        });
+      } catch (err: unknown) {
+        console.error(`Erro ao exportar grade da Página 1 em ${format.toUpperCase()}:`, err);
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        await showDialog({
+          title: 'Erro de Exportação',
+          message: `Não foi possível gerar a imagem ${format.toUpperCase()} da grade: ${errorMsg}`,
+          type: 'alert',
+        });
+      }
+    },
+    [currentMY, showDialog]
+  );
+
   return {
     handleShareApoioWhatsApp,
     handleExportScheduleCsv,
     handleExportDayImage,
+    handleExportPrintablePage1Image,
   };
 }

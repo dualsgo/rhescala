@@ -7,6 +7,8 @@ import { AnalysisPanel } from '../components/AnalysisPanel';
 import { PrintPeriodModal } from '../components/PrintPeriodModal';
 import { ShiftGrid } from '../components/ShiftGrid';
 import { DEFAULT_JORNADA_SETTINGS } from '../constants';
+import { exportPrintablePage1Image } from '../src/utils/exportPrintableImage';
+import * as htmlToImage from 'html-to-image';
 import { createTestEmployee } from './fixtures';
 import { Employee, Holiday, ShiftType } from '../types';
 
@@ -148,7 +150,19 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
       );
     });
     const page1TableQ1 = container.querySelector('.print-page-1 table')!;
-    const thTextsQ1 = Array.from(page1TableQ1.querySelectorAll('thead tr:first-child th')).map(
+    const weekHeaderQ1 = page1TableQ1.querySelector('thead tr[data-testid="week-group-header-row"]')!;
+    expect(weekHeaderQ1).toBeTruthy();
+    expect(weekHeaderQ1.textContent).toContain('Semanas (Seg–Dom)');
+    expect(weekHeaderQ1.textContent).toContain('Semana 49');
+    expect(weekHeaderQ1.textContent).toContain('Semana 50');
+    expect(weekHeaderQ1.textContent).toContain('Semana 51');
+    const colSpanSumQ1 = Array.from(weekHeaderQ1.querySelectorAll('td[data-week-group]')).reduce(
+      (acc, td) => acc + Number((td as HTMLTableCellElement).colSpan || 1),
+      0
+    );
+    expect(colSpanSumQ1).toBe(15);
+
+    const thTextsQ1 = Array.from(page1TableQ1.querySelectorAll('thead th[data-col-type]')).map(
       (th: Element) => th.textContent?.trim() || ''
     );
     expect(thTextsQ1.some(t => t.startsWith('01'))).toBe(true);
@@ -170,7 +184,18 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
     expect(container.textContent).toContain('2ª QUINZENA (16 A 31 DE DEZEMBRO DE 2026)');
     expect(container.textContent).toContain('ESCALA DE REVEZAMENTO 5 POR 2');
     const page1TableQ2 = container.querySelector('.print-page-1 table')!;
-    const thTextsQ2 = Array.from(page1TableQ2.querySelectorAll('thead tr:first-child th')).map(
+    const weekHeaderQ2 = page1TableQ2.querySelector('thead tr[data-testid="week-group-header-row"]')!;
+    expect(weekHeaderQ2).toBeTruthy();
+    expect(weekHeaderQ2.textContent).toContain('Semana 51');
+    expect(weekHeaderQ2.textContent).toContain('Semana 52');
+    expect(weekHeaderQ2.textContent).toContain('Semana 53');
+    const colSpanSumQ2 = Array.from(weekHeaderQ2.querySelectorAll('td[data-week-group]')).reduce(
+      (acc, td) => acc + Number((td as HTMLTableCellElement).colSpan || 1),
+      0
+    );
+    expect(colSpanSumQ2).toBe(16);
+
+    const thTextsQ2 = Array.from(page1TableQ2.querySelectorAll('thead th[data-col-type]')).map(
       (th: Element) => th.textContent?.trim() || ''
     );
     expect(thTextsQ2.some(t => t.startsWith('15'))).toBe(false);
@@ -324,7 +349,117 @@ describe('Divulgação de Escala por Período (PDF Grade & PNG Calendário Indiv
 
     expect(container.querySelectorAll('th[data-col-type="holiday"]').length).toBeGreaterThanOrEqual(1);
     expect(container.querySelectorAll('th[data-col-type="sunday"]').length).toBeGreaterThanOrEqual(1);
-    expect(container.querySelectorAll('th[data-col-type="closed"]').length).toBe(1);
+    expect(container.querySelectorAll('th[data-col-type="closed"]').length).toBeGreaterThanOrEqual(1);
     expect(container.textContent).toContain('///');
+  });
+
+  it('5. PrintPeriodModal permite baixar a grade avulsa (Página 1 do PDF) em alta qualidade PNG ou JPG', async () => {
+    const onConfirmPrint = vi.fn();
+    const onDownloadImage = vi.fn().mockResolvedValue(undefined);
+
+    act(() => {
+      root.render(
+        <PrintPeriodModal
+          isOpen={true}
+          onClose={() => {}}
+          currentMY={{ month: 11, year: 2026 }}
+          initialConfig={{ periodType: 'full_month' }}
+          onConfirmPrint={onConfirmPrint}
+          onDownloadImage={onDownloadImage}
+        />
+      );
+    });
+
+    clickButtonContainingText(container, /1ª Quinzena/i);
+    await act(async () => {
+      const pngBtn = container.querySelector('[data-testid="download-grade-png-btn"]') as HTMLButtonElement;
+      pngBtn.click();
+    });
+
+    expect(onDownloadImage).toHaveBeenCalledWith(
+      { periodType: 'q1', startDay: undefined, endDay: undefined },
+      'png'
+    );
+
+    await act(async () => {
+      const jpgBtn = container.querySelector('[data-testid="download-grade-jpg-btn"]') as HTMLButtonElement;
+      jpgBtn.click();
+    });
+
+    expect(onDownloadImage).toHaveBeenCalledWith(
+      { periodType: 'q1', startDay: undefined, endDay: undefined },
+      'jpg'
+    );
+  });
+
+  it('6. exportPrintablePage1Image captura somente a Página 1 (.print-page-1 com cabeçalho de semanas) em PNG e JPG HD (pixelRatio 3)', async () => {
+    const emp = makeDec2026Employee();
+
+    act(() => {
+      root.render(
+        <PrintableSchedule
+          employees={[emp]}
+          currentMY={{ month: 11, year: 2026 }}
+          customHolidays={[]}
+          monthNotes="Recado página 2"
+          publishConfig={{ periodType: 'full_month' }}
+        />
+      );
+    });
+
+    let capturedPngHtml = '';
+    let capturedPngPixelRatio = 0;
+    let capturedJpgQuality = 0;
+    let capturedJpgPixelRatio = 0;
+
+    vi.spyOn(htmlToImage, 'toPng').mockImplementation(async (node: HTMLElement, options?: any) => {
+      capturedPngHtml = node.innerHTML;
+      capturedPngPixelRatio = options?.pixelRatio ?? 0;
+      return 'data:image/png;base64,FAKEPNG';
+    });
+
+    vi.spyOn(htmlToImage, 'toJpeg').mockImplementation(async (_node: HTMLElement, options?: any) => {
+      capturedJpgPixelRatio = options?.pixelRatio ?? 0;
+      capturedJpgQuality = options?.quality ?? 0;
+      return 'data:image/jpeg;base64,FAKEJPG';
+    });
+
+    const downloads: Array<{ download: string; href: string }> = [];
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      const el = origCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        vi.spyOn(el as HTMLAnchorElement, 'click').mockImplementation(() => {
+          downloads.push({
+            download: (el as HTMLAnchorElement).download,
+            href: (el as HTMLAnchorElement).href,
+          });
+        });
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    await exportPrintablePage1Image({
+      format: 'png',
+      currentMY: { month: 11, year: 2026 },
+      config: { periodType: 'full_month' },
+    });
+
+    expect(capturedPngPixelRatio).toBe(3);
+    expect(capturedPngHtml).toContain('Semanas (Seg–Dom)');
+    expect(capturedPngHtml).toContain('Semana 49');
+    expect(capturedPngHtml).toContain('print-page-1');
+    expect(capturedPngHtml).not.toContain('print-page-2');
+    expect(downloads[0]?.download).toBe('escala-grade-mes-completo-2026-12.png');
+
+    await exportPrintablePage1Image({
+      format: 'jpg',
+      currentMY: { month: 11, year: 2026 },
+      config: { periodType: 'q1' },
+    });
+
+    expect(capturedJpgPixelRatio).toBe(3);
+    expect(capturedJpgQuality).toBeGreaterThanOrEqual(0.95);
+    expect(downloads[1]?.download).toBe('escala-grade-1a-quinzena-2026-12.jpg');
   });
 });

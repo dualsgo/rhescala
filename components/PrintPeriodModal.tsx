@@ -8,6 +8,7 @@ interface PrintPeriodModalProps {
   currentMY: MonthYear;
   initialConfig: SchedulePublishConfig;
   onConfirmPrint: (config: SchedulePublishConfig) => void;
+  onDownloadImage?: (config: SchedulePublishConfig, format: 'png' | 'jpg') => Promise<void> | void;
 }
 
 const MONTH_NAMES = [
@@ -21,6 +22,7 @@ export const PrintPeriodModal: React.FC<PrintPeriodModalProps> = ({
   currentMY,
   initialConfig,
   onConfirmPrint,
+  onDownloadImage,
 }) => {
   const daysInMonth = new Date(currentMY.year, currentMY.month + 1, 0).getDate();
   const initialPdfType: SchedulePublishPeriodType =
@@ -33,6 +35,7 @@ export const PrintPeriodModal: React.FC<PrintPeriodModalProps> = ({
   const [periodType, setPeriodType] = useState<SchedulePublishPeriodType>(initialPdfType);
   const [startDay, setStartDay] = useState<number>(initialConfig.startDay || 1);
   const [endDay, setEndDay] = useState<number>(initialConfig.endDay || daysInMonth);
+  const [exportingFormat, setExportingFormat] = useState<'png' | 'jpg' | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -49,14 +52,28 @@ export const PrintPeriodModal: React.FC<PrintPeriodModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleConfirm = () => {
+  const buildSelectedConfig = (): SchedulePublishConfig => {
     const s = Math.min(startDay, endDay);
     const e = Math.max(startDay, endDay);
-    onConfirmPrint({
+    return {
       periodType,
       startDay: periodType === 'custom_range' ? s : undefined,
       endDay: periodType === 'custom_range' ? e : undefined,
-    });
+    };
+  };
+
+  const handleConfirm = () => {
+    onConfirmPrint(buildSelectedConfig());
+  };
+
+  const handleDownloadGradeImage = async (format: 'png' | 'jpg') => {
+    if (!onDownloadImage || exportingFormat) return;
+    setExportingFormat(format);
+    try {
+      await onDownloadImage(buildSelectedConfig(), format);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   return (
@@ -180,6 +197,41 @@ export const PrintPeriodModal: React.FC<PrintPeriodModalProps> = ({
                   onChange={(e) => setEndDay(Math.min(daysInMonth, Math.max(1, parseInt(e.target.value, 10) || daysInMonth)))}
                   className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs font-black text-zinc-900 dark:text-zinc-100 outline-none focus:border-orange-500"
                 />
+              </div>
+            </div>
+          )}
+
+          {onDownloadImage && (
+            <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
+                  Grade Avulsa (Página 1 em Alta Qualidade)
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                  Ultra HD
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="download-grade-png-btn"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleDownloadGradeImage('png')}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-orange-500 dark:hover:border-orange-500 text-zinc-800 dark:text-zinc-100 text-xs font-black uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                >
+                  <Icon name="image" className="text-sm text-orange-500" />
+                  <span>{exportingFormat === 'png' ? 'Gerando PNG…' : 'Baixar PNG'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="download-grade-jpg-btn"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleDownloadGradeImage('jpg')}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-orange-500 dark:hover:border-orange-500 text-zinc-800 dark:text-zinc-100 text-xs font-black uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                >
+                  <Icon name="photo_camera" className="text-sm text-orange-500" />
+                  <span>{exportingFormat === 'jpg' ? 'Gerando JPG…' : 'Baixar JPG'}</span>
+                </button>
               </div>
             </div>
           )}
